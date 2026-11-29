@@ -16,6 +16,7 @@ import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
+import { FeeHeads, IssueToChild } from './FeeSetup';
 import { formatDay, formatPaise, rupeesToPaise } from '../lib/format';
 
 const FEE_STAFF = ['group_admin', 'campus_admin', 'finance_officer'];
@@ -192,6 +193,8 @@ function OfficeFees({
         <>
           <Invoices yearId={year.id} manage={manage} />
           {manage && <IssueToClass yearId={year.id} structure={structure.data} />}
+          {manage && <IssueToChild yearId={year.id} campusId={campusId} />}
+          {manage && <FeeHeads campusId={campusId} />}
           <ReconciliationPanel campusId={campusId} />
         </>
       )}
