@@ -61,10 +61,10 @@ public class HealthController {
 
     public record VisitCreate(@NotBlank @Size(min = 2, max = 1000) String complaint, @Size(max = 1000) String actionTaken,
                               @NotNull @Pattern(regexp = "^(RETURNED_TO_CLASS|SENT_HOME|REFERRED|OTHER)$") String outcome,
-                              boolean guardianInformed) { }
+                              boolean guardianInformed, boolean notifyGuardians) { }
 
     public record VisitView(UUID id, OffsetDateTime visitedAt, String complaint, String actionTaken, String outcome,
-                            boolean guardianInformed, String recordedBy) { }
+                            boolean guardianInformed, String recordedBy, int guardiansNotified) { }
 
     public record HealthView(UUID studentId, String studentName, String bloodGroup, String allergies, String conditions,
                              String medicines, String emergencyFlag, OffsetDateTime updatedAt, String updatedBy,
@@ -113,13 +113,22 @@ public class HealthController {
                     insert into health_visit (tenant_id, student_person_id, complaint, action_taken, outcome, guardian_informed, recorded_by)
                     values (?, ?, ?, ?, ?, ?, ?) returning id
                     """, UUID.class, ctx.tenant().value(), studentId, req.complaint().trim(), blankToNull(req.actionTaken()),
-                    req.outcome(), req.guardianInformed(), ctx.actor().personId());
+                    req.outcome(), req.guardianInformed() || req.notifyGuardians(), ctx.actor().personId());
             } catch (DataIntegrityViolationException e) {
                 throw ApiException.badRequest("invalid_visit", "A visit needs an enrolled student and a short description.");
             }
             audit.write(jdbc, ctx, "health.visit_recorded", "health_visit", id.toString(), "SUCCESS", null,
                 Map.of("studentId", studentId.toString(), "outcome", req.outcome()));
-            return jdbc.query(VISIT_SQL + " where v.id = ?", (rs, i) -> visitRow(rs), id).get(0);
+            int told = 0;
+            if (req.notifyGuardians()) {
+                Integer n = jdbc.queryForObject("select health_notify_guardians(?)", Integer.class, id);
+                told = n == null ? 0 : n;
+                audit.write(jdbc, ctx, "health.guardians_notified", "health_visit", id.toString(), "SUCCESS", null,
+                    Map.of("studentId", studentId.toString(), "guardians", told));
+            }
+            VisitView row = jdbc.query(VISIT_SQL + " where v.id = ?", (rs, i) -> visitRow(rs), id).get(0);
+            return new VisitView(row.id(), row.visitedAt(), row.complaint(), row.actionTaken(), row.outcome(), row.guardianInformed(),
+                row.recordedBy(), told);
         });
     }
 
@@ -240,7 +249,7 @@ public class HealthController {
 
     private static VisitView visitRow(java.sql.ResultSet rs) throws java.sql.SQLException {
         return new VisitView(rs.getObject("id", UUID.class), rs.getObject("visited_at", OffsetDateTime.class), rs.getString("complaint"),
-            rs.getString("action_taken"), rs.getString("outcome"), rs.getBoolean("guardian_informed"), rs.getString("recorder"));
+            rs.getString("action_taken"), rs.getString("outcome"), rs.getBoolean("guardian_informed"), rs.getString("recorder"), 0);
     }
 
     private HealthView view(JdbcTemplate jdbc, UUID studentId) {

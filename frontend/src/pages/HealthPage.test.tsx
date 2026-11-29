@@ -109,6 +109,33 @@ describe('HealthPage', () => {
     expect(await axeViolations(container)).toEqual([]);
   });
 
+  it('can message the guardians about a visit and says how many were reached', async () => {
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/students?'))
+        return {
+          body: { students: [{ id: 'st1', schoolRef: 'A1', displayName: 'Anaya Rao', guardians: 2 }] },
+        };
+      if (url.endsWith('/health-visits') && init.method === 'POST')
+        return { status: 201, body: { guardiansNotified: 2 } };
+      if (url.endsWith('/vaccinations')) return { body: [] };
+      if (url.endsWith('/health-record')) return { body: record([]) };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    renderWithApp(<HealthPage me={role('nurse')} campuses={campuses} selectedCampusId="n" />);
+    await user.type(await screen.findByLabelText(/Name or school reference/), 'Anaya');
+    await user.click(screen.getByRole('button', { name: 'Search' }));
+    await user.click(await screen.findByRole('button', { name: 'Open Anaya Rao' }));
+    await screen.findByLabelText(/Allergies/);
+    await user.type(screen.getByLabelText(/Complaint/), 'Fever');
+    await user.click(screen.getByLabelText(/Send the guardians a message/));
+    await user.click(screen.getByRole('button', { name: 'Record visit' }));
+    expect(await screen.findByText('Messaged 2 guardians.')).toBeInTheDocument();
+    const post = calls.find((c) => c.init.method === 'POST')!;
+    expect(JSON.parse(String(post.init.body))).toMatchObject({ notifyGuardians: true });
+  });
+
   it('lets a teacher open a record in an emergency only after giving a reason', async () => {
     let granted = false;
     const calls = stubFetch((url, init) => {

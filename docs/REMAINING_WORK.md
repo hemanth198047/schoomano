@@ -12,7 +12,7 @@ web (mobile where useful), tests, docs, CI. The detail for each module is in its
 5. **M09 report cards** (L): term weighting, comments and co-scholastic grades, ~~rank and class average~~ (B66, B67), PDF report cards, marks import, campus override of the grade scale, guardian report cards on web, teacher-to-class assignment.
 6. **M14 fees** (L): ~~fee head screen, single-invoice issue on web~~ (done, B68), fee plans per programme, concessions, instalments, late fees, refunds and credit notes, PDF receipts, ledger export. ~~Expiry job for stale pending payments~~ (done, B71). (The payment gateway itself is outside.)
 7. **M13 notices** (M): ~~quiet hours as a school setting~~ (done, B69, B70), target by programme or household, SMS only for parents without the app, scheduled sends, attachments, templates, read receipts for staff, consent preferences per parent. (Real SMS and push delivery are outside.)
-8. **M12 health** (M): medication schedules and consent, vaccination and screening records, parent-supplied forms, notify guardians from a visit, guardian view of own child, trip and transport flag views.
+8. **M12 health** (M): medication schedules and consent, ~~vaccination records~~ (B72, B73), screening records, parent-supplied forms, ~~notify guardians from a visit~~ (B74), guardian view of own child, trip and transport flag views.
 
 ## Wave B. Running the school day to day
 9. **M05 timetable** (M): room clash screen, bulk timetable import, period swaps, Saturday-only schedules.

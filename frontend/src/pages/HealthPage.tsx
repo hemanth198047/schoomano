@@ -469,22 +469,39 @@ function VisitForm({ studentId, onSaved }: { studentId: string; onSaved: () => v
   const [action, setAction] = useState('');
   const [outcome, setOutcome] = useState<HealthVisit['outcome']>('RETURNED_TO_CLASS');
   const [informed, setInformed] = useState(false);
+  const [notify, setNotify] = useState(false);
+  const [told, setTold] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function add() {
     setBusy(true);
     setError(null);
+    setTold(null);
     try {
-      await apiRequest(session, `/api/v1/students/${studentId}/health-visits`, {
-        method: 'POST',
-        body: {
-          complaint: complaint.trim(),
-          actionTaken: action.trim() || undefined,
-          outcome,
-          guardianInformed: informed,
+      const saved = await apiRequest<{ guardiansNotified?: number }>(
+        session,
+        `/api/v1/students/${studentId}/health-visits`,
+        {
+          method: 'POST',
+          body: {
+            complaint: complaint.trim(),
+            actionTaken: action.trim() || undefined,
+            outcome,
+            guardianInformed: informed,
+            notifyGuardians: notify || undefined,
+          },
         },
-      });
+      );
+      if (notify) {
+        const n = saved.guardiansNotified ?? 0;
+        setTold(
+          n > 0
+            ? `Messaged ${n} guardian${n === 1 ? '' : 's'}.`
+            : 'No guardian could be messaged. Please call.',
+        );
+      }
+      setNotify(false);
       setComplaint('');
       setAction('');
       setInformed(false);
@@ -525,6 +542,14 @@ function VisitForm({ studentId, onSaved }: { studentId: string; onSaved: () => v
             </select>
           )}
         </Field>
+        <Field
+          label="Send the guardians a message"
+          hint="Says only that the child visited the nurse and what happened next."
+        >
+          {(p) => (
+            <input {...p} type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} />
+          )}
+        </Field>
         <Field label="Guardian informed">
           {(p) => (
             <input
@@ -536,6 +561,11 @@ function VisitForm({ studentId, onSaved }: { studentId: string; onSaved: () => v
           )}
         </Field>
       </div>
+      {told && (
+        <p className="notice" role="status">
+          {told}
+        </p>
+      )}
       {error && (
         <p className="notice" role="alert">
           {error}

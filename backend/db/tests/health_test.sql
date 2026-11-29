@@ -56,4 +56,24 @@ do $$ begin
     raise exception 'H4 failed: cross-tenant read'; end if;
   raise notice 'H4 pass: tenant isolation';
 end $$;
+-- H5: telling guardians about a visit reaches them without any health detail, and only within the school.
+do $$ declare v uuid; n integer; begin
+  perform set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true);
+  insert into health_visit (tenant_id, student_person_id, complaint, outcome, recorded_by) values
+    ('10000000-0000-4000-8000-000000000001', '13000000-0000-4000-8000-000000000020', 'Persistent cough with fever', 'SENT_HOME', '13000000-0000-4000-8000-000000000005')
+    returning id into v;
+  n := health_notify_guardians(v);
+  if n < 1 then raise exception 'H5 failed: no guardian reached'; end if;
+  if (select count(*) from notice where kind = 'HEALTH') <> 1 then raise exception 'H5 failed: notice count'; end if;
+  if exists (select 1 from notice where kind = 'HEALTH' and (body ilike '%cough%' or body ilike '%fever%' or title ilike '%cough%' or sms_text ilike '%cough%'))
+    then raise exception 'H5 failed: health detail in the notice'; end if;
+  if exists (select 1 from notice where kind = 'HEALTH' and sms_text ilike '%Anaya%') then raise exception 'H5 failed: SMS names the child'; end if;
+  if (select count(*) from notice_delivery d join notice x on x.id = d.notice_id where x.kind = 'HEALTH' and d.channel = 'IN_APP') <> n
+    then raise exception 'H5 failed: inbox deliveries'; end if;
+  perform set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true);
+  begin perform health_notify_guardians(v); raise exception 'H5 failed: another school notified guardians';
+  exception when check_violation then null; end;
+  perform set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true);
+  raise notice 'H5 pass: guardians told without health detail';
+end $$;
 rollback;

@@ -676,6 +676,7 @@ export interface HealthVisit {
   outcome: 'RETURNED_TO_CLASS' | 'SENT_HOME' | 'REFERRED' | 'OTHER';
   guardianInformed: boolean;
   recordedBy: string;
+  guardiansNotified?: number;
 }
 
 export interface HealthRecord {
