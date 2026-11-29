@@ -123,6 +123,76 @@ public class HealthController {
         });
     }
 
+    public record VaccinationCreate(@NotBlank @Size(min = 2, max = 80) String vaccine, @Size(max = 40) String dose,
+                                    @NotNull java.time.LocalDate givenOn, @Size(max = 40) String batchNumber,
+                                    @Size(max = 500) String note) { }
+
+    public record VoidRequest(@NotBlank @Size(min = 10, max = 300) String reason) { }
+
+    public record VaccinationView(UUID id, String vaccine, String dose, java.time.LocalDate givenOn, String batchNumber, String note,
+                                  OffsetDateTime recordedAt, String recordedBy, boolean voided, String voidReason) { }
+
+    private static final String VACCINATION_SQL = """
+        select v.id, v.vaccine, v.dose, v.given_on, v.batch_number, v.note, v.recorded_at,
+               trim(coalesce(r.given_name, '') || ' ' || coalesce(r.family_name, '')), v.voided_at is not null, v.void_reason
+          from health_vaccination v left join person r on r.tenant_id = v.tenant_id and r.id = v.recorded_by
+        """;
+
+    private static VaccinationView vaccinationRow(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new VaccinationView(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getObject(4, java.time.LocalDate.class),
+            rs.getString(5), rs.getString(6), rs.getObject(7, OffsetDateTime.class), rs.getString(8), rs.getBoolean(9), rs.getString(10));
+    }
+
+    /** Vaccination records, newest first, voided ones included and marked. Same access as the health record; reading is audited. */
+    @GetMapping("/students/{studentId}/vaccinations")
+    public List<VaccinationView> vaccinations(RequestContext ctx, @PathVariable UUID studentId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireRestricted(jdbc, ctx, studentId);
+            audit.write(jdbc, ctx, "health.vaccinations_viewed", "student", studentId.toString(), "SUCCESS", null, Map.of());
+            return jdbc.query(VACCINATION_SQL + " where v.student_person_id = ? order by v.given_on desc, v.recorded_at desc",
+                (rs, i) -> vaccinationRow(rs), studentId);
+        });
+    }
+
+    @PostMapping("/students/{studentId}/vaccinations")
+    @ResponseStatus(HttpStatus.CREATED)
+    public VaccinationView addVaccination(RequestContext ctx, @PathVariable UUID studentId, @Valid @RequestBody VaccinationCreate req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireRestricted(jdbc, ctx, studentId);
+            UUID id;
+            try {
+                id = jdbc.queryForObject("""
+                    insert into health_vaccination (tenant_id, student_person_id, vaccine, dose, given_on, batch_number, note, recorded_by)
+                    values (?, ?, ?, ?, ?, ?, ?, ?) returning id
+                    """, UUID.class, ctx.tenant().value(), studentId, req.vaccine().trim(), blankToNull(req.dose()), req.givenOn(),
+                    blankToNull(req.batchNumber()), blankToNull(req.note()), ctx.actor().personId());
+            } catch (DataIntegrityViolationException e) {
+                throw ApiException.badRequest("invalid_vaccination", "A vaccination needs an enrolled child, a vaccine name and a date that is not in the future.");
+            }
+            audit.write(jdbc, ctx, "health.vaccination_recorded", "health_vaccination", id.toString(), "SUCCESS", null,
+                Map.of("studentId", studentId.toString(), "vaccine", req.vaccine().trim()));
+            return jdbc.query(VACCINATION_SQL + " where v.id = ?", (rs, i) -> vaccinationRow(rs), id).get(0);
+        });
+    }
+
+    @PostMapping("/students/{studentId}/vaccinations/{vaccinationId}/void")
+    public VaccinationView voidVaccination(RequestContext ctx, @PathVariable UUID studentId, @PathVariable UUID vaccinationId,
+                                           @Valid @RequestBody VoidRequest req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireRestricted(jdbc, ctx, studentId);
+            int n = jdbc.update("""
+                update health_vaccination set voided_at = now(), voided_by = ?, void_reason = ?
+                 where id = ? and student_person_id = ? and voided_at is null
+                """, ctx.actor().personId(), req.reason().trim(), vaccinationId, studentId);
+            if (n == 0) {
+                throw ApiException.notFound();
+            }
+            audit.write(jdbc, ctx, "health.vaccination_voided", "health_vaccination", vaccinationId.toString(), "SUCCESS", req.reason().trim(),
+                Map.of("studentId", studentId.toString()));
+            return jdbc.query(VACCINATION_SQL + " where v.id = ?", (rs, i) -> vaccinationRow(rs), vaccinationId).get(0);
+        });
+    }
+
     /** The only health information teachers and other operational staff may see: one short emergency line. */
     @GetMapping("/students/{studentId}/health-flag")
     public Flag flag(RequestContext ctx, @PathVariable UUID studentId) {

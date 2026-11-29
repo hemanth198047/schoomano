@@ -1164,6 +1164,73 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
 
+  /api/v1/students/{studentId}/vaccinations:
+    get:
+      summary: "A child's vaccination records, newest first, voided ones included and marked. Same restricted access as the health record (the nurse); anyone else gets 404. Reading is audited as health.vaccinations_viewed."
+      operationId: listVaccinations
+      parameters:
+        - { name: studentId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Records
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Vaccination' }
+        '404': { $ref: '#/components/responses/Problem' }
+    post:
+      summary: "Record a vaccination (vaccine, optional dose, the day given, which may not be in the future, optional batch number and note). 400 invalid_vaccination otherwise. Audited as health.vaccination_recorded."
+      operationId: addVaccination
+      parameters:
+        - { name: studentId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [vaccine, givenOn]
+              properties:
+                vaccine: { type: string, minLength: 2, maxLength: 80 }
+                dose: { type: [string, 'null'], maxLength: 40 }
+                givenOn: { type: string, format: date }
+                batchNumber: { type: [string, 'null'], maxLength: 40 }
+                note: { type: [string, 'null'], maxLength: 500 }
+      responses:
+        '201':
+          description: Recorded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Vaccination' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/students/{studentId}/vaccinations/{vaccinationId}/void:
+    post:
+      summary: "Void a wrong record with a reason (10 to 300 characters), once. The record stays, marked voided. Audited as health.vaccination_voided."
+      operationId: voidVaccination
+      parameters:
+        - { name: studentId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: vaccinationId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 10, maxLength: 300 }
+      responses:
+        '200':
+          description: The voided record
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Vaccination' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+
   /api/v1/staff:
     get:
       summary: "Staff with their live roles. ROLE_GRANT_MANAGE at group scope (group administrators); otherwise 404."
@@ -4071,6 +4138,19 @@ components:
           schema: { $ref: '#/components/schemas/Problem' }
 
   schemas:
+    Vaccination:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        vaccine: { type: string }
+        dose: { type: [string, 'null'] }
+        givenOn: { type: string, format: date }
+        batchNumber: { type: [string, 'null'] }
+        note: { type: [string, 'null'] }
+        recordedAt: { type: string, format: date-time }
+        recordedBy: { type: string }
+        voided: { type: boolean }
+        voidReason: { type: [string, 'null'] }
     QuietHours:
       type: object
       properties:
