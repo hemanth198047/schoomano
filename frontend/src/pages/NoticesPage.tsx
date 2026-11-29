@@ -8,6 +8,7 @@ import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
+import { QuietHours } from './QuietHours';
 import { formatDateTime } from '../lib/format';
 
 const OFFICE = ['group_admin', 'campus_admin', 'principal'];
@@ -30,6 +31,7 @@ export function NoticesPage({
     <>
       <PageHeader title="Notices" lead="What the school has told you, and what you can tell parents." />
       <Inbox />
+      {me.roles.some((r) => r.roleKey === 'group_admin') && <QuietHours />}
       {canSend(me) && <Compose me={me} campuses={campuses} selectedCampusId={selectedCampusId} />}
     </>
   );
