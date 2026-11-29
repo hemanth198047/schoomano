@@ -16,6 +16,7 @@ import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
+import { SectionPanels } from './SectionPanels';
 import { flush, newBatch, type PendingBatch } from '../lib/attendanceQueue';
 
 const STATUSES: { value: AttendanceStatus; label: string }[] = [
@@ -110,6 +111,7 @@ export function AttendancePage({
       {sectionId !== '' && (
         <Register key={`${sectionId}-${date}`} me={me} sectionId={sectionId} date={date} />
       )}
+      {sectionId !== '' && <SectionPanels key={sectionId} me={me} sectionId={sectionId} />}
       {canCorrect(me) && campusId && <Conflicts campusId={campusId} />}
     </>
   );
