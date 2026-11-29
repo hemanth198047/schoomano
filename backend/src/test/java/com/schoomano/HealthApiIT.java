@@ -54,9 +54,10 @@ class HealthApiIT extends ApiITSupport {
         // The infirmary log is permanent and newest first.
         mvc.perform(json(post("/api/v1/students/" + ANAYA + "/health-visits"), "dev-nisha", "{\"complaint\":\"\",\"outcome\":\"OTHER\"}"))
             .andExpect(status().isBadRequest());
-        mvc.perform(json(post("/api/v1/students/" + ANAYA + "/health-visits"), "dev-nisha",
+        String visitId = com.jayway.jsonpath.JsonPath.read(mvc.perform(json(post("/api/v1/students/" + ANAYA + "/health-visits"), "dev-nisha",
             "{\"complaint\":\"Wheezing after PE\",\"actionTaken\":\"Inhaler given, rested 20 minutes\",\"outcome\":\"RETURNED_TO_CLASS\",\"guardianInformed\":true}"))
-            .andExpect(status().isCreated()).andExpect(jsonPath("$.recordedBy").value("Nisha Nurse (synthetic)"));
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.recordedBy").value("Nisha Nurse (synthetic)"))
+            .andReturn().getResponse().getContentAsString(), "$.id");
         mvc.perform(as(get(record), "dev-nisha")).andExpect(status().isOk())
             .andExpect(jsonPath("$.visits", hasSize(1))).andExpect(jsonPath("$.visits[0].guardianInformed").value(true))
             .andExpect(jsonPath("$.bloodGroup").value("O+"));
@@ -74,6 +75,6 @@ class HealthApiIT extends ApiITSupport {
         // Reading and writing leave a trail.
         assertEquals(1, ownerCount("select count(*) from audit_event where action = 'health.record_viewed' and resource_id = '" + ANAYA + "'"));
         assertEquals(2, ownerCount("select count(*) from audit_event where action = 'health.record_saved' and resource_id = '" + ANAYA + "'"));
-        assertEquals(1, ownerCount("select count(*) from audit_event where action = 'health.visit_recorded'"));
+        assertEquals(1, ownerCount("select count(*) from audit_event where action = 'health.visit_recorded' and resource_id = '" + visitId + "'"));
     }
 }

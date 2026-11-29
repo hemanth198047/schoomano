@@ -3,7 +3,7 @@
 -- never leave the restricted partition. The text message does not name the child.
 alter table notice drop constraint notice_kind_check;
 alter table notice add constraint notice_kind_check
-  check (kind in ('ANNOUNCEMENT','ATTENDANCE','SUBSTITUTION','APPROVAL','VISITOR','SECURITY','HEALTH'));
+  check (kind in ('ANNOUNCEMENT','ATTENDANCE','SUBSTITUTION','APPROVAL','VISITOR','SECURITY','OPERATIONS','HEALTH'));
 
 create function health_notify_guardians(p_visit uuid) returns integer
   language plpgsql security definer set search_path = public as $$
