@@ -777,6 +777,8 @@ export interface LeaveRequest {
   requestedAt: string;
   workflowRequestId: string | null;
   waitingFor: string | null;
+  /** FIRST or SECOND half of the day for a half-day request; absent or null for whole days. */
+  halfDay?: 'FIRST' | 'SECOND' | null;
 }
 
 export interface TransportStop {

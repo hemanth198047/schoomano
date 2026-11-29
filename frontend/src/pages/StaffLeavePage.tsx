@@ -185,8 +185,11 @@ function RequestForm({
   const [to, setTo] = useState('');
   const [reason, setReason] = useState('');
   const [chainId, setChainId] = useState('');
+  const [part, setPart] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // A half day only makes sense for a single date.
+  const oneDay = to === '' || to === from;
   async function send() {
     setBusy(true);
     setError(null);
@@ -199,10 +202,12 @@ function RequestForm({
           toDate: to || from,
           reason: reason.trim() || undefined,
           chainId: chainId || undefined,
+          halfDay: oneDay && part ? part : undefined,
         },
       });
       setFrom('');
       setTo('');
+      setPart('');
       setReason('');
       onSaved();
     } catch (e) {
@@ -232,6 +237,17 @@ function RequestForm({
         <Field label="Last day" hint="Leave blank for one day">
           {(p) => <input {...p} type="date" value={to} onChange={(e) => setTo(e.target.value)} />}
         </Field>
+        {oneDay && (
+          <Field label="Part of the day" hint="A half day counts as half a day of leave">
+            {(p) => (
+              <select {...p} value={part} onChange={(e) => setPart(e.target.value)}>
+                <option value="">Whole day</option>
+                <option value="FIRST">First half (morning)</option>
+                <option value="SECOND">Second half (afternoon)</option>
+              </select>
+            )}
+          </Field>
+        )}
         {chains.length > 0 && (
           <Field label="Approval chain" hint="Optional. Without one, HR or the principal approves directly">
             {(p) => (
@@ -293,8 +309,11 @@ function LeaveRow({ me, r, onChanged }: { me: Me; r: LeaveRequest; onChanged: ()
     <li>
       <p>
         <strong>{r.name}</strong> {TYPES[r.leaveType] ?? r.leaveType}, {formatDay(r.fromDate)}
-        {r.toDate !== r.fromDate ? ` to ${formatDay(r.toDate)}` : ''} ({r.days}{' '}
-        {r.days === 1 ? 'day' : 'days'}){' '}
+        {r.toDate !== r.fromDate ? ` to ${formatDay(r.toDate)}` : ''} (
+        {r.halfDay
+          ? `half a day, ${r.halfDay === 'FIRST' ? 'morning' : 'afternoon'}`
+          : `${r.days} ${r.days === 1 ? 'day' : 'days'}`}
+        ){' '}
         <StatusBadge
           tone={r.status === 'PENDING' ? 'warning' : r.status === 'APPROVED' ? 'success' : 'neutral'}
         >

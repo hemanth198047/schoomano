@@ -2844,7 +2844,7 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
     post:
       tags: [HR]
-      summary: Request leave (LEAVE_REQUEST, needs a staff profile). Days count Monday to Saturday; overlapping requests are refused
+      summary: Request leave (LEAVE_REQUEST, needs a staff profile). Days count Monday to Saturday, not school holidays; a half day counts 0.5; overlapping requests are refused
       parameters:
         - { name: yearId, in: path, required: true, schema: { type: string, format: uuid } }
       requestBody:
@@ -2860,6 +2860,7 @@ paths:
                 toDate: { type: string, format: date }
                 reason: { type: string, maxLength: 1000 }
                 chainId: { type: string, format: uuid, nullable: true, description: A published approval chain of the campus. When given the leave is decided only through the chain }
+                halfDay: { type: string, enum: [FIRST, SECOND], nullable: true, description: First or second half of one working date; counts as 0.5 day. The other half of the same date can be requested separately }
       responses:
         '201': { description: Requested, content: { application/json: { schema: { $ref: '#/components/schemas/LeaveRequest' } } } }
         '400': { $ref: '#/components/responses/Problem' }
@@ -4466,6 +4467,7 @@ components:
         requestedAt: { type: string, format: date-time }
         workflowRequestId: { type: string, format: uuid, nullable: true }
         waitingFor: { type: string, nullable: true, description: The chain step the request is waiting at }
+        halfDay: { type: string, enum: [FIRST, SECOND], nullable: true }
     SupportCaseSummary:
       type: object
       properties:

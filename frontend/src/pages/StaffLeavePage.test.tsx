@@ -159,4 +159,40 @@ describe('StaffLeavePage', () => {
       fromDate: '2026-12-07',
     });
   });
+
+  it('asks for a half day only on a single date and shows it in words', async () => {
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.endsWith('/leave-balance')) return { body: balance };
+      if (url.endsWith('/leave-requests') && init.method === 'POST')
+        return {
+          status: 201,
+          body: { ...leave('PENDING'), toDate: '2026-12-07', days: 0.5, halfDay: 'SECOND' },
+        };
+      if (url.endsWith('/leave-requests'))
+        return { body: [{ ...leave('PENDING'), toDate: '2026-12-07', days: 0.5, halfDay: 'FIRST' }] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    renderWithApp(
+      <StaffLeavePage me={person('teacher', 'Tina Teacher')} campuses={campuses} selectedCampusId="n" />,
+    );
+    expect(await screen.findByText(/half a day, morning/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText('First day'), '2026-12-07');
+    await user.selectOptions(screen.getByLabelText('Part of the day'), 'SECOND');
+    await user.click(screen.getByRole('button', { name: 'Send leave request' }));
+    expect(JSON.parse(String(calls.find((c) => c.init.method === 'POST')?.init.body))).toMatchObject({
+      fromDate: '2026-12-07',
+      toDate: '2026-12-07',
+      halfDay: 'SECOND',
+    });
+    // With a later last day the choice goes away and is not sent.
+    await user.type(screen.getByLabelText('First day'), '2026-12-07');
+    await user.selectOptions(screen.getByLabelText('Part of the day'), 'FIRST');
+    await user.type(screen.getByLabelText('Last day'), '2026-12-09');
+    expect(screen.queryByLabelText('Part of the day')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Send leave request' }));
+    const posts = calls.filter((c) => c.init.method === 'POST');
+    expect(JSON.parse(String(posts[1]?.init.body)).halfDay).toBeUndefined();
+  });
 });

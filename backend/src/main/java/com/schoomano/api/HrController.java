@@ -2,6 +2,7 @@ package com.schoomano.api;
 
 import com.schoomano.domain.access.Permission;
 import com.schoomano.domain.access.Resource;
+import com.schoomano.domain.hr.LeaveDays;
 import com.schoomano.platform.ApiException;
 import com.schoomano.platform.AuditWriter;
 import com.schoomano.platform.Authorizer;
@@ -15,11 +16,12 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
-import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -36,7 +38,7 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * M16 HR and workforce. HR staff (campus administrators; group administrators across campuses) keep a profile per member
  * of staff and set the yearly leave allowances. Any member of staff requests leave; someone else with LEAVE_APPROVE
- * approves it, within the balance. Days count Monday to Saturday. Staff read only their own leave.
+ * approves it, within the balance. Days count Monday to Saturday except the campus holidays; a half day counts 0.5. Staff read only their own leave.
  */
 @RestController
 @RequestMapping("/api/v1")
@@ -69,13 +71,14 @@ public class HrController {
     public record BalanceView(String leaveType, BigDecimal allowance, BigDecimal approved, BigDecimal pending, BigDecimal remaining) { }
 
     public record LeaveCreate(@NotNull @Pattern(regexp = "CASUAL|SICK|EARNED|UNPAID") String leaveType, @NotNull LocalDate fromDate,
-                              @NotNull LocalDate toDate, @Size(max = 1000) String reason, UUID chainId) { }
+                              @NotNull LocalDate toDate, @Size(max = 1000) String reason, UUID chainId,
+                              @Pattern(regexp = "FIRST|SECOND") String halfDay) { }
 
     public record Decision(@NotNull @Pattern(regexp = "APPROVE|REJECT|CANCEL") String decision, @Size(max = 1000) String note) { }
 
     public record LeaveView(UUID id, UUID personId, String name, String leaveType, LocalDate fromDate, LocalDate toDate, BigDecimal days,
                             String reason, String status, String decidedBy, String decisionNote, OffsetDateTime requestedAt,
-                            UUID workflowRequestId, String waitingFor) { }
+                            UUID workflowRequestId, String waitingFor, String halfDay) { }
 
     private record Leave(UUID id, UUID personId, UUID campusId, String status) { }
 
@@ -189,9 +192,14 @@ public class HrController {
             if (jdbc.queryForObject("select count(*) from staff_profile where person_id = ? and status = 'ACTIVE'", Long.class, ctx.actor().personId()) == 0) {
                 throw ApiException.badRequest("no_profile", "Ask HR to set up your staff profile first.");
             }
-            long days = workingDays(req.fromDate(), req.toDate());
-            if (days == 0) {
-                throw ApiException.badRequest("no_working_days", "Those dates are all Sundays.");
+            boolean half = req.halfDay() != null;
+            if (half && !req.fromDate().equals(req.toDate())) {
+                throw ApiException.badRequest("half_day_range", "A half day is for one date. Use the same first and last day.");
+            }
+            Set<LocalDate> holidays = holidays(jdbc, yearId, req.fromDate(), req.toDate());
+            BigDecimal days = LeaveDays.count(req.fromDate(), req.toDate(), half, holidays);
+            if (days.signum() == 0) {
+                throw ApiException.badRequest("no_working_days", "Those dates are all Sundays or school holidays.");
             }
             UUID workflowId = null;
             if (req.chainId() != null) {
@@ -200,7 +208,8 @@ public class HrController {
                     workflowId = jdbc.queryForObject("""
                         insert into workflow_request (tenant_id, campus_id, definition_id, requester_id, subject, details) values (?, ?, ?, ?, ?, ?) returning id
                         """, UUID.class, ctx.tenant().value(), year.campusId(), req.chainId(), ctx.actor().personId(),
-                        "Leave: " + req.leaveType().toLowerCase() + " " + req.fromDate() + " to " + req.toDate(), days + " working days");
+                        "Leave: " + req.leaveType().toLowerCase() + " " + req.fromDate() + " to " + req.toDate(),
+                        half ? "half a working day (" + req.halfDay().toLowerCase() + " half)" : days.toPlainString() + " working days");
                 } catch (DataIntegrityViolationException e) {
                     throw ApiException.badRequest("unknown_chain", "Choose a published approval chain of this campus.");
                 }
@@ -208,14 +217,14 @@ public class HrController {
             UUID id;
             try {
                 id = jdbc.queryForObject("""
-                    insert into leave_request (tenant_id, person_id, campus_id, academic_year_id, leave_type, from_date, to_date, days, reason, workflow_request_id)
-                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
+                    insert into leave_request (tenant_id, person_id, campus_id, academic_year_id, leave_type, from_date, to_date, days, reason, workflow_request_id, half_day)
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
                     """, UUID.class, ctx.tenant().value(), ctx.actor().personId(), year.campusId(), yearId, req.leaveType(), req.fromDate(),
-                    req.toDate(), days, blank(req.reason()), workflowId);
+                    req.toDate(), days, blank(req.reason()), workflowId, req.halfDay());
             } catch (DataIntegrityViolationException e) {
                 throw new ApiException(HttpStatus.CONFLICT, "overlap", "You already have leave requested or approved on some of those days.");
             }
-            audit.write(jdbc, ctx, "hr.leave_requested", "leave_request", id.toString(), "SUCCESS", null, Map.of("days", days));
+            audit.write(jdbc, ctx, "hr.leave_requested", "leave_request", id.toString(), "SUCCESS", null, Map.of("days", days.toPlainString()));
             if (workflowId != null) {
                 notifier.waiting(jdbc, workflowId);
             }
@@ -290,9 +299,18 @@ public class HrController {
 
     // ---- helpers ---------------------------------------------------------------------------------------------
 
-    /** Monday to Saturday. */
-    static long workingDays(LocalDate from, LocalDate to) {
-        return from.datesUntil(to.plusDays(1)).filter(d -> d.getDayOfWeek() != DayOfWeek.SUNDAY).count();
+    /** The campus-wide holidays of the year that fall inside the range (programme-specific closures do not count for staff). */
+    private static Set<LocalDate> holidays(JdbcTemplate jdbc, UUID yearId, LocalDate from, LocalDate to) {
+        Set<LocalDate> days = new HashSet<>();
+        jdbc.query("""
+            select starts_on, ends_on from calendar_event
+             where academic_year_id = ? and kind = 'HOLIDAY' and programme_id is null and starts_on <= ? and ends_on >= ?
+            """, rs -> {
+                LocalDate start = rs.getObject(1, LocalDate.class);
+                LocalDate end = rs.getObject(2, LocalDate.class);
+                start.datesUntil(end.plusDays(1)).filter(d -> !d.isBefore(from) && !d.isAfter(to)).forEach(days::add);
+            }, yearId, to, from);
+        return days;
     }
 
     private List<StaffView> staff(JdbcTemplate jdbc, UUID campusId) {
@@ -324,14 +342,15 @@ public class HrController {
                    l.days, l.reason, l.status, trim(coalesce(d.given_name, '') || ' ' || coalesce(d.family_name, '')), l.decision_note, l.requested_at,
                    l.workflow_request_id,
                    (select s.label from workflow_request w join workflow_step s on s.tenant_id = w.tenant_id and s.definition_id = w.definition_id and s.position = w.current_step
-                     where w.id = l.workflow_request_id and w.status = 'PENDING')
+                     where w.id = l.workflow_request_id and w.status = 'PENDING'),
+                   l.half_day
               from leave_request l
               join person p on p.tenant_id = l.tenant_id and p.id = l.person_id
               left join person d on d.tenant_id = l.tenant_id and d.id = l.decided_by
              where l.id = ?
             """, (rs, i) -> new LeaveView(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4),
                 rs.getObject(5, LocalDate.class), rs.getObject(6, LocalDate.class), rs.getBigDecimal(7), rs.getString(8), rs.getString(9),
-                rs.getString(10), rs.getString(11), rs.getObject(12, OffsetDateTime.class), rs.getObject(13, UUID.class), rs.getString(14)), id).get(0);
+                rs.getString(10), rs.getString(11), rs.getObject(12, OffsetDateTime.class), rs.getObject(13, UUID.class), rs.getString(14), rs.getString(15)), id).get(0);
     }
 
     private static String blank(String s) {
