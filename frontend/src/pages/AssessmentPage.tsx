@@ -471,11 +471,33 @@ function ReportCards({ me, sectionId, termId }: { me: Me; sectionId: string; ter
   const [reason, setReason] = useState('');
   const [info, setInfo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [commentInfo, setCommentInfo] = useState<string | null>(null);
   if (preview.status === 'loading') return <LoadingState label="Checking report cards" />;
   if (preview.status === 'error') return <ErrorState error={preview.error} onRetry={reload} />;
   const p = preview.data;
   const toPublish = p.students.filter((s) => s.changed);
   const revising = toPublish.some((s) => s.publishedRevision !== null);
+
+  const edited = p.students.filter((s) => s.studentId in drafts && drafts[s.studentId] !== (s.comment ?? ''));
+
+  async function saveComments() {
+    setBusy(true);
+    setCommentInfo(null);
+    try {
+      await apiRequest(session, `/api/v1/sections/${sectionId}/report-comments?termId=${termId}`, {
+        method: 'PUT',
+        body: { entries: edited.map((s) => ({ studentId: s.studentId, comment: drafts[s.studentId] })) },
+      });
+      setDrafts({});
+      setCommentInfo(`Saved ${edited.length} comment${edited.length === 1 ? '' : 's'}.`);
+      reload();
+    } catch (e) {
+      setCommentInfo(message(e));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function publish() {
     setBusy(true);
@@ -517,6 +539,7 @@ function ReportCards({ me, sectionId, termId }: { me: Me; sectionId: string; ter
               <th scope="col">Student</th>
               <th scope="col">Subjects</th>
               <th scope="col">Overall</th>
+              <th scope="col">Place in class</th>
               <th scope="col">Status</th>
             </tr>
           </thead>
@@ -527,6 +550,11 @@ function ReportCards({ me, sectionId, termId }: { me: Me; sectionId: string; ter
                 <td>{s.subjects.map((x) => `${x.name} ${x.percent.toFixed(1)}% ${x.grade}`).join(', ')}</td>
                 <td>
                   {s.overallPercent.toFixed(1)}% {s.overallGrade}
+                </td>
+                <td>
+                  {s.rank === undefined
+                    ? '—'
+                    : `${s.rank} of ${s.classSize}, class average ${s.classAverage?.toFixed(1)}%`}
                 </td>
                 <td>
                   {s.publishedRevision === null ? (
@@ -541,6 +569,35 @@ function ReportCards({ me, sectionId, termId }: { me: Me; sectionId: string; ter
             ))}
           </tbody>
         </table>
+      )}
+      {p.ready && canEnterMarks(me) && (
+        <div>
+          <h3>Comments for the report cards</h3>
+          {p.students.map((s) => (
+            <Field key={s.studentId} label={`Comment for ${s.name}`}>
+              {(f) => (
+                <textarea
+                  {...f}
+                  rows={2}
+                  maxLength={500}
+                  value={drafts[s.studentId] ?? s.comment ?? ''}
+                  onChange={(e) => setDrafts({ ...drafts, [s.studentId]: e.target.value })}
+                />
+              )}
+            </Field>
+          ))}
+          {commentInfo && (
+            <p className="notice" role="status">
+              {commentInfo}
+            </p>
+          )}
+          <p className="form__actions">
+            <Button busy={busy} disabled={edited.length === 0} onClick={() => void saveComments()}>
+              Save comments
+            </Button>
+          </p>
+          <p className="muted">A comment added after publishing makes a corrected report card.</p>
+        </div>
       )}
       {revising && canPublish(me) && (
         <Field

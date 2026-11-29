@@ -174,4 +174,35 @@ describe('AssessmentPage', () => {
     expect(await screen.findByText(/Not locked yet/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Publish/ })).not.toBeInTheDocument();
   });
+
+  it('lets a teacher write a comment and shows rank and class average', async () => {
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/report-comments') && init.method === 'PUT') return { body: { saved: 1 } };
+      if (url.includes('/assessments?')) return { body: [assessment] };
+      if (url.includes('/report-preview'))
+        return {
+          body: {
+            ...preview,
+            students: [{ ...preview.students[0], rank: 1, classSize: 3, classAverage: 60, comment: null }],
+          },
+        };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    renderWithApp(<AssessmentPage me={teacher} campuses={campuses} selectedCampusId="n" />);
+    await userEvent.selectOptions(await screen.findByLabelText('Class'), 's5a');
+    await userEvent.selectOptions(screen.getByLabelText('Term'), 'term1');
+    expect(await screen.findByText('1 of 3, class average 60.0%')).toBeInTheDocument();
+    const box = await screen.findByLabelText('Comment for Anaya Rao');
+    const save = screen.getByRole('button', { name: 'Save comments' });
+    expect(save).toBeDisabled();
+    await userEvent.type(box, 'A careful reader.');
+    await userEvent.click(save);
+    expect(await screen.findByText('Saved 1 comment.')).toBeInTheDocument();
+    const put = calls.find((c) => c.init.method === 'PUT')!;
+    expect(put.url).toContain('/sections/s5a/report-comments?termId=term1');
+    expect(JSON.parse(String(put.init.body))).toEqual({
+      entries: [{ studentId: 'st1', comment: 'A careful reader.' }],
+    });
+  });
 });
