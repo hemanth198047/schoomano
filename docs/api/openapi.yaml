@@ -1094,6 +1094,42 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
 
+  /api/v1/sections/{sectionId}/report-comments:
+    put:
+      summary: "Save the class teacher's comments for a term's report cards (up to 200 children, 500 characters each; an empty comment removes it). Needs ASSESSMENT_WRITE for the class. The comment, the child's rank and the class average are copied onto the card when it is published. Audited as report_card.comments_saved."
+      operationId: saveReportComments
+      parameters:
+        - { name: sectionId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: termId, in: query, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [entries]
+              properties:
+                entries:
+                  type: array
+                  items:
+                    type: object
+                    required: [studentId]
+                    properties:
+                      studentId: { type: string, format: uuid }
+                      comment: { type: [string, 'null'], maxLength: 500 }
+      responses:
+        '200':
+          description: How many children were saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  saved: { type: integer }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+
   /api/v1/staff:
     get:
       summary: "Staff with their live roles. ROLE_GRANT_MANAGE at group scope (group administrators); otherwise 404."

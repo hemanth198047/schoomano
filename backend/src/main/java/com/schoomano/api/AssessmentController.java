@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.schoomano.domain.academic.GradeScale;
 import com.schoomano.domain.access.Permission;
 import com.schoomano.domain.access.Resource;
+import com.schoomano.domain.assessment.ClassStanding;
 import com.schoomano.domain.assessment.ReportCalculator;
 import com.schoomano.domain.assessment.ReportCalculator.Kind;
 import com.schoomano.domain.tenancy.ScopePath;
@@ -26,6 +27,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -96,7 +98,12 @@ public class AssessmentController {
     public record SubjectLine(UUID subjectId, String name, BigDecimal percent, String grade, int assessments) { }
 
     public record StudentPreview(UUID studentId, String name, List<SubjectLine> subjects, BigDecimal overallPercent,
-                                 String overallGrade, Integer publishedRevision, boolean changed) { }
+                                 String overallGrade, Integer publishedRevision, boolean changed, Integer rank, Integer classSize,
+                                 BigDecimal classAverage, String comment) { }
+
+    public record CommentEntry(@NotNull UUID studentId, @Size(max = 500) String comment) { }
+
+    public record CommentsRequest(@NotNull @Size(min = 1, max = MAX_BATCH) List<@Valid CommentEntry> entries) { }
 
     public record Preview(UUID sectionId, UUID termId, boolean ready, List<String> blockers, Integer gradeScaleVersion,
                           List<StudentPreview> students) { }
@@ -107,7 +114,8 @@ public class AssessmentController {
 
     public record ReportCardView(UUID id, UUID termId, String termLabel, String sectionLabel, int revision,
                                  String revisionReason, List<SubjectLine> subjects, BigDecimal overallPercent,
-                                 String overallGrade, JsonNode gradeScale, OffsetDateTime publishedAt) { }
+                                 String overallGrade, JsonNode gradeScale, OffsetDateTime publishedAt, BigDecimal classAverage,
+                                 String teacherComment) { }
 
     // ---- assessments ----------------------------------------------------------------------------------------
 
@@ -243,6 +251,46 @@ public class AssessmentController {
         });
     }
 
+    /** Teacher comments for a term's report cards. An empty comment removes it. Audited as report_card.comments_saved. */
+    @PutMapping("/sections/{sectionId}/report-comments")
+    public Map<String, Integer> saveComments(RequestContext ctx, @PathVariable UUID sectionId, @RequestParam UUID termId,
+                                             @Valid @RequestBody CommentsRequest req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireWrite(jdbc, ctx, sectionId);
+            Integer inTerm = jdbc.queryForObject("""
+                select count(*) from class_section s join grade_level g on g.id = s.grade_level_id
+                  join academic_term t on t.id = ? and t.programme_id = g.programme_id and t.academic_year_id = s.academic_year_id
+                 where s.id = ?
+                """, Integer.class, termId, sectionId);
+            if (inTerm == null || inTerm == 0) {
+                throw ApiException.notFound();
+            }
+            Set<UUID> enrolled = new HashSet<>(jdbc.queryForList(
+                "select student_person_id from student_enrollment where class_section_id = ? and status = 'ENROLLED'", UUID.class, sectionId));
+            int saved = 0;
+            for (CommentEntry e : req.entries()) {
+                if (!enrolled.contains(e.studentId())) {
+                    throw ApiException.badRequest("not_in_class", "A student in this list is not in this class.");
+                }
+                String text = e.comment() == null ? "" : e.comment().trim();
+                if (text.isEmpty()) {
+                    jdbc.update("delete from report_card_comment where student_person_id = ? and term_id = ?", e.studentId(), termId);
+                } else {
+                    jdbc.update("""
+                        insert into report_card_comment (tenant_id, student_person_id, term_id, comment, written_by)
+                        values (?, ?, ?, ?, ?)
+                        on conflict (tenant_id, student_person_id, term_id)
+                        do update set comment = excluded.comment, written_by = excluded.written_by, written_at = now()
+                        """, ctx.tenant().value(), e.studentId(), termId, text, ctx.actor().personId());
+                }
+                saved++;
+            }
+            audit.write(jdbc, ctx, "report_card.comments_saved", "class_section", sectionId.toString(), "SUCCESS", null,
+                Map.of("termId", termId, "count", saved));
+            return Map.of("saved", saved);
+        });
+    }
+
     @PostMapping("/sections/{sectionId}/report-cards/publish")
     public PublishResult publish(RequestContext ctx, @PathVariable UUID sectionId, @RequestParam UUID termId,
                                  @Valid @RequestBody(required = false) PublishRequest req) {
@@ -265,10 +313,12 @@ public class AssessmentController {
                 int revision = s.publishedRevision() == null ? 1 : s.publishedRevision() + 1;
                 jdbc.update("""
                     insert into report_card (tenant_id, student_person_id, term_id, class_section_id, revision, revision_reason,
-                                             grade_scale_version, grade_scale, subjects, overall_percent, overall_grade, published_by)
-                    values (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?)
+                                             grade_scale_version, grade_scale, subjects, overall_percent, overall_grade, published_by,
+                                             class_average, class_rank, class_size, teacher_comment)
+                    values (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?, ?, ?, ?, ?)
                     """, ctx.tenant().value(), s.studentId(), termId, sectionId, revision, revision == 1 ? null : reason,
-                    c.scaleVersion(), scaleJson, write(s.lines()), s.overall(), s.grade(), ctx.actor().personId());
+                    c.scaleVersion(), scaleJson, write(s.lines()), s.overall(), s.grade(), ctx.actor().personId(),
+                    s.classAverage(), s.rank(), s.classSize(), s.comment());
             }
             if (!todo.isEmpty()) {
                 audit.write(jdbc, ctx, revising ? "report_card.revised" : "report_card.published", "class_section", sectionId.toString(),
@@ -286,7 +336,7 @@ public class AssessmentController {
             authz.requireOrNotFound(jdbc, ctx, Permission.STUDENT_READ_ACADEMIC, Resource.ordinary("report_card", null, path, studentId));
             return jdbc.query("""
                 select distinct on (r.term_id) r.id, r.term_id, t.label, g.name || ' ' || s.code, r.revision, r.revision_reason,
-                       r.subjects::text, r.overall_percent, r.overall_grade, r.grade_scale::text, r.published_at
+                       r.subjects::text, r.overall_percent, r.overall_grade, r.grade_scale::text, r.published_at, r.class_average, r.teacher_comment
                   from report_card r
                   join academic_term t on t.id = r.term_id
                   join class_section s on s.id = r.class_section_id
@@ -295,7 +345,7 @@ public class AssessmentController {
                  order by r.term_id, r.revision desc
                 """, (rs, i) -> new ReportCardView(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4),
                     rs.getInt(5), rs.getString(6), lines(rs.getString(7)), rs.getBigDecimal(8), rs.getString(9), parse(rs.getString(10)),
-                    rs.getObject(11, OffsetDateTime.class)), studentId).stream()
+                    rs.getObject(11, OffsetDateTime.class), rs.getBigDecimal(12), rs.getString(13)), studentId).stream()
                 .sorted(java.util.Comparator.comparing(ReportCardView::publishedAt).reversed()).toList();
         });
     }
@@ -303,7 +353,8 @@ public class AssessmentController {
     // ---- computation ----------------------------------------------------------------------------------------
 
     private record StudentResult(UUID studentId, String name, List<SubjectLine> lines, BigDecimal overall, String grade,
-                                 Integer publishedRevision, boolean changed) { }
+                                 Integer publishedRevision, boolean changed, Integer rank, Integer classSize, BigDecimal classAverage,
+                                 String comment) { }
 
     private record Computation(UUID sectionId, UUID termId, List<String> blockers, JsonNode scaleJson, Integer scaleVersion,
                                List<StudentResult> students) { }
@@ -384,10 +435,14 @@ public class AssessmentController {
         if (blockers.isEmpty()) {
             Map<UUID, Object[]> published = new HashMap<>();
             jdbc.query("""
-                select distinct on (student_person_id) student_person_id, revision, subjects::text, overall_percent
+                select distinct on (student_person_id) student_person_id, revision, subjects::text, overall_percent, class_rank, teacher_comment
                   from report_card where class_section_id = ? and term_id = ? order by student_person_id, revision desc
-                """, rs -> { published.put(rs.getObject(1, UUID.class), new Object[] {rs.getInt(2), rs.getString(3), rs.getBigDecimal(4)}); },
+                """, rs -> { published.put(rs.getObject(1, UUID.class), new Object[] {rs.getInt(2), rs.getString(3), rs.getBigDecimal(4), (Integer) rs.getObject(5), rs.getString(6)}); },
                 sectionId, termId);
+            Map<UUID, String> comments = new HashMap<>();
+            jdbc.query("select student_person_id, comment from report_card_comment where term_id = ? and student_person_id in (select student_person_id from student_enrollment where class_section_id = ?)",
+                rs -> { comments.put(rs.getObject(1, UUID.class), rs.getString(2)); }, termId, sectionId);
+            List<Object[]> drafts = new ArrayList<>();
             for (Object[] s : students) {
                 List<ReportCalculator.Result> inputs = new ArrayList<>();
                 for (Object[] a : assessments) {
@@ -402,11 +457,24 @@ public class AssessmentController {
                 }
                 List<SubjectLine> lines = out.subjects().stream()
                     .map(x -> new SubjectLine(x.subjectId(), x.subjectName(), x.percent(), x.grade(), x.assessments())).toList();
-                Object[] pub = published.get((UUID) s[0]);
+                drafts.add(new Object[] {s[0], s[1], lines, out.overallPercent(), out.overallGrade()});
+            }
+            List<ClassStanding.Standing> standing = ClassStanding.of(drafts.stream().map(d -> (BigDecimal) d[3]).toList());
+            for (int i = 0; i < drafts.size(); i++) {
+                Object[] d = drafts.get(i);
+                @SuppressWarnings("unchecked")
+                List<SubjectLine> lines = (List<SubjectLine>) d[2];
+                BigDecimal overall = (BigDecimal) d[3];
+                ClassStanding.Standing st = standing.get(i);
+                String comment = comments.get((UUID) d[0]);
+                Object[] pub = published.get((UUID) d[0]);
+                // Older cards carry no rank, so a missing published rank is not a difference.
                 boolean changed = pub == null || !sameLines(lines((String) pub[1]), lines)
-                    || ((BigDecimal) pub[2]).compareTo(out.overallPercent()) != 0;
-                results.add(new StudentResult((UUID) s[0], (String) s[1], lines, out.overallPercent(), out.overallGrade(),
-                    pub == null ? null : (Integer) pub[0], changed));
+                    || ((BigDecimal) pub[2]).compareTo(overall) != 0
+                    || (pub[3] != null && !pub[3].equals(st.rank()))
+                    || !java.util.Objects.equals(pub[4], comment);
+                results.add(new StudentResult((UUID) d[0], (String) d[1], lines, overall, (String) d[4],
+                    pub == null ? null : (Integer) pub[0], changed, st.rank(), st.size(), st.classAverage(), comment));
             }
         }
         return new Computation(sectionId, termId, List.copyOf(blockers), scaleJson, scaleVersion, results);
@@ -415,7 +483,7 @@ public class AssessmentController {
     private static Preview toPreview(Computation c) {
         return new Preview(c.sectionId(), c.termId(), c.blockers().isEmpty(), c.blockers(), c.scaleVersion(),
             c.students().stream().map(s -> new StudentPreview(s.studentId(), s.name(), s.lines(), s.overall(), s.grade(),
-                s.publishedRevision(), s.changed())).toList());
+                s.publishedRevision(), s.changed(), s.rank(), s.classSize(), s.classAverage(), s.comment())).toList());
     }
 
     // ---- helpers --------------------------------------------------------------------------------------------

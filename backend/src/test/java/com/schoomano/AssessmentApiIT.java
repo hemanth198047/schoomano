@@ -165,6 +165,38 @@ class AssessmentApiIT extends ApiITSupport {
         mvc.perform(as(get("/api/v1/students/" + S1 + "/report-cards"), "dev-meera")).andExpect(status().isNotFound());
         mvc.perform(as(get(base + "/report-preview?termId=" + term), "dev-meera")).andExpect(status().isNotFound());
 
+        // Standing: Ishaan 85.0, Jiya 70.0 after the correction, Kabir 25.0 -> ranks 1, 2, 3 and a class average of 60.0.
+        mvc.perform(as(get(base + "/report-preview?termId=" + term), "dev-ravi")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.students[?(@.name=='Ishaan Synthetic')].rank").value(hasItem(1)))
+            .andExpect(jsonPath("$.students[?(@.name=='Jiya Synthetic')].rank").value(hasItem(2)))
+            .andExpect(jsonPath("$.students[?(@.name=='Kabir Synthetic')].rank").value(hasItem(3)))
+            .andExpect(jsonPath("$.students[?(@.name=='Kabir Synthetic')].classAverage").value(hasItem(60.0)));
+
+        // Comments: a teacher of the class writes them; outsiders and children from another class are refused.
+        String comments = base + "/report-comments?termId=" + term;
+        String ishaanComment = "{\"entries\":[{\"studentId\":\"" + S1 + "\",\"comment\":\"Thoughtful and steady work this term.\"}]}";
+        mvc.perform(json(put(comments), "dev-g1111", ishaanComment)).andExpect(status().isNotFound());
+        mvc.perform(json(put(comments), "dev-ravi", "{\"entries\":[{\"studentId\":\"13000000-0000-4000-8000-000000000021\",\"comment\":\"Hello there\"}]}"))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("not_in_class"));
+        mvc.perform(json(put(comments), "dev-ravi", ishaanComment)).andExpect(status().isOk()).andExpect(jsonPath("$.saved").value(1));
+        assertEquals(1, ownerCount("select count(*) from audit_event where action = 'report_card.comments_saved' and resource_id = '" + section + "'"));
+
+        // A new comment on a published card is a change: it needs a reason and becomes the next revision, carrying
+        // the average, rank and comment as they were at that moment.
+        mvc.perform(as(get(base + "/report-preview?termId=" + term), "dev-asha")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.students[?(@.changed==true)]", hasSize(1)))
+            .andExpect(jsonPath("$.students[?(@.name=='Ishaan Synthetic')].comment").value(hasItem("Thoughtful and steady work this term.")));
+        mvc.perform(json(post(base + "/report-cards/publish?termId=" + term), "dev-asha", "{\"reason\":\"Added the class teacher's comment\"}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.published").value(1));
+        mvc.perform(as(get("/api/v1/students/" + S1 + "/report-cards"), "dev-g1111")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].revision").value(2)).andExpect(jsonPath("$[0].teacherComment").value("Thoughtful and steady work this term."))
+            .andExpect(jsonPath("$[0].classAverage").value(60.0));
+        assertEquals(1, ownerCount("select count(*) from report_card where student_person_id = '" + S1 + "' and revision = 2 and class_rank = 1 and class_size = 3"));
+        // An empty comment removes it; a card already published keeps what it said.
+        mvc.perform(json(put(comments), "dev-ravi", "{\"entries\":[{\"studentId\":\"" + S1 + "\",\"comment\":\"  \"}]}")).andExpect(status().isOk());
+        assertEquals(0, ownerCount("select count(*) from report_card_comment where student_person_id = '" + S1 + "'"));
+        assertEquals(1, ownerCount("select count(*) from report_card where student_person_id = '" + S1 + "' and teacher_comment is not null"));
+
         // A frozen card keeps its grade scale even if the scale later changes (the snapshot carries the bands).
         assertEquals(1, ownerCount("select count(*) from report_card where class_section_id = " + SECTION_SQL + " and jsonb_exists(grade_scale, 'bands') and revision = 1 and student_person_id = '" + S1 + "'"));
     }

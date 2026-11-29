@@ -538,6 +538,10 @@ export interface StudentPreview {
   overallGrade: string;
   publishedRevision: number | null;
   changed: boolean;
+  rank?: number;
+  classSize?: number;
+  classAverage?: number;
+  comment?: string | null;
 }
 
 export interface ReportPreview {
