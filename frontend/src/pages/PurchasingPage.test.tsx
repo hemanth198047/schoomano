@@ -161,4 +161,32 @@ describe('PurchasingPage', () => {
     const post = calls.find((c) => c.init.method === 'POST' && c.url.endsWith('/purchase-requests'));
     expect(JSON.parse(String(post?.init.body))).toMatchObject({ chainId: 'c1', title: 'Projector' });
   });
+
+  it('lets finance rename a vendor, change its contact and retire it', async () => {
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/vendors/') && init.method === 'PATCH')
+        return { body: { id: 'v1', name: 'Lab Supplies Ltd', contact: '98123' } };
+      if (url.includes('/budgets')) return { body: [budget] };
+      if (url.includes('/vendors')) return { body: [{ id: 'v1', name: 'Lab Supplies', contact: null }] };
+      if (url.includes('/purchase-requests')) return { body: [] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    renderWithApp(
+      <PurchasingPage me={person('finance_officer', 'Fin')} campuses={campuses} selectedCampusId="n" />,
+    );
+    await user.click(await screen.findByRole('button', { name: 'Edit Lab Supplies' }));
+    const name = screen.getByLabelText('Name of Lab Supplies');
+    await user.clear(name);
+    await user.type(name, 'Lab Supplies Ltd');
+    await user.type(screen.getByLabelText('Contact of Lab Supplies'), '98123');
+    await user.click(screen.getByRole('button', { name: 'Save Lab Supplies' }));
+    const saved = calls.find((c) => c.init.method === 'PATCH');
+    expect(saved?.url).toContain('/api/v1/vendors/v1');
+    expect(JSON.parse(String(saved?.init.body))).toEqual({ name: 'Lab Supplies Ltd', contact: '98123' });
+    await user.click(await screen.findByRole('button', { name: 'Retire Lab Supplies' }));
+    const retired = calls.filter((c) => c.init.method === 'PATCH')[1];
+    expect(JSON.parse(String(retired?.init.body))).toEqual({ active: false });
+  });
 });

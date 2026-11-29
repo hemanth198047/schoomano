@@ -17,7 +17,7 @@ web (mobile where useful), tests, docs, CI. The detail for each module is in its
 ## Wave B. Running the school day to day
 9. **M05 timetable** (M): ~~room clash screen~~ (the Timetable page already lists teacher and room clashes in words and blocks publishing), ~~bulk timetable import~~ (B75), period swaps, Saturday-only schedules.
 10. **M16 HR** (L): ~~half-day leave, holiday calendar in the day count~~ (B76), carry-forward, leave linked to substitutions, staff attendance, contracts and documents, exit workflow, edit after leaving; payroll records (L, last).
-11. **M15 finance** (L): purchase orders and goods received, quotes and comparison, partial payments, ledger and chart of accounts, bank reconciliation, budget carry-over, group consolidated reports, vendor edit screen.
+11. **M15 finance** (L): purchase orders and goods received, quotes and comparison, partial payments, ledger and chart of accounts, bank reconciliation, budget carry-over, group consolidated reports, ~~vendor edit screen~~ (B78).
 12. **M17 transport** (M): ~~guardian boarding notices~~ (B77), edit routes and vehicles, reorder stops, fees linkage, authorised pick-up adults, incident log, driver and vehicle documents. (GPS tracking needs hardware, outside.)
 13. **M18 co-curricular** (M): fixtures, house points, achievements and certificates, per-activity leaders, waiting lists, activity fees, parent consent, edit activity, reports.
 14. **M19 trips** (M): invoice the trip fee, signed consent and medical declaration, risk assessment, staff ratio, notices when consent is missing, emergency contacts on the day, reports.

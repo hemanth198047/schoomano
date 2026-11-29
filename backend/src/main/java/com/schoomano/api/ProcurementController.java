@@ -23,6 +23,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -62,6 +63,9 @@ public class ProcurementController {
 
     public record VendorView(UUID id, String name, String contact) { }
 
+    /** Leave a field out to keep it. An empty contact clears it. Retiring a vendor (active false) hides it from new requests. */
+    public record VendorChange(@Size(min = 2, max = 120) String name, @Size(max = 200) String contact, Boolean active) { }
+
     public record BudgetSet(@NotBlank @Size(min = 2, max = 60) String category, @Min(1) long amountPaise) { }
 
     public record BudgetView(UUID id, String category, long amountPaise, long committedPaise, long paidPaise) { }
@@ -96,6 +100,31 @@ public class ProcurementController {
             } catch (DataIntegrityViolationException e) {
                 throw new ApiException(HttpStatus.CONFLICT, "duplicate_vendor", "This campus already has a vendor with that name.");
             }
+        });
+    }
+
+    @PatchMapping("/vendors/{vendorId}")
+    public VendorView changeVendor(RequestContext ctx, @PathVariable UUID vendorId, @Valid @RequestBody VendorChange req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID campusId = jdbc.queryForList("select campus_id from vendor where id = ?", UUID.class, vendorId)
+                .stream().findFirst().orElseThrow(ApiException::notFound);
+            authz.requireOrNotFound(jdbc, ctx, Permission.BUDGET_MANAGE, Resource.ordinary("vendor", null, access.campusPath(jdbc, ctx, campusId), null));
+            if (req.name() != null && req.name().isBlank()) {
+                throw ApiException.badRequest("invalid_name", "The vendor needs a name.");
+            }
+            try {
+                jdbc.update("""
+                    update vendor set name = coalesce(?, name), contact = case when ?::text is null then contact else nullif(btrim(?::text), '') end,
+                           active = coalesce(?, active)
+                     where id = ?
+                    """, req.name() == null ? null : req.name().trim(), req.contact(), req.contact(), req.active(), vendorId);
+            } catch (DataIntegrityViolationException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "duplicate_vendor", "This campus already has a vendor with that name.");
+            }
+            audit.write(jdbc, ctx, "procurement.vendor_changed", "vendor", vendorId.toString(), "SUCCESS", null,
+                Map.of("renamed", req.name() != null, "contactChanged", req.contact() != null, "active", String.valueOf(req.active())));
+            return jdbc.queryForObject("select id, name, contact from vendor where id = ?",
+                (rs, i) -> new VendorView(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3)), vendorId);
         });
     }
 

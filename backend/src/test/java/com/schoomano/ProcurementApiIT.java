@@ -1,8 +1,10 @@
 package com.schoomano;
 
 import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -130,5 +132,35 @@ class ProcurementApiIT extends ApiITSupport {
 
         assertEquals(1, ownerCount("select count(*) from audit_event where action = 'procurement.paid' and resource_id = '" + first + "'"));
         assertEquals(1, ownerCount("select count(*) from audit_event where action = 'procurement.approved' and resource_id = '" + first + "'"));
+    }
+
+    @Test
+    void financeRenamesAndRetiresAVendorAndNobodyElseMay() throws Exception {
+        staff("b03", "dev-fin903", "finance_officer");
+        String vendors = "/api/v1/campuses/" + CAMPUS + "/vendors";
+        String id = JsonPath.read(create(vendors, "dev-fin903", "{\"name\":\"Change Me IT\",\"contact\":\"1234\"}"), "$.id");
+        create(vendors, "dev-fin903", "{\"name\":\"Taken Name IT\"}");
+        String change = "/api/v1/vendors/" + id;
+
+        // Only people who manage budgets can change a vendor; everyone else just gets "not found".
+        mvc.perform(json(patch(change), "dev-ravi", "{\"name\":\"Hacked\"}")).andExpect(status().isNotFound());
+        mvc.perform(json(patch(change), "dev-meera", "{\"name\":\"Hacked\"}")).andExpect(status().isNotFound());
+        mvc.perform(json(patch(change), "dev-other", "{\"name\":\"Hacked\"}")).andExpect(status().isNotFound());
+        mvc.perform(json(patch("/api/v1/vendors/" + java.util.UUID.randomUUID()), "dev-fin903", "{\"name\":\"Nobody\"}")).andExpect(status().isNotFound());
+
+        // Rename, clear the contact, but never to a blank or an existing name.
+        mvc.perform(json(patch(change), "dev-fin903", "{\"name\":\"   \"}")).andExpect(status().isBadRequest());
+        mvc.perform(json(patch(change), "dev-fin903", "{\"name\":\"Taken Name IT\"}")).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("duplicate_vendor"));
+        mvc.perform(json(patch(change), "dev-fin903", "{\"name\":\"Changed Name IT\",\"contact\":\"\"}")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.name").value("Changed Name IT")).andExpect(jsonPath("$.contact").doesNotExist());
+        mvc.perform(json(patch(change), "dev-fin903", "{\"contact\":\"5678\"}")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.name").value("Changed Name IT")).andExpect(jsonPath("$.contact").value("5678"));
+
+        // Retiring removes it from the list that new requests choose from.
+        mvc.perform(as(get(vendors), "dev-ravi")).andExpect(jsonPath("$[*].id").value(hasItem(id)));
+        mvc.perform(json(patch(change), "dev-fin903", "{\"active\":false}")).andExpect(status().isOk());
+        mvc.perform(as(get(vendors), "dev-ravi")).andExpect(jsonPath("$[*].id").value(not(hasItem(id))));
+        assertEquals(3, ownerCount("select count(*) from audit_event where action = 'procurement.vendor_changed' and resource_id = '" + id + "'"));
     }
 }

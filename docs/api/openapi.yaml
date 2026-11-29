@@ -2626,6 +2626,28 @@ paths:
       responses:
         '200': { description: Flags, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/HealthFlag' } } } } }
         '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/vendors/{vendorId}:
+    patch:
+      tags: [Procurement]
+      summary: Rename a vendor, change its contact, or retire it (BUDGET_MANAGE, audited)
+      description: Leave a field out to keep it. An empty contact clears it. A retired vendor (active false) disappears from the vendor list and cannot be chosen for new requests.
+      parameters:
+        - { name: vendorId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, minLength: 2, maxLength: 120 }
+                contact: { type: string, maxLength: 200 }
+                active: { type: boolean }
+      responses:
+        '200': { description: Changed, content: { application/json: { schema: { type: object, properties: { id: { type: string, format: uuid }, name: { type: string }, contact: { type: string, nullable: true } } } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: duplicate_vendor, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/campuses/{campusId}/vendors:
     get:
       tags: [Procurement]

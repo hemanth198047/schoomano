@@ -123,7 +123,13 @@ function Body({ me, campusId, yearId }: { me: Me; campusId: string; yearId: stri
             </ul>
           ))}
         {canSetBudgets(me) && <BudgetForm yearId={yearId} onSaved={reloadBudgets} />}
-        {canSetBudgets(me) && <VendorForm campusId={campusId} onSaved={reloadVendors} />}
+        {canSetBudgets(me) && (
+          <VendorForm
+            campusId={campusId}
+            vendors={vendors.status === 'ready' ? vendors.data : []}
+            onSaved={reloadVendors}
+          />
+        )}
       </section>
       {canRaise(me) && budgets.status === 'ready' && (
         <Raise
@@ -200,7 +206,15 @@ function BudgetForm({ yearId, onSaved }: { yearId: string; onSaved: () => void }
   );
 }
 
-function VendorForm({ campusId, onSaved }: { campusId: string; onSaved: () => void }) {
+function VendorForm({
+  campusId,
+  vendors,
+  onSaved,
+}: {
+  campusId: string;
+  vendors: Vendor[];
+  onSaved: () => void;
+}) {
   const session = useApiSession();
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -235,7 +249,80 @@ function VendorForm({ campusId, onSaved }: { campusId: string; onSaved: () => vo
           Add vendor
         </Button>
       </p>
+      {vendors.length > 0 && (
+        <>
+          <h3>Vendors</h3>
+          <ul className="plain-list">
+            {vendors.map((v) => (
+              <VendorRow key={v.id} vendor={v} onSaved={onSaved} />
+            ))}
+          </ul>
+        </>
+      )}
     </div>
+  );
+}
+
+/** Rename a vendor, change its contact, or retire it (a retired vendor cannot be chosen for new requests). */
+function VendorRow({ vendor, onSaved }: { vendor: Vendor; onSaved: () => void }) {
+  const session = useApiSession();
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(vendor.name);
+  const [contact, setContact] = useState(vendor.contact ?? '');
+  const [error, setError] = useState<string | null>(null);
+  async function change(body: Record<string, unknown>) {
+    setError(null);
+    try {
+      await apiRequest(session, `/api/v1/vendors/${vendor.id}`, { method: 'PATCH', body });
+      setEditing(false);
+      onSaved();
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+  return (
+    <li>
+      {editing ? (
+        <div className="form form--inline">
+          <Field label={`Name of ${vendor.name}`}>
+            {(p) => <input {...p} value={name} onChange={(e) => setName(e.target.value)} />}
+          </Field>
+          <Field label={`Contact of ${vendor.name}`}>
+            {(p) => <input {...p} value={contact} onChange={(e) => setContact(e.target.value)} />}
+          </Field>
+          <Button
+            variant="primary"
+            disabled={name.trim().length < 2}
+            onClick={() => void change({ name: name.trim(), contact: contact.trim() })}
+          >
+            {`Save ${vendor.name}`}
+          </Button>
+          <Button variant="quiet" onClick={() => setEditing(false)}>
+            Cancel
+          </Button>
+        </div>
+      ) : (
+        <>
+          <strong>{vendor.name}</strong>
+          {vendor.contact ? `, ${vendor.contact}` : ''}{' '}
+          <Button variant="quiet" aria-label={`Edit ${vendor.name}`} onClick={() => setEditing(true)}>
+            Edit
+          </Button>
+          <Button
+            variant="quiet"
+            aria-label={`Retire ${vendor.name}`}
+            onClick={() => void change({ active: false })}
+          >
+            Retire
+          </Button>
+        </>
+      )}
+      {error && (
+        <p className="notice" role="alert">
+          {error}
+        </p>
+      )}
+    </li>
   );
 }
 
