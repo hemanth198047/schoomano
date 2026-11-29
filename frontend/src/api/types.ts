@@ -404,7 +404,7 @@ export interface InvoicePayment {
   id: string;
   amountPaise: number;
   method: 'GATEWAY' | 'CASH' | 'CHEQUE' | 'UPI_OFFICE';
-  status: 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'NEEDS_REFUND';
+  status: 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'NEEDS_REFUND' | 'EXPIRED';
   reference: string | null;
   createdAt: string;
   completedAt: string | null;

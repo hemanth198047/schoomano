@@ -162,4 +162,37 @@ do $$ declare i uuid; j uuid; p uuid; q uuid; r text; begin
   raise notice 'FT7 pass: webhook once-only, mismatch, failure, overpayment, unknown order';
 end $$;
 
+-- FT8: stale online payments expire, and a late success still lands.
+-- Backdating a payment is an owner action (the application role cannot update payments), so this block runs as the owner.
+reset role;
+do $$ declare i uuid; j uuid; old_p uuid; new_p uuid; cash_p uuid; late_p uuid; begin
+  i := pg_temp.inv(500000, array[300000, 200000]);
+  old_p := pg_temp.online(i, 100000, 'order_E1');
+  new_p := pg_temp.online(i, 100000, 'order_E2');
+  cash_p := pg_temp.cash(i, 50000);
+  update payment set created_at = now() - interval '2 days' where id = old_p;
+  if fee_expire_stale_payments(24) <> 1 then raise exception 'FT8 failed: wrong number expired'; end if;
+  if (select status from payment where id = old_p) <> 'EXPIRED' or (select status from payment where id = new_p) <> 'PENDING'
+     or (select status from payment where id = cash_p) <> 'SUCCEEDED' then raise exception 'FT8 failed: wrong payments expired'; end if;
+  if fee_expire_stale_payments(24) <> 0 then raise exception 'FT8 failed: expired again'; end if;
+  begin perform fee_expire_stale_payments(0); raise exception 'FT8 failed: zero hours accepted';
+  exception when check_violation then null; end;
+  -- Only the provider can settle an expired payment, and only as money received.
+  begin update payment set status = 'FAILED' where id = old_p; raise exception 'FT8 failed: expired payment set to failed';
+  exception when check_violation then null; end;
+  if fee_apply_gateway_event('sandbox', 'evt-e1', 'order_E1', 'pay_E1', 100000, 'FAILED') <> 'IGNORED' then raise exception 'FT8 failed: late failure'; end if;
+  if (select status from payment where id = old_p) <> 'EXPIRED' then raise exception 'FT8 failed: late failure changed the payment'; end if;
+  if fee_apply_gateway_event('sandbox', 'evt-e2', 'order_E1', 'pay_E1', 100000, 'SUCCEEDED') <> 'APPLIED' then raise exception 'FT8 failed: late success not applied'; end if;
+  if pg_temp.st(i) <> 'PARTIALLY_PAID:150000' then raise exception 'FT8 failed: invoice did not follow the late success: %', pg_temp.st(i); end if;
+  -- A late success the invoice can no longer take is held for refund, not lost.
+  j := pg_temp.inv(100000, array[100000]);
+  late_p := pg_temp.online(j, 100000, 'order_E3');
+  update payment set created_at = now() - interval '2 days' where id = late_p;
+  perform fee_expire_stale_payments(24);
+  perform pg_temp.cash(j, 100000);
+  if fee_apply_gateway_event('sandbox', 'evt-e3', 'order_E3', 'pay_E3', 100000, 'SUCCEEDED') <> 'OVERPAYMENT' then raise exception 'FT8 failed: late overpayment'; end if;
+  if (select status from payment where id = late_p) <> 'NEEDS_REFUND' then raise exception 'FT8 failed: late overpayment not held'; end if;
+  raise notice 'FT8 pass: stale payments expire and late money still lands';
+end $$;
+
 rollback;
