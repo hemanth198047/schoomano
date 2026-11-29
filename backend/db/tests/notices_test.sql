@@ -122,4 +122,37 @@ do $$ begin
   raise notice 'NT7 pass: deliveries are written only by the notice functions';
 end $$;
 
+-- NT8: a school group's own quiet hours, including a window that crosses midnight and one inside a day.
+-- The time function is internal (not granted to the application role), so the window checks run as the owner.
+reset role;
+do $$ begin
+  if notice_next_sms_time_for('10000000-0000-4000-8000-000000000001', '2026-11-24 22:00+05:30') <> '2026-11-25 07:00+05:30'
+    then raise exception 'NT8 failed: default window not used'; end if;
+  insert into notice_quiet_hours (tenant_id, quiet_from, quiet_to, set_by)
+  values ('10000000-0000-4000-8000-000000000001', '22:00', '06:00', '13000000-0000-4000-8000-000000000001');
+  if notice_next_sms_time_for('10000000-0000-4000-8000-000000000001', '2026-11-24 21:30+05:30') <> '2026-11-24 21:30+05:30'
+    then raise exception 'NT8 failed: 21:30 held although the window starts at 22:00'; end if;
+  if notice_next_sms_time_for('10000000-0000-4000-8000-000000000001', '2026-11-24 22:00+05:30') <> '2026-11-25 06:00+05:30'
+    then raise exception 'NT8 failed: 22:00 not held'; end if;
+  if notice_next_sms_time_for('10000000-0000-4000-8000-000000000001', '2026-11-25 05:59+05:30') <> '2026-11-25 06:00+05:30'
+    then raise exception 'NT8 failed: 05:59 not held'; end if;
+  if notice_next_sms_time_for('10000000-0000-4000-8000-000000000001', '2026-11-25 06:30+05:30') <> '2026-11-25 06:30+05:30'
+    then raise exception 'NT8 failed: 06:30 held although the window ended at 06:00'; end if;
+  update notice_quiet_hours set quiet_from = '13:00', quiet_to = '15:00';
+  if notice_next_sms_time_for('10000000-0000-4000-8000-000000000001', '2026-11-24 14:00+05:30') <> '2026-11-24 15:00+05:30'
+    then raise exception 'NT8 failed: afternoon window'; end if;
+  if notice_next_sms_time_for('10000000-0000-4000-8000-000000000001', '2026-11-24 23:00+05:30') <> '2026-11-24 23:00+05:30'
+    then raise exception 'NT8 failed: night held although the window is in the afternoon'; end if;
+  begin update notice_quiet_hours set quiet_to = quiet_from; raise exception 'NT8 failed: empty window accepted';
+  exception when check_violation then null; end;
+end $$;
+set local role schoomano_app;
+do $$ begin
+  if (select count(*) from notice_quiet_hours) <> 1 then raise exception 'NT8 failed: own setting not visible'; end if;
+  perform set_config('app.tenant_id', '20000000-0000-4000-8000-000000000001', true);
+  if (select count(*) from notice_quiet_hours) <> 0 then raise exception 'NT8 failed: other tenant sees the setting'; end if;
+  perform set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true);
+  raise notice 'NT8 pass: quiet hours are per school group';
+end $$;
+
 rollback;
