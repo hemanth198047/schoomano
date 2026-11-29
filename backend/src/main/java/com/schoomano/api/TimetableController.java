@@ -564,7 +564,7 @@ public class TimetableController {
     }
 
     /** The database's own refusals (clash, wrong campus, retired room...) become plain, specific messages. */
-    private static <T> T guarded(Supplier<T> work) {
+    static <T> T guarded(Supplier<T> work) {
         try {
             return work.get();
         } catch (DataIntegrityViolationException e) {

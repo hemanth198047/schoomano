@@ -18,6 +18,7 @@ import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
+import { TimetableImport } from './TimetableImport';
 
 export const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -371,6 +372,16 @@ function Planner({ campuses, selectedCampusId }: { campuses: Campus[]; selectedC
             Add lesson
           </Button>
         </form>
+      )}
+
+      {yearId && (
+        <TimetableImport
+          yearId={yearId}
+          onImported={() => {
+            reloadEntries();
+            reloadStatus();
+          }}
+        />
       )}
 
       {yearId && (

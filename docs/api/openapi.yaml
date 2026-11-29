@@ -1539,6 +1539,63 @@ paths:
       responses:
         '200': { description: Published, content: { application/json: { schema: { $ref: '#/components/schemas/TimetableStatus' } } } }
         '409': { description: publish_rejected, with the clashes as problems, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/academic-years/{yearId}/timetable/import/preview:
+    post:
+      tags: [Timetable]
+      summary: Preview a CSV of lessons without saving anything (TIMETABLE_MANAGE)
+      description: Columns class, day, period, subject, teacher and optionally room. Every row is NEW, SAME (already there) or PROBLEM with a reason.
+      parameters:
+        - { name: yearId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [csv], properties: { csv: { type: string, maxLength: 600000 } } }
+      responses:
+        '200':
+          description: The plan
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  toAdd: { type: integer }
+                  unchanged: { type: integer }
+                  problems: { type: integer }
+                  fileProblem: { type: string, nullable: true }
+                  canImport: { type: boolean }
+                  rows:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        line: { type: integer }
+                        status: { type: string, enum: [NEW, SAME, PROBLEM] }
+                        message: { type: string, nullable: true }
+                        classLabel: { type: string }
+                        day: { type: string }
+                        period: { type: string }
+                        subject: { type: string }
+                        teacher: { type: string }
+                        room: { type: string }
+  /api/v1/academic-years/{yearId}/timetable/import:
+    post:
+      tags: [Timetable]
+      summary: Import a CSV of lessons, all or nothing (TIMETABLE_MANAGE, audited)
+      parameters:
+        - { name: yearId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [csv], properties: { csv: { type: string, maxLength: 600000 } } }
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema: { type: object, properties: { added: { type: integer }, unchanged: { type: integer } } }
+        '409': { description: import_rejected (a row has a problem, or nothing new), with the problems listed, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/academic-years/{yearId}/timetable/unpublish:
     post:
       tags: [Timetable]
