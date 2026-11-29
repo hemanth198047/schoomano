@@ -8,12 +8,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import com.schoomano.platform.NoticeDispatcher;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 /** B19: routes, stops and capacity set by the campus; boarding recorded by the attendant; guardians see their own child. */
 class TransportApiIT extends ApiITSupport {
+
+    @Autowired
+    NoticeDispatcher dispatcher;
 
     static final String TENANT = "10000000-0000-4000-8000-000000000001";
     static final String CAMPUS = "12000000-0000-4000-8000-000000000001";
@@ -94,6 +99,13 @@ class TransportApiIT extends ApiITSupport {
         mvc.perform(json(post(board), "dev-att-d02", boarded)).andExpect(status().isOk()).andExpect(jsonPath("$.replayed").value(false));
         mvc.perform(json(post(board), "dev-att-d02", boarded)).andExpect(status().isOk()).andExpect(jsonPath("$.replayed").value(true));
         assertEquals(1, ownerCount("select count(*) from outbox_event where event_type = 'transport.boarded' and aggregate_id = '" + ANAYA + "'"));
+
+        // The guardians are told in the app that Anaya got on the bus, once, and the other school hears nothing.
+        dispatcher.runOnce();
+        mvc.perform(as(get("/api/v1/notices/mine"), "dev-meera")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[?(@.title=='Boarded the bus' && @.kind=='TRANSPORT')].body").value(hasItem(org.hamcrest.Matchers.containsString("got on the bus (morning trip)"))));
+        mvc.perform(as(get("/api/v1/notices/mine"), "dev-other")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[?(@.kind=='TRANSPORT')]").isEmpty());
 
         // Guardians see their own child's route and today's boarding; the restricted guardian and other schools do not.
         mvc.perform(as(get("/api/v1/students/" + ANAYA + "/transport"), "dev-meera")).andExpect(status().isOk())
