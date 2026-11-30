@@ -1,7 +1,9 @@
 package com.schoomano;
 
 import static org.hamcrest.Matchers.hasSize;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -68,5 +70,59 @@ class LearningApiIT extends ApiITSupport {
         mvc.perform(as(post("/api/v1/homework/" + h1 + "/cancel"), "dev-ravi")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"));
         mvc.perform(as(get(anaya), "dev-meera")).andExpect(jsonPath("$[?(@.title=='Draw a plant')]", hasSize(0)));
         org.junit.jupiter.api.Assertions.assertEquals(1, ownerCount("select count(*) from audit_event where action = 'homework.cancelled' and resource_id = '" + h1 + "'"));
+    }
+
+    @Test
+    void unitsAreEditedMovedAndRemovedUnlessCovered() throws Exception {
+        String grade = ownerString("select g.id from grade_level g join programme p on p.id = g.programme_id where p.code = 'CBSE-K12' and g.code = 'G6'");
+        String eng = ownerString("select s.id from subject s join programme p on p.id = s.programme_id where p.code = 'CBSE-K12' and s.code = 'ENG'");
+        String sec = ownerString("select md5('section-CBSE-K12-6-A')::uuid");
+        String syllabus = "/api/v1/grade-levels/" + grade + "/curriculum";
+        String a = null;
+        String b = null;
+        String c = null;
+        try {
+            a = unit(syllabus, eng, "IT Edit A");
+            b = unit(syllabus, eng, "IT Edit B");
+            c = unit(syllabus, eng, "IT Edit C");
+
+            // Edit: curriculum managers only; a teacher is refused, a guardian is told nothing, a blank title is invalid.
+            String change = "{\"title\":\"IT Edit A renamed\",\"outcomes\":\"Read aloud\"}";
+            mvc.perform(json(patch("/api/v1/curriculum-units/" + a), "dev-ravi", change)).andExpect(status().isForbidden());
+            mvc.perform(json(patch("/api/v1/curriculum-units/" + a), "dev-meera", change)).andExpect(status().isNotFound());
+            mvc.perform(json(patch("/api/v1/curriculum-units/" + a), "dev-asha", "{\"title\":\" \"}")).andExpect(status().isBadRequest());
+            mvc.perform(json(patch("/api/v1/curriculum-units/" + a), "dev-asha", change)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("IT Edit A renamed")).andExpect(jsonPath("$.outcomes").value("Read aloud"));
+
+            // Move: B goes above A; moving the top unit up again changes nothing; a bad direction is refused.
+            mvc.perform(json(post("/api/v1/curriculum-units/" + b + "/move"), "dev-ravi", "{\"direction\":\"UP\"}")).andExpect(status().isForbidden());
+            mvc.perform(json(post("/api/v1/curriculum-units/" + b + "/move"), "dev-asha", "{\"direction\":\"SIDEWAYS\"}")).andExpect(status().isBadRequest());
+            mvc.perform(json(post("/api/v1/curriculum-units/" + b + "/move"), "dev-asha", "{\"direction\":\"UP\"}")).andExpect(status().isOk());
+            org.junit.jupiter.api.Assertions.assertEquals(1, ownerCount("select count(*) from curriculum_unit where id = '" + b + "' and ordinal < (select ordinal from curriculum_unit where id = '" + a + "')"));
+            mvc.perform(json(post("/api/v1/curriculum-units/" + b + "/move"), "dev-asha", "{\"direction\":\"UP\"}")).andExpect(status().isOk());
+            org.junit.jupiter.api.Assertions.assertEquals(1, ownerCount("select count(*) from curriculum_unit where id = '" + b + "' and ordinal < (select ordinal from curriculum_unit where id = '" + a + "')"));
+            mvc.perform(json(post("/api/v1/curriculum-units/" + b + "/move"), "dev-asha", "{\"direction\":\"DOWN\"}")).andExpect(status().isOk());
+            org.junit.jupiter.api.Assertions.assertEquals(1, ownerCount("select count(*) from curriculum_unit where id = '" + a + "' and ordinal < (select ordinal from curriculum_unit where id = '" + b + "')"));
+
+            // Remove: a covered unit stays; an uncovered one goes, once.
+            mvc.perform(json(post("/api/v1/sections/" + sec + "/coverage"), "dev-asha", "{\"unitId\":\"" + c + "\"}")).andExpect(status().isCreated());
+            mvc.perform(as(delete("/api/v1/curriculum-units/" + c), "dev-ravi")).andExpect(status().isForbidden());
+            mvc.perform(as(delete("/api/v1/curriculum-units/" + c), "dev-asha")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("unit_covered"));
+            mvc.perform(as(delete("/api/v1/curriculum-units/" + b), "dev-asha")).andExpect(status().isOk());
+            mvc.perform(as(delete("/api/v1/curriculum-units/" + b), "dev-asha")).andExpect(status().isNotFound());
+            org.junit.jupiter.api.Assertions.assertEquals(1, ownerCount("select count(*) from audit_event where action = 'curriculum.unit_removed' and resource_id = '" + b + "'"));
+            org.junit.jupiter.api.Assertions.assertEquals(1, ownerCount("select count(*) from audit_event where action = 'curriculum.unit_changed' and resource_id = '" + a + "'"));
+        } finally {
+            ownerUpdate("alter table unit_coverage disable trigger unit_coverage_no_change;"
+                + "delete from unit_coverage where unit_id in (select id from curriculum_unit where title like 'IT Edit %');"
+                + "alter table unit_coverage enable trigger unit_coverage_no_change;"
+                + "delete from curriculum_unit where title like 'IT Edit %';");
+        }
+    }
+
+    private String unit(String syllabus, String subject, String title) throws Exception {
+        return JsonPath.read(mvc.perform(json(post(syllabus), "dev-asha", "{\"subjectId\":\"" + subject + "\",\"title\":\"" + title + "\"}"))
+            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
     }
 }

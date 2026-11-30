@@ -1,6 +1,6 @@
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Campus, Me } from '../api/types';
 import { axeViolations, renderWithApp, stubFetch } from '../test/render';
 import { CompliancePage, canManageCompliance, canSeeCompliance } from './CompliancePage';
@@ -30,6 +30,30 @@ const fire = {
   evidenceCount: 0,
 };
 const server = (url: string, init: { method?: string }) => {
+  if (url.endsWith('/compliance-pack')) return { body: {} };
+  if (url.endsWith('/compliance/overview'))
+    return {
+      body: [
+        {
+          campusId: 'n',
+          campusName: 'North Campus',
+          overdue: 2,
+          dueSoon: 1,
+          current: 4,
+          done: 0,
+          retired: 0,
+        },
+        {
+          campusId: 's',
+          campusName: 'South Campus',
+          overdue: 0,
+          dueSoon: 3,
+          current: 5,
+          done: 1,
+          retired: 0,
+        },
+      ],
+    };
   if (url.endsWith('/evidence') && init.method === 'POST')
     return { status: 201, body: { ...fire, standing: 'CURRENT' } };
   if (url.endsWith('/evidence')) return { body: [] };
@@ -82,5 +106,36 @@ describe('CompliancePage', () => {
       doneOn: '2026-11-26',
       reference: 'FS-114',
     });
+  });
+  it('downloads the evidence pack', async () => {
+    const createObjectURL = vi.fn(() => 'blob:pack');
+    Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() });
+    const calls = stubFetch(server);
+    const user = userEvent.setup();
+    renderWithApp(<CompliancePage me={person('campus_admin')} campuses={campuses} selectedCampusId="n" />);
+    await user.click(await screen.findByRole('button', { name: 'Download evidence pack' }));
+    await vi.waitFor(() => expect(createObjectURL).toHaveBeenCalled());
+    expect(calls.some((c) => c.url.endsWith('/campuses/n/compliance-pack'))).toBe(true);
+  });
+
+  it('shows a group administrator how each campus stands', async () => {
+    stubFetch(server);
+    const two: Campus[] = [...campuses, { ...campuses[0]!, id: 's', code: 'S', name: 'South Campus' }];
+    const group: Me = {
+      ...person('group_admin'),
+      roles: [{ roleKey: 'group_admin', scopeLevel: 'GROUP', scopeId: 't', scopeName: 'Nilgiri' }],
+    };
+    const { container } = renderWithApp(<CompliancePage me={group} campuses={two} selectedCampusId="n" />);
+    expect(await screen.findByRole('heading', { name: 'All campuses' })).toBeInTheDocument();
+    expect(screen.getByRole('rowheader', { name: 'South Campus' })).toBeInTheDocument();
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it('does not show the all-campuses table to the campus office', async () => {
+    stubFetch(server);
+    const two: Campus[] = [...campuses, { ...campuses[0]!, id: 's', code: 'S', name: 'South Campus' }];
+    renderWithApp(<CompliancePage me={person('campus_admin')} campuses={two} selectedCampusId="n" />);
+    await screen.findByText('Register');
+    expect(screen.queryByRole('heading', { name: 'All campuses' })).not.toBeInTheDocument();
   });
 });

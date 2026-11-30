@@ -263,7 +263,21 @@ function Units({ me, cls, subjectId }: { me: Me; cls: ClassChoice; subjectId: st
   );
   const [title, setTitle] = useState('');
   const [outcomes, setOutcomes] = useState('');
+  const [editing, setEditing] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editOutcomes, setEditOutcomes] = useState('');
   const [error, setError] = useState<string | null>(null);
+
+  async function act(path: string, init: { method: string; body?: unknown }, after?: () => void) {
+    setError(null);
+    try {
+      await apiRequest(session, path, init);
+      after?.();
+      reload();
+    } catch (e) {
+      setError(message(e));
+    }
+  }
 
   async function mark(unitId: string) {
     setError(null);
@@ -317,6 +331,90 @@ function Units({ me, cls, subjectId }: { me: Me; cls: ClassChoice; subjectId: st
                   )
                 )}
                 {u.outcomes && <p className="muted">{u.outcomes}</p>}
+                {canEditSyllabus(me) && (
+                  <span>
+                    <Button
+                      variant="quiet"
+                      onClick={() =>
+                        void act(`/api/v1/curriculum-units/${u.id}/move`, {
+                          method: 'POST',
+                          body: { direction: 'UP' },
+                        })
+                      }
+                    >
+                      {`Move ${u.title} up`}
+                    </Button>
+                    <Button
+                      variant="quiet"
+                      onClick={() =>
+                        void act(`/api/v1/curriculum-units/${u.id}/move`, {
+                          method: 'POST',
+                          body: { direction: 'DOWN' },
+                        })
+                      }
+                    >
+                      {`Move ${u.title} down`}
+                    </Button>
+                    <Button
+                      variant="quiet"
+                      onClick={() => {
+                        setEditing(editing === u.id ? null : u.id);
+                        setEditTitle(u.title);
+                        setEditOutcomes(u.outcomes ?? '');
+                      }}
+                    >
+                      {`Edit ${u.title}`}
+                    </Button>
+                    {!u.coveredOn && (
+                      <Button
+                        variant="quiet"
+                        onClick={() => void act(`/api/v1/curriculum-units/${u.id}`, { method: 'DELETE' })}
+                      >
+                        {`Remove ${u.title}`}
+                      </Button>
+                    )}
+                  </span>
+                )}
+                {editing === u.id && (
+                  <div className="form form--inline">
+                    <Field label="Unit title">
+                      {(p) => (
+                        <input
+                          {...p}
+                          value={editTitle}
+                          maxLength={120}
+                          onChange={(e) => setEditTitle(e.target.value)}
+                        />
+                      )}
+                    </Field>
+                    <Field label="What children should learn">
+                      {(p) => (
+                        <input
+                          {...p}
+                          value={editOutcomes}
+                          maxLength={1000}
+                          onChange={(e) => setEditOutcomes(e.target.value)}
+                        />
+                      )}
+                    </Field>
+                    <Button
+                      variant="secondary"
+                      disabled={editTitle.trim().length < 2}
+                      onClick={() =>
+                        void act(
+                          `/api/v1/curriculum-units/${u.id}`,
+                          {
+                            method: 'PATCH',
+                            body: { title: editTitle.trim(), outcomes: editOutcomes.trim() || undefined },
+                          },
+                          () => setEditing(null),
+                        )
+                      }
+                    >
+                      Save unit
+                    </Button>
+                  </div>
+                )}
               </li>
             ))}
           </ol>

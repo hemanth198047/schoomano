@@ -135,4 +135,42 @@ describe('LearningPage', () => {
     const post = calls.find((c) => c.url.includes('/grade-levels/g5/curriculum'))!;
     expect(JSON.parse(String(post.init.body))).toMatchObject({ subjectId: 'sci', title: 'Photosynthesis' });
   });
+  it('lets an administrator rename, move and remove units, and hides remove for a covered one', async () => {
+    const units = [
+      { id: 'u1', ordinal: 1, title: 'Plants', outcomes: null, coveredOn: '2026-11-01' },
+      { id: 'u2', ordinal: 2, title: 'Water', outcomes: 'Know the cycle', coveredOn: null },
+    ];
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.endsWith('/homework')) return { body: [] };
+      if (url.includes('/curriculum-units/') && init.method) return { body: {} };
+      if (url.includes('/coverage?')) return { body: { subjectId: 'sci', total: 2, covered: 1, units } };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    renderWithApp(<LearningPage me={base} campuses={campuses} selectedCampusId="n" />);
+    await userEvent.selectOptions(await screen.findByLabelText('Class'), 's5a');
+    await userEvent.selectOptions((await screen.findAllByLabelText('Subject'))[1]!, 'sci');
+    expect(await screen.findByRole('button', { name: 'Move Water up' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove Plants' })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Move Water up' }));
+    const move = calls.find((c) => c.url.endsWith('/curriculum-units/u2/move'))!;
+    expect(JSON.parse(String(move.init.body))).toEqual({ direction: 'UP' });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Edit Water' }));
+    const title = screen.getAllByLabelText('Unit title')[0]!;
+    await userEvent.clear(title);
+    await userEvent.type(title, 'The water cycle');
+    await userEvent.click(screen.getByRole('button', { name: 'Save unit' }));
+    const patch = calls.find((c) => c.init.method === 'PATCH')!;
+    expect(JSON.parse(String(patch.init.body))).toEqual({
+      title: 'The water cycle',
+      outcomes: 'Know the cycle',
+    });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Water' }));
+    expect(calls.some((c) => c.init.method === 'DELETE' && c.url.endsWith('/curriculum-units/u2'))).toBe(
+      true,
+    );
+  });
 });

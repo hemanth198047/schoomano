@@ -1,6 +1,13 @@
 import { useState } from 'react';
 import { ApiError, apiRequest } from '../api/client';
-import type { Campus, FacilityRoom, MaintenanceIssue, Me, RoomBooking } from '../api/types';
+import type {
+  Campus,
+  FacilityRoom,
+  MaintenanceAssignee,
+  MaintenanceIssue,
+  Me,
+  RoomBooking,
+} from '../api/types';
 import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
@@ -193,6 +200,9 @@ function Issues({ me, campusId, rooms }: { me: Me; campusId: string; rooms: Faci
   const [details, setDetails] = useState('');
   const [roomId, setRoomId] = useState('');
   const [priority, setPriority] = useState<MaintenanceIssue['priority']>('NORMAL');
+  const [people] = useApiResource<MaintenanceAssignee[]>(
+    canManageFacilities(me) ? `/api/v1/campuses/${campusId}/maintenance/assignees` : null,
+  );
   const [noteFor, setNoteFor] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -239,8 +249,27 @@ function Issues({ me, campusId, rooms }: { me: Me; campusId: string; rooms: Faci
                   {PRIORITIES[i.priority]}, {STATE[i.status]}
                   {i.roomName ? `, ${i.roomName}` : ''}, reported by {i.reportedBy} on{' '}
                   {formatDateTime(i.reportedAt)}
+                  {i.assignedTo ? `. With ${i.assignedTo}` : ''}
                   {i.resolution ? `. Done: ${i.resolution}` : ''}
                 </span>{' '}
+                {canManageFacilities(me) && i.status !== 'RESOLVED' && people.status === 'ready' && (
+                  <select
+                    aria-label={`Give ${i.title} to`}
+                    value={i.assignedToId ?? ''}
+                    onChange={(e) =>
+                      void run(`/api/v1/maintenance/${i.id}/assign`, {
+                        personId: e.target.value || undefined,
+                      })
+                    }
+                  >
+                    <option value="">Nobody yet</option>
+                    {people.data.map((p) => (
+                      <option key={p.personId} value={p.personId}>
+                        {`${p.name} (${p.designation})`}
+                      </option>
+                    ))}
+                  </select>
+                )}{' '}
                 {canManageFacilities(me) && i.status === 'OPEN' && (
                   <Button variant="quiet" onClick={() => void run(`/api/v1/maintenance/${i.id}/start`)}>
                     {`Start work on ${i.title}`}

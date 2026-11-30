@@ -2287,6 +2287,40 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/curriculum-units/{id}:
+    patch:
+      tags: [Learning]
+      summary: Rename a syllabus unit and change its outcomes (CURRICULUM_MANAGE). Grade, subject, term and position are not changed here
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [title], properties: { title: { type: string, minLength: 2, maxLength: 120 }, outcomes: { type: string, maxLength: 1000 } } } } }
+      responses:
+        '200': { description: Changed }
+        '404': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [Learning]
+      summary: Remove a syllabus unit no class has covered (CURRICULUM_MANAGE)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Removed }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: unit_covered, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/curriculum-units/{id}/move:
+    post:
+      tags: [Learning]
+      summary: Swap a unit with the one before (UP) or after (DOWN) it in the same subject; at either end nothing changes (CURRICULUM_MANAGE). Returns the subject's units in order
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [direction], properties: { direction: { type: string, enum: [UP, DOWN] } } } } }
+      responses:
+        '200': { description: Units of the subject in order }
+        '400': { description: invalid_direction, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { $ref: '#/components/responses/Problem' }
   /api/v1/sections/{sectionId}/coverage:
     get:
       tags: [Learning]
@@ -3510,6 +3544,29 @@ paths:
         '201': { description: Reported, content: { application/json: { schema: { $ref: '#/components/schemas/MaintenanceIssue' } } } }
         '400': { description: unknown_room, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/campuses/{campusId}/maintenance/assignees:
+    get:
+      tags: [Facilities]
+      summary: Active staff of the campus who can be given a request, names and designations only (FACILITY_MANAGE)
+      parameters:
+        - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Staff }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/maintenance/{id}/assign:
+    post:
+      tags: [Facilities]
+      summary: Give a request to a member of staff, or with no personId take it back (FACILITY_MANAGE). The assignee is told in the app. A resolved request keeps its assignee
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, properties: { personId: { type: string, format: uuid } } } } }
+      responses:
+        '200': { description: Updated request }
+        '400': { description: invalid_assignee, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: already_resolved, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/maintenance/{id}/start:
     post:
       tags: [Facilities]
@@ -3572,6 +3629,21 @@ paths:
         '400': { description: Invalid fields, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { description: duplicate_item, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/compliance/overview:
+    get:
+      tags: [Compliance]
+      summary: Counts of overdue, due soon, up to date, done and retired items for each campus the person may see (COMPLIANCE_READ per campus)
+      responses:
+        '200': { description: One row per campus }
+  /api/v1/campuses/{campusId}/compliance-pack:
+    get:
+      tags: [Compliance]
+      summary: CSV with every item of the campus and the evidence kept for it, items without evidence included (COMPLIANCE_READ). Audited
+      parameters:
+        - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: CSV file, content: { text/csv: { schema: { type: string } } } }
+        '404': { $ref: '#/components/responses/Problem' }
   /api/v1/compliance-items/{id}/retire:
     post:
       tags: [Compliance]

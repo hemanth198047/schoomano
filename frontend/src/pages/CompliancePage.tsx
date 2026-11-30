@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { ApiError, apiRequest } from '../api/client';
-import type { Campus, ComplianceEvidence, ComplianceItem, Me } from '../api/types';
+import { ApiError, apiBlob, apiRequest } from '../api/client';
+import type { Campus, ComplianceCampusStanding, ComplianceEvidence, ComplianceItem, Me } from '../api/types';
 import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
@@ -73,6 +73,7 @@ export function CompliancePage({
               </Field>
             </div>
           )}
+          {has(me, 'group_admin', 'principal') && campuses.length > 1 && <AllCampuses />}
           {campusId === null ? (
             <EmptyState title="No campus yet" />
           ) : (
@@ -84,6 +85,75 @@ export function CompliancePage({
   );
 }
 
+/** How every campus stands, so a group office sees where to look first. */
+function AllCampuses() {
+  const [rows] = useApiResource<ComplianceCampusStanding[]>('/api/v1/compliance/overview');
+  if (rows.status !== 'ready' || rows.data.length < 2) return null;
+  return (
+    <section aria-labelledby="all-h">
+      <h2 id="all-h">All campuses</h2>
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Campus</th>
+            <th scope="col">Overdue</th>
+            <th scope="col">Due soon</th>
+            <th scope="col">Up to date</th>
+            <th scope="col">Done</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.data.map((r) => (
+            <tr key={r.campusId}>
+              <th scope="row">{r.campusName}</th>
+              <td>{r.overdue}</td>
+              <td>{r.dueSoon}</td>
+              <td>{r.current}</td>
+              <td>{r.done}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+/** One file with every item and the evidence kept for it, for an inspector or an audit. */
+function EvidencePack({ campusId }: { campusId: string }) {
+  const session = useApiSession();
+  const [error, setError] = useState<string | null>(null);
+  async function download() {
+    setError(null);
+    try {
+      const blob = await apiBlob(session, `/api/v1/campuses/${campusId}/compliance-pack`);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'compliance-evidence-pack.csv';
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+  return (
+    <p>
+      <Button variant="secondary" onClick={() => void download()}>
+        Download evidence pack
+      </Button>{' '}
+      <span className="muted">
+        Every item with its evidence, as a spreadsheet file. The download is recorded.
+      </span>
+      {error && (
+        <span className="notice" role="alert">
+          {' '}
+          {error}
+        </span>
+      )}
+    </p>
+  );
+}
+
 function Body({ me, campusId }: { me: Me; campusId: string }) {
   const [items, reload] = useApiResource<ComplianceItem[]>(`/api/v1/campuses/${campusId}/compliance-items`);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -91,6 +161,7 @@ function Body({ me, campusId }: { me: Me; campusId: string }) {
     <>
       <section aria-labelledby="reg-h">
         <h2 id="reg-h">Register</h2>
+        <EvidencePack campusId={campusId} />
         {items.status === 'loading' && <LoadingState label="Loading register" />}
         {items.status === 'error' && <ErrorState error={items.error} onRetry={reload} />}
         {items.status === 'ready' &&

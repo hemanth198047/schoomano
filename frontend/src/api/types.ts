@@ -920,6 +920,24 @@ export interface MaintenanceIssue {
   reportedAt: string;
   resolution: string | null;
   resolvedAt: string | null;
+  assignedToId: string | null;
+  assignedTo: string | null;
+}
+
+export interface MaintenanceAssignee {
+  personId: string;
+  name: string;
+  designation: string;
+}
+
+export interface ComplianceCampusStanding {
+  campusId: string;
+  campusName: string;
+  overdue: number;
+  dueSoon: number;
+  current: number;
+  done: number;
+  retired: number;
 }
 
 export interface ComplianceItem {

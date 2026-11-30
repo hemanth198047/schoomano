@@ -40,8 +40,12 @@ const fan = {
   reportedAt: '2026-11-27T04:00:00Z',
   resolution: null,
   resolvedAt: null,
+  assignedToId: null,
+  assignedTo: null,
 };
 const server = (url: string, init: { method?: string }) => {
+  if (url.endsWith('/assignees'))
+    return { body: [{ personId: 's1', name: 'Gita Nair', designation: 'Caretaker' }] };
   if (url.endsWith('/rooms')) return { body: [hall] };
   if (url.includes('/bookings') && init.method === 'POST') return { status: 201, body: booking };
   if (url.includes('/bookings')) return { body: [booking] };
@@ -89,5 +93,20 @@ describe('FacilitiesPage', () => {
     await user.click(screen.getByRole('button', { name: 'Save resolution' }));
     const post = calls.find((c) => c.url.endsWith('/resolve'));
     expect(JSON.parse(String(post?.init.body))).toEqual({ resolution: 'Replaced the capacitor' });
+  });
+  it('lets the campus office give a problem to a named person', async () => {
+    const calls = stubFetch(server);
+    const user = userEvent.setup();
+    renderWithApp(<FacilitiesPage me={person('campus_admin')} campuses={campuses} selectedCampusId="n" />);
+    await user.selectOptions(await screen.findByLabelText('Give Broken fan to'), 's1');
+    const post = calls.find((c) => c.url.endsWith('/maintenance/m1/assign'))!;
+    expect(JSON.parse(String(post.init.body))).toEqual({ personId: 's1' });
+  });
+
+  it('does not offer assigning to a teacher', async () => {
+    stubFetch(server);
+    renderWithApp(<FacilitiesPage me={person('teacher')} campuses={campuses} selectedCampusId="n" />);
+    await screen.findByText('Broken fan');
+    expect(screen.queryByLabelText('Give Broken fan to')).not.toBeInTheDocument();
   });
 });

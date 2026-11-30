@@ -21,11 +21,11 @@ web (mobile where useful), tests, docs, CI. The detail for each module is in its
 12. **M17 transport** (M): ~~guardian boarding notices~~ (B77), edit routes and vehicles, reorder stops, fees linkage, authorised pick-up adults, incident log, driver and vehicle documents. (GPS tracking needs hardware, outside.)
 13. **M18 co-curricular** (M): fixtures, house points, ~~achievements (B80)~~ and certificates, per-activity leaders, waiting lists, activity fees, parent consent, ~~edit activity (B81)~~, reports.
 14. **M19 trips** (M): ~~invoice the trip fee~~ (B79), signed consent and medical declaration, risk assessment, staff ratio, notices when consent is missing, emergency contacts on the day, reports.
-15. **M21 facilities and visitors** (S): fill the gaps in its Missing list.
-16. **M24 compliance** (M): evidence attachments, reminders and escalation, group view, owner as a linked person, evidence pack export, mobile screen. (Retention schedules and data-subject-request workflows wait on D7.)
+15. **M21 facilities and visitors** (S): ~~assign a request to a person, tell the reporter when resolved~~ (B83); gate passes, recurring bookings, booking approval, room equipment, photos on requests, planned maintenance, visitor ID checks, recurring or group guests, reminders to the host, notice when a visitor leaves.
+16. **M24 compliance** (M): evidence attachments (needs the file upload service, item 3), reminders and escalation, ~~group view~~ and ~~evidence pack export~~ (B84), owner as a linked person, mobile screen. (Retention schedules and data-subject-request workflows wait on D7.)
 
 ## Wave C. Teaching and learning
-17. **M07 curriculum** (M): lesson plans, schemes of work, resources, board mapping, edit and reorder units, copy a syllabus to the next year.
+17. **M07 curriculum** (M): lesson plans, schemes of work, resources, board mapping, ~~edit, reorder and remove units~~ (B82). (A syllabus belongs to a grade, not to a year, so there is nothing to copy to the next year.)
 18. **M08 learning delivery** (L): homework submission and marking, resources, lesson log linked to the timetable, teacher-to-class assignment, parent acknowledgement.
 19. **M10 student support** (M): counsellor role, teachers raising a concern, referrals, sharing with guardians, support plans with goals, overdue-review alerts, break-glass for outside roles.
 20. **M11 safeguarding** (M): case team assignment, break-glass screen and emergency-access request from the screen, external referrals, rules for telling guardians, other incident types. (Retention and deletion rules wait on D7.)

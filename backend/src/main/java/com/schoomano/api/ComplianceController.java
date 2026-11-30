@@ -14,14 +14,20 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import com.schoomano.platform.CsvCells;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -149,7 +155,79 @@ public class ComplianceController {
         });
     }
 
+    public record CampusStanding(UUID campusId, String campusName, int overdue, int dueSoon, int current, int done, int retired) { }
+
+    /** How every campus the person may see stands: counts of overdue, due soon, up to date, done and retired items. */
+    @GetMapping("/compliance/overview")
+    public List<CampusStanding> overview(RequestContext ctx) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            List<CampusStanding> out = new ArrayList<>();
+            for (var campus : jdbc.query("select id, name from campus where status = 'ACTIVE' order by name",
+                    (rs, i) -> Map.entry(rs.getObject(1, UUID.class), rs.getString(2)))) {
+                if (!authz.check(jdbc, ctx, Permission.COMPLIANCE_READ, Resource.ordinary("compliance", null, access.campusPath(jdbc, ctx, campus.getKey()), null)).allowed()) {
+                    continue;
+                }
+                List<ItemView> items = items(jdbc, "i.campus_id = ?", campus.getKey());
+                out.add(new CampusStanding(campus.getKey(), campus.getValue(), count(items, "OVERDUE"), count(items, "DUE_SOON"),
+                    count(items, "CURRENT"), count(items, "DONE"), count(items, "RETIRED")));
+            }
+            return out;
+        });
+    }
+
+    /**
+     * Everything an inspector asks for in one file: each item with its owner and standing, and every piece of evidence kept
+     * for it, newest first. Items with no evidence still appear, so a gap is visible. The export is audited.
+     */
+    @GetMapping("/campuses/{campusId}/compliance-pack")
+    public ResponseEntity<byte[]> pack(RequestContext ctx, @PathVariable UUID campusId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            require(jdbc, ctx, Permission.COMPLIANCE_READ, campusId);
+            String campusName = jdbc.queryForObject("select name from campus where id = ?", String.class, campusId);
+            StringBuilder csv = new StringBuilder(CsvCells.line(List.of("category", "item", "owner", "repeats_every_months", "next_due_on", "standing",
+                "done_on", "reference", "note", "valid_until", "recorded_by", "recorded_at")));
+            int rows = 0;
+            for (ItemView item : items(jdbc, "i.campus_id = ?", campusId)) {
+                List<List<String>> evidence = jdbc.query("""
+                    select e.done_on, e.reference, e.note, e.valid_until,
+                           trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), e.recorded_at
+                      from compliance_evidence e join person p on p.tenant_id = e.tenant_id and p.id = e.recorded_by
+                     where e.item_id = ? order by e.done_on desc, e.recorded_at desc
+                    """, (rs, i) -> List.of(str(rs.getObject(1, LocalDate.class)), nz(rs.getString(2)), nz(rs.getString(3)), str(rs.getObject(4, LocalDate.class)),
+                        nz(rs.getString(5)), rs.getObject(6, OffsetDateTime.class).atZoneSameInstant(IST).toOffsetDateTime().toString()), item.id());
+                List<List<String>> lines = evidence.isEmpty() ? List.of(List.of("", "", "", "", "", "")) : evidence;
+                for (List<String> e : lines) {
+                    List<String> row = new ArrayList<>(List.of(CATEGORY_LABEL.getOrDefault(item.category(), item.category()), item.title(), item.ownerName(),
+                        item.repeatMonths() == null ? "" : item.repeatMonths().toString(), str(item.nextDueOn()), item.standing()));
+                    row.addAll(e);
+                    csv.append(CsvCells.line(row));
+                    rows++;
+                }
+            }
+            audit.write(jdbc, ctx, "compliance.pack_exported", "campus", campusId.toString(), "SUCCESS", null, Map.of("rows", rows));
+            return ResponseEntity.ok()
+                .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"compliance-" + campusName.replaceAll("[^A-Za-z0-9]+", "-") + "-" + LocalDate.now(IST) + ".csv\"")
+                .body(csv.toString().getBytes(StandardCharsets.UTF_8));
+        });
+    }
+
     // ---- helpers ---------------------------------------------------------------------------------------------
+
+    private static final Map<String, String> CATEGORY_LABEL = Map.of("FIRE_SAFETY", "Fire safety", "HEALTH_SAFETY", "Health and safety",
+        "PRIVACY", "Privacy", "SAFEGUARDING", "Safeguarding", "FINANCE", "Finance", "STATUTORY", "Statutory", "OTHER", "Other");
+
+    private static int count(List<ItemView> items, String standing) {
+        return (int) items.stream().filter(i -> standing.equals(i.standing())).count();
+    }
+
+    private static String str(LocalDate d) {
+        return d == null ? "" : d.toString();
+    }
+
+    private static String nz(String s) {
+        return s == null ? "" : s;
+    }
 
     private static String blank(String s) {
         return s == null || s.isBlank() ? null : s.trim();

@@ -63,7 +63,13 @@ public class FacilityController {
                               @NotNull @Pattern(regexp = "LOW|NORMAL|URGENT") String priority) { }
 
     public record IssueView(UUID id, UUID roomId, String roomName, String title, String description, String priority, String status,
-                            String reportedBy, OffsetDateTime reportedAt, String resolution, OffsetDateTime resolvedAt) { }
+                            String reportedBy, OffsetDateTime reportedAt, String resolution, OffsetDateTime resolvedAt,
+                            UUID assignedToId, String assignedTo) { }
+
+    public record Assignee(UUID personId, String name, String designation) { }
+
+    /** A missing person clears the assignment. */
+    public record Assign(UUID personId) { }
 
     public record Resolution(@NotBlank @Size(min = 2, max = 1000) String resolution) { }
 
@@ -158,6 +164,19 @@ public class FacilityController {
         });
     }
 
+    /** Active staff of the campus who can be given a request. Names and roles only; the HR record stays behind HR_READ. */
+    @GetMapping("/campuses/{campusId}/maintenance/assignees")
+    public List<Assignee> assignees(RequestContext ctx, @PathVariable UUID campusId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            require(jdbc, ctx, Permission.FACILITY_MANAGE, campusId);
+            return jdbc.query("""
+                select s.person_id, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), s.designation
+                  from staff_profile s join person p on p.tenant_id = s.tenant_id and p.id = s.person_id
+                 where s.campus_id = ? and s.status = 'ACTIVE' order by 2
+                """, (rs, i) -> new Assignee(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3)), campusId);
+        });
+    }
+
     @PostMapping("/maintenance/{id}/start")
     public IssueView start(RequestContext ctx, @PathVariable UUID id) {
         return tenantTx.run(ctx.tenant(), jdbc -> {
@@ -179,8 +198,41 @@ public class FacilityController {
                 throw new ApiException(HttpStatus.CONFLICT, "not_in_progress", "Start the work before resolving the request.");
             }
             audit.write(jdbc, ctx, "facility.issue_resolved", "maintenance_request", id.toString(), "SUCCESS", null, Map.of());
-            return issues(jdbc, "m.id = ?", id).get(0);
+            IssueView done = issues(jdbc, "m.id = ?", id).get(0);
+            tell(jdbc, id, "reported_by", "Your request is resolved: " + done.title(), "The campus office marked it resolved. What was done: " + done.resolution());
+            return done;
         });
+    }
+
+    /** Gives the request to a named member of staff (or, with no person, takes it back). The assignee is told. */
+    @PostMapping("/maintenance/{id}/assign")
+    public IssueView assign(RequestContext ctx, @PathVariable UUID id, @RequestBody Assign req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            manage(jdbc, ctx, id);
+            if ("RESOLVED".equals(jdbc.queryForObject("select status from maintenance_request where id = ?", String.class, id))) {
+                throw new ApiException(HttpStatus.CONFLICT, "already_resolved", "A resolved request keeps its assignee.");
+            }
+            try {
+                jdbc.update("update maintenance_request set assigned_to = ? where id = ?", req.personId(), id);
+            } catch (DataIntegrityViolationException e) {
+                throw ApiException.badRequest("invalid_assignee", "Choose an active member of staff of this campus.");
+            }
+            audit.write(jdbc, ctx, "facility.issue_assigned", "maintenance_request", id.toString(), "SUCCESS", null,
+                Map.of("assigned", req.personId() != null));
+            IssueView view = issues(jdbc, "m.id = ?", id).get(0);
+            if (req.personId() != null && !req.personId().equals(ctx.actor().personId())) {
+                tell(jdbc, id, "assigned_to", "A request was given to you: " + view.title(), "Priority " + view.priority() + ". Reported by " + view.reportedBy() + ".");
+            }
+            return view;
+        });
+    }
+
+    private void tell(JdbcTemplate jdbc, UUID requestId, String column, String title, String body) {
+        UUID campus = jdbc.queryForObject("select campus_id from maintenance_request where id = ?", UUID.class, requestId);
+        UUID person = jdbc.queryForObject("select " + column + " from maintenance_request where id = ?", UUID.class, requestId);
+        if (person != null) {
+            jdbc.queryForObject("select notice_tell_staff('OPERATIONS', ?, ?, ?, ?::uuid[], null)", Integer.class, campus, title, body, "{" + person + "}");
+        }
     }
 
     // ---- helpers ---------------------------------------------------------------------------------------------
@@ -210,11 +262,13 @@ public class FacilityController {
     private List<IssueView> issues(JdbcTemplate jdbc, String where, Object... args) {
         RowMapper<IssueView> map = (rs, i) -> new IssueView(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4),
             rs.getString(5), rs.getString(6), rs.getString(7), rs.getString(8), rs.getObject(9, OffsetDateTime.class), rs.getString(10),
-            rs.getObject(11, OffsetDateTime.class));
+            rs.getObject(11, OffsetDateTime.class), rs.getObject(12, UUID.class), rs.getString(13));
         return jdbc.query("""
             select m.id, m.room_id, r.name, m.title, m.description, m.priority, m.status,
-                   trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), m.reported_at, m.resolution, m.resolved_at
+                   trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), m.reported_at, m.resolution, m.resolved_at,
+                   m.assigned_to, trim(coalesce(a.given_name, '') || ' ' || coalesce(a.family_name, ''))
               from maintenance_request m left join room r on r.tenant_id = m.tenant_id and r.id = m.room_id
+                   left join person a on a.tenant_id = m.tenant_id and a.id = m.assigned_to
                    join person p on p.tenant_id = m.tenant_id and p.id = m.reported_by
              where """ + " " + where + " order by m.status = 'RESOLVED', case m.priority when 'URGENT' then 0 when 'NORMAL' then 1 else 2 end, m.reported_at desc", map, args);
     }

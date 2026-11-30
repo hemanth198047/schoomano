@@ -100,4 +100,37 @@ class ComplianceApiIT extends ApiITSupport {
             .andExpect(jsonPath("$.code").value("item_retired"));
         mvc.perform(as(get(items), "dev-other")).andExpect(status().isNotFound());
     }
+
+    @Test
+    void theEvidencePackListsEveryItemAndTheOverviewCountsEachCampus() throws Exception {
+        staff("f11", "dev-cp-g01", "campus_admin");
+        staff("f12", "dev-cp-g02", "teacher");
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+        String items = "/api/v1/campuses/" + CAMPUS + "/compliance-items";
+        String doneItem = JsonPath.read(create(items, "dev-cp-g01", "{\"title\":\"IT Pack extinguishers\",\"category\":\"FIRE_SAFETY\",\"ownerName\":\"Estates\",\"repeatMonths\":6,\"firstDueOn\":\"" + today.minusDays(1) + "\"}"), "$.id");
+        create(items, "dev-cp-g01", "{\"title\":\"IT Pack no evidence\",\"category\":\"STATUTORY\",\"ownerName\":\"Office\",\"firstDueOn\":\"" + today.plusDays(90) + "\"}");
+        mvc.perform(json(post("/api/v1/compliance-items/" + doneItem + "/evidence"), "dev-cp-g01",
+            "{\"doneOn\":\"" + today + "\",\"reference\":\"EXT-7\",\"note\":\"=SUM(1)\"}")).andExpect(status().isCreated());
+
+        String pack = "/api/v1/campuses/" + CAMPUS + "/compliance-pack";
+        mvc.perform(as(get(pack), "dev-cp-g02")).andExpect(status().isNotFound());
+        mvc.perform(as(get(pack), "dev-meera")).andExpect(status().isNotFound());
+        mvc.perform(as(get(pack), "dev-other")).andExpect(status().isNotFound());
+        var res = mvc.perform(as(get(pack), "dev-cp-g01")).andExpect(status().isOk()).andReturn().getResponse();
+        String csv = res.getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        org.junit.jupiter.api.Assertions.assertTrue(res.getContentType().startsWith("text/csv"));
+        org.junit.jupiter.api.Assertions.assertTrue(csv.startsWith("category,item,owner,"));
+        org.junit.jupiter.api.Assertions.assertTrue(csv.contains("Fire safety,IT Pack extinguishers,Estates,6,"));
+        org.junit.jupiter.api.Assertions.assertTrue(csv.contains("EXT-7,'=SUM(1),"), "a note that starts with = is neutralised");
+        org.junit.jupiter.api.Assertions.assertTrue(csv.contains("Statutory,IT Pack no evidence,Office,,"), "an item without evidence still appears");
+        assertEquals(1, ownerCount("select count(*) from audit_event where action = 'compliance.pack_exported' and resource_id = '" + CAMPUS + "'"));
+
+        // The overview counts what each campus is looking at; people without the right see no campuses.
+        mvc.perform(as(get("/api/v1/compliance/overview"), "dev-asha")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[?(@.campusId=='" + CAMPUS + "')].dueSoon").isNotEmpty());
+        mvc.perform(as(get("/api/v1/compliance/overview"), "dev-cp-g01")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[?(@.campusId=='" + CAMPUS + "')]").isNotEmpty());
+        mvc.perform(as(get("/api/v1/compliance/overview"), "dev-cp-g02")).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(as(get("/api/v1/compliance/overview"), "dev-meera")).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+    }
 }

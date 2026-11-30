@@ -107,4 +107,47 @@ class FacilityApiIT extends ApiITSupport {
         mvc.perform(as(get(issues + "?status=BROKEN"), "dev-fc-a02")).andExpect(status().isBadRequest());
         mvc.perform(as(get(issues), "dev-other")).andExpect(status().isNotFound());
     }
+
+    @Test
+    void requestsAreGivenToNamedStaffAndTheReporterIsToldWhenItIsResolved() throws Exception {
+        staff("a01", "dev-fc-a01", "campus_admin");
+        staff("a02", "dev-fc-a02", "teacher");
+        staff("a03", "dev-fc-a03", "teacher");
+        String a03 = "13000000-0000-4000-8000-000000000a03";
+        String a02 = "13000000-0000-4000-8000-000000000a02";
+        ownerUpdate("""
+            insert into staff_profile (tenant_id, person_id, campus_id, employee_no, designation, employment_type, joined_on)
+              values ('%s', '%s', '%s', 'ZZ-FC-A03', 'Caretaker', 'FULL_TIME', '2020-01-01') on conflict do nothing
+            """.formatted(TENANT, a03, CAMPUS));
+        String issues = "/api/v1/campuses/" + CAMPUS + "/maintenance";
+        String issue = JsonPath.read(create(issues, "dev-fc-a02", "{\"title\":\"Dripping tap IT\",\"priority\":\"NORMAL\"}"), "$.id");
+        String assign = "/api/v1/maintenance/" + issue + "/assign";
+        mvc.perform(as(get(issues + "/assignees"), "dev-fc-a02")).andExpect(status().isNotFound());
+        mvc.perform(as(get(issues + "/assignees"), "dev-fc-a01")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[?(@.personId=='" + a03 + "')].designation").value("Caretaker"))
+            .andExpect(jsonPath("$[?(@.personId=='" + a02 + "')]").isEmpty());
+
+        // Only the office assigns; the person must be active staff of the campus.
+        mvc.perform(json(post(assign), "dev-fc-a02", "{\"personId\":\"" + a03 + "\"}")).andExpect(status().isNotFound());
+        mvc.perform(json(post(assign), "dev-meera", "{\"personId\":\"" + a03 + "\"}")).andExpect(status().isNotFound());
+        mvc.perform(json(post(assign), "dev-fc-a01", "{\"personId\":\"" + a02 + "\"}")).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("invalid_assignee"));
+        mvc.perform(json(post(assign), "dev-fc-a01", "{\"personId\":\"" + a03 + "\"}")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.assignedToId").value(a03));
+        org.junit.jupiter.api.Assertions.assertEquals(1, ownerCount("select count(*) from notice n join notice_delivery d on d.notice_id = n.id"
+            + " where n.kind = 'OPERATIONS' and d.channel = 'IN_APP' and d.recipient_person_id = '" + a03 + "' and n.title = 'A request was given to you: Dripping tap IT'"));
+        mvc.perform(as(get(issues), "dev-fc-a02")).andExpect(jsonPath("$[?(@.id=='" + issue + "')].assignedToId").value(a03));
+
+        // It can be taken back, then given again.
+        mvc.perform(json(post(assign), "dev-fc-a01", "{}")).andExpect(status().isOk()).andExpect(jsonPath("$.assignedToId").doesNotExist());
+        mvc.perform(json(post(assign), "dev-fc-a01", "{\"personId\":\"" + a03 + "\"}")).andExpect(status().isOk());
+
+        // Resolving tells whoever reported it; a resolved request keeps its assignee.
+        mvc.perform(post("/api/v1/maintenance/" + issue + "/start").header("Authorization", dev("dev-fc-a01"))).andExpect(status().isOk());
+        mvc.perform(json(post("/api/v1/maintenance/" + issue + "/resolve"), "dev-fc-a01", "{\"resolution\":\"New washer\"}")).andExpect(status().isOk());
+        org.junit.jupiter.api.Assertions.assertEquals(1, ownerCount("select count(*) from notice n join notice_delivery d on d.notice_id = n.id"
+            + " where n.kind = 'OPERATIONS' and d.channel = 'IN_APP' and d.recipient_person_id = '" + a02 + "' and n.title = 'Your request is resolved: Dripping tap IT'"));
+        mvc.perform(json(post(assign), "dev-fc-a01", "{}")).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("already_resolved"));
+        org.junit.jupiter.api.Assertions.assertEquals(3, ownerCount("select count(*) from audit_event where action = 'facility.issue_assigned' and resource_id = '" + issue + "'"));
+    }
 }

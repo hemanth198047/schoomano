@@ -72,6 +72,7 @@ jobs:
           $P -f backend/db/tests/assessment_test.sql
           $P -f backend/db/tests/admissions_test.sql
           $P -f backend/db/tests/learning_test.sql
+          $P -f backend/db/tests/curriculum_unit_edit_test.sql
           $P -f backend/db/tests/student_support_test.sql
           $P -f backend/db/tests/safeguarding_test.sql
           $P -f backend/db/tests/health_test.sql
@@ -83,6 +84,7 @@ jobs:
           $P -f backend/db/tests/cocurricular_test.sql
           $P -f backend/db/tests/trips_test.sql
           $P -f backend/db/tests/facilities_test.sql
+          $P -f backend/db/tests/facility_assign_test.sql
           $P -f backend/db/tests/compliance_test.sql
           $P -f backend/db/tests/workflow_test.sql
           $P -f backend/db/tests/workflow_scope_test.sql

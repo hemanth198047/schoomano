@@ -20,7 +20,9 @@ import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -56,6 +58,11 @@ public class LearningController {
                              @Size(max = 1000) String outcomes) { }
 
     public record Unit(UUID id, UUID subjectId, String subjectName, UUID termId, int ordinal, String title, String outcomes) { }
+
+    /** Replaces the title and outcomes of a unit; missing outcomes clears them. The term and position are not touched. */
+    public record UnitChange(@NotBlank @Size(min = 2, max = 120) String title, @Size(max = 1000) String outcomes) { }
+
+    public record UnitMove(@NotBlank String direction) { }
 
     public record CoverageCreate(@NotNull UUID unitId, LocalDate coveredOn) { }
 
@@ -100,6 +107,66 @@ public class LearningController {
                 Map.of("gradeLevelId", gradeId.toString(), "subjectId", req.subjectId().toString()));
             return jdbc.query(UNIT_SQL + " where u.id = ?", (rs, i) -> unit(rs), id).get(0);
         });
+    }
+
+    @PatchMapping("/curriculum-units/{id}")
+    public Unit changeUnit(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody UnitChange req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireGrade(jdbc, ctx, unitGrade(jdbc, id), Permission.CURRICULUM_MANAGE, true);
+            jdbc.update("update curriculum_unit set title = ?, outcomes = ? where id = ?", req.title().trim(), blank(req.outcomes()), id);
+            audit.write(jdbc, ctx, "curriculum.unit_changed", "curriculum_unit", id.toString(), "SUCCESS", null, Map.of());
+            return jdbc.query(UNIT_SQL + " where u.id = ?", (rs, i) -> unit(rs), id).get(0);
+        });
+    }
+
+    /** Swaps a unit with the one before (UP) or after (DOWN) it in the same subject. Moving past either end changes nothing. */
+    @PostMapping("/curriculum-units/{id}/move")
+    public List<Unit> moveUnit(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody UnitMove req) {
+        boolean up = "UP".equals(req.direction());
+        if (!up && !"DOWN".equals(req.direction())) {
+            throw ApiException.badRequest("invalid_direction", "Direction must be UP or DOWN.");
+        }
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID grade = unitGrade(jdbc, id);
+            requireGrade(jdbc, ctx, grade, Permission.CURRICULUM_MANAGE, true);
+            record Pos(UUID subjectId, int ordinal) { }
+            Pos me = jdbc.queryForObject("select subject_id, ordinal from curriculum_unit where id = ?",
+                (rs, i) -> new Pos(rs.getObject(1, UUID.class), rs.getInt(2)), id);
+            record Neighbour(UUID id, int ordinal) { }
+            List<Neighbour> other = jdbc.query("select id, ordinal from curriculum_unit where grade_level_id = ? and subject_id = ? and ordinal "
+                + (up ? "< ? order by ordinal desc" : "> ? order by ordinal") + " limit 1",
+                (rs, i) -> new Neighbour(rs.getObject(1, UUID.class), rs.getInt(2)), grade, me.subjectId(), me.ordinal());
+            if (!other.isEmpty()) {
+                Neighbour n = other.get(0);
+                jdbc.update("update curriculum_unit set ordinal = 1000 where id = ?", id);
+                jdbc.update("update curriculum_unit set ordinal = ? where id = ?", me.ordinal(), n.id());
+                jdbc.update("update curriculum_unit set ordinal = ? where id = ?", n.ordinal(), id);
+                audit.write(jdbc, ctx, "curriculum.unit_moved", "curriculum_unit", id.toString(), "SUCCESS", null, Map.of("direction", req.direction()));
+            }
+            return jdbc.query(UNIT_SQL + " where u.grade_level_id = ? and u.subject_id = ? order by u.ordinal",
+                (rs, i) -> unit(rs), grade, me.subjectId());
+        });
+    }
+
+    /** Removes a unit no class has covered yet. The others keep their numbers; a gap does not matter. */
+    @DeleteMapping("/curriculum-units/{id}")
+    public void removeUnit(RequestContext ctx, @PathVariable UUID id) {
+        tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID grade = unitGrade(jdbc, id);
+            requireGrade(jdbc, ctx, grade, Permission.CURRICULUM_MANAGE, true);
+            try {
+                jdbc.update("delete from curriculum_unit where id = ?", id);
+            } catch (DataIntegrityViolationException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "unit_covered", "A class has already covered this unit, so it cannot be removed.");
+            }
+            audit.write(jdbc, ctx, "curriculum.unit_removed", "curriculum_unit", id.toString(), "SUCCESS", null, Map.of());
+            return null;
+        });
+    }
+
+    private UUID unitGrade(JdbcTemplate jdbc, UUID unitId) {
+        return jdbc.queryForList("select grade_level_id from curriculum_unit where id = ?", UUID.class, unitId)
+            .stream().findFirst().orElseThrow(ApiException::notFound);
     }
 
     // ---- coverage -------------------------------------------------------------------------------------------
