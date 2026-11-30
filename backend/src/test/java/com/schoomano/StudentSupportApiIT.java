@@ -162,12 +162,12 @@ class StudentSupportApiIT extends ApiITSupport {
             insert into identity (tenant_id, person_id, issuer, subject, email)
               values ('10000000-0000-4000-8000-000000000001', '13000000-0000-4000-8000-000000000f40', 'dev', 'dev-sp-c1', 'dev-sp-c1@example.invalid') on conflict do nothing;
             insert into role_grant (tenant_id, person_id, role_key, scope_level, scope_id, reason)
-              select '10000000-0000-4000-8000-000000000001', '13000000-0000-4000-8000-000000000f40', 'counsellor', 'CAMPUS', '12000000-0000-4000-8000-000000000001', 'it'
+              select '10000000-0000-4000-8000-000000000001', '13000000-0000-4000-8000-000000000f40', 'counsellor', 'CAMPUS', '12000000-0000-4000-8000-000000000002', 'it'
                where not exists (select 1 from role_grant where person_id = '13000000-0000-4000-8000-000000000f40');
             """);
         String counsellor = "13000000-0000-4000-8000-000000000f40";
-        String year1 = "15000000-0000-4000-8000-000000000001";
-        String caseId = JsonPath.read(mvc.perform(json(post("/api/v1/students/13000000-0000-4000-8000-000000000020/support-cases"), "dev-asha",
+        String year1 = "15000000-0000-4000-8000-000000000002"; // campus 2: Vivaan, so the counts on Anaya in the first test stay as they are
+        String caseId = JsonPath.read(mvc.perform(json(post("/api/v1/students/13000000-0000-4000-8000-000000000021/support-cases"), "dev-asha",
             "{\"category\":\"WELLBEING\",\"title\":\"Withdrawn since the holidays\"}")).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
         String refer = "/api/v1/support-cases/" + caseId + "/referrals";
         String toCounsellor = "{\"kind\":\"COUNSELLOR\",\"counsellorId\":\"" + counsellor + "\",\"reason\":\"Withdrawn and tearful in class\"}";
@@ -198,7 +198,7 @@ class StudentSupportApiIT extends ApiITSupport {
 
         // The counsellor's own queue holds only what is addressed to them; other people get none of it.
         mvc.perform(as(get("/api/v1/academic-years/" + year1 + "/support-referrals?mine=true"), "dev-sp-c1")).andExpect(status().isOk())
-            .andExpect(jsonPath("$", hasSize(1))).andExpect(jsonPath("$[0].studentName").value("Anaya Student (synthetic)"))
+            .andExpect(jsonPath("$", hasSize(1))).andExpect(jsonPath("$[0].studentName").value("Vivaan Student (synthetic)"))
             .andExpect(jsonPath("$[0].caseId").value(caseId)).andExpect(jsonPath("$[0].kind").value("COUNSELLOR"));
         mvc.perform(as(get("/api/v1/academic-years/" + year1 + "/support-referrals?status=OPEN"), "dev-asha")).andExpect(status().isOk())
             .andExpect(jsonPath("$[?(@.caseId=='" + caseId + "')]", hasSize(2)));
