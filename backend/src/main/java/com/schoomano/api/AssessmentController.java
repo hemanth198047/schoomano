@@ -234,6 +234,7 @@ public class AssessmentController {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             AssessmentView a = viewOrNotFound(jdbc, id);
             requireWrite(jdbc, ctx, a.sectionId());
+            TeachingRule.requireMayTeach(jdbc, ctx, a.sectionId(), a.subjectId(), java.time.LocalDate.now(), "lock its assessments");
             if ("LOCKED".equals(a.status())) {
                 return a;
             }
@@ -259,6 +260,7 @@ public class AssessmentController {
                                              @Valid @RequestBody CommentsRequest req) {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             requireWrite(jdbc, ctx, sectionId);
+            TeachingRule.requireClassTeacher(jdbc, ctx, sectionId, "write its report comments");
             Integer inTerm = jdbc.queryForObject("""
                 select count(*) from class_section s join grade_level g on g.id = s.grade_level_id
                   join academic_term t on t.id = ? and t.programme_id = g.programme_id and t.academic_year_id = s.academic_year_id
@@ -301,6 +303,7 @@ public class AssessmentController {
             ScopePath path = access.sectionPath(jdbc, ctx, sectionId);
             authz.requireOrNotFound(jdbc, ctx, Permission.ASSESSMENT_READ, Resource.ordinary("assessment", sectionId, path, null));
             authz.requireOrForbidden(jdbc, ctx, Permission.REPORT_PUBLISH, Resource.ordinary("report_card", sectionId, path, null));
+            TeachingRule.requireClassTeacher(jdbc, ctx, sectionId, "publish its report cards");
             Computation c = compute(jdbc, sectionId, termId);
             if (!c.blockers().isEmpty()) {
                 throw new ApiException(HttpStatus.CONFLICT, "not_ready", "Report cards cannot be published yet.", Map.of("problems", c.blockers()));

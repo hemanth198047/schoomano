@@ -1096,7 +1096,7 @@ paths:
 
   /api/v1/sections/{sectionId}/report-comments:
     put:
-      summary: "Save the class teacher's comments for a term's report cards (up to 200 children, 500 characters each; an empty comment removes it). Needs ASSESSMENT_WRITE for the class. The comment, the child's rank and the class average are copied onto the card when it is published. Audited as report_card.comments_saved."
+      summary: "Save the class teacher's comments for a term's report cards (up to 200 children, 500 characters each; an empty comment removes it). Needs ASSESSMENT_WRITE for the class, and where the class has class teachers only they, a principal or an administrator may write them (otherwise 403). The comment, the child's rank and the class average are copied onto the card when it is published. Audited as report_card.comments_saved."
       operationId: saveReportComments
       parameters:
         - { name: sectionId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -2022,7 +2022,7 @@ paths:
   /api/v1/assessments/{assessmentId}/lock:
     post:
       tags: [Assessment]
-      summary: Lock an assessment. It cannot be reopened; later changes need a reason (ASSESSMENT_WRITE)
+      summary: Lock an assessment. It cannot be reopened; later changes need a reason (ASSESSMENT_WRITE, and the same teacher-of-this-class-and-subject rule as entering marks, otherwise 403)
       parameters:
         - { name: assessmentId, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
@@ -2065,7 +2065,7 @@ paths:
   /api/v1/sections/{sectionId}/report-cards/publish:
     post:
       tags: [Assessment]
-      summary: Publish report cards for a class and term (REPORT_PUBLISH). Only children whose result changed get a new revision; a revision needs a reason
+      summary: Publish report cards for a class and term (REPORT_PUBLISH; where the class has class teachers, only they, a principal or an administrator, otherwise 403). Only children whose result changed get a new revision; a revision needs a reason
       parameters:
         - { name: sectionId, in: path, required: true, schema: { type: string, format: uuid } }
         - { name: termId, in: query, required: true, schema: { type: string, format: uuid } }

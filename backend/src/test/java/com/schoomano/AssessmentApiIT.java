@@ -117,6 +117,14 @@ class AssessmentApiIT extends ApiITSupport {
         String mathUrl = "/api/v1/assessments/" + mathId + "/marks";
         mvc.perform(json(put(mathUrl), "dev-ravi", "{\"entries\":[" + entry(S1, "SCORED", "40") + "," + entry(S2, "EXEMPT", null) + "," + entry(S3, "SCORED", "25") + "]}"))
             .andExpect(status().isOk());
+        // B103: once the class has a class teacher, another teacher cannot lock its assessments or write its report comments.
+        String teachers = base + "/class-teachers";
+        String assignment = JsonPath.read(mvc.perform(json(post(teachers), "dev-asha", "{\"teacherPersonId\":\"13000000-0000-4000-8000-000000000004\"}"))
+            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$[0].id");
+        mvc.perform(as(post("/api/v1/assessments/" + engId + "/lock"), "dev-ravi")).andExpect(status().isForbidden());
+        mvc.perform(json(put(base + "/report-comments?termId=" + term), "dev-ravi",
+            "{\"entries\":[{\"studentId\":\"" + S1 + "\",\"comment\":\"Good effort\"}]}")).andExpect(status().isForbidden());
+        mvc.perform(json(post(teachers + "/" + assignment + "/end"), "dev-asha", "{\"reason\":\"Test finished here\"}")).andExpect(status().isOk());
         mvc.perform(as(post("/api/v1/assessments/" + engId + "/lock"), "dev-ravi")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("LOCKED"));
         mvc.perform(as(post("/api/v1/assessments/" + mathId + "/lock"), "dev-ravi")).andExpect(status().isOk());
 
