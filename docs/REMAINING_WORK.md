@@ -25,7 +25,7 @@ web (mobile where useful), tests, docs, CI. The detail for each module is in its
 16. **M24 compliance** (M): ~~evidence attachments~~ (B85), ~~reminders and escalation~~ (B93), ~~group view~~ and ~~evidence pack export~~ (B84), ~~owner as a linked person~~ (B94), mobile screen. (Retention schedules and data-subject-request workflows wait on D7.)
 
 ## Wave C. Teaching and learning
-17. **M07 curriculum** (M): ~~lesson plans~~ (B91), schemes of work, resources, board mapping, ~~edit, reorder and remove units~~ (B82). (A syllabus belongs to a grade, not to a year, so there is nothing to copy to the next year.)
+17. **M07 curriculum** (M): ~~lesson plans~~ (B91), ~~schemes of work~~ (B96), resources, board mapping, ~~edit, reorder and remove units~~ (B82). (A syllabus belongs to a grade, not to a year, so there is nothing to copy to the next year.)
 18. **M08 learning delivery** (L): ~~homework status per child with comments~~ and ~~parent acknowledgement~~ (B86); children uploading their work and marks (needs item 3), resources, ~~lesson log linked to the timetable~~ (B92), teacher-to-class assignment.
 19. **M10 student support** (M): counsellor role, ~~teachers raising a concern~~ (B87), referrals, sharing with guardians, ~~support plans with goals~~ (B90), ~~overdue-review alerts~~ (already flagged on cases), break-glass for outside roles.
 20. **M11 safeguarding** (M): ~~case team assignment~~ (B89), break-glass screen and emergency-access request from the screen, ~~external referrals~~ (B88), rules for telling guardians, other incident types. (Retention and deletion rules wait on D7.)

@@ -318,4 +318,47 @@ describe('LearningPage', () => {
       summary: 'Parts of a seed',
     });
   });
+
+  it('lays the syllabus out by term and lets an administrator schedule a unit', async () => {
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.endsWith('/homework')) return { body: [] };
+      if (url.includes('/scheme?')) {
+        return {
+          body: {
+            terms: [
+              {
+                termId: 't1',
+                label: 'Term 1',
+                startsOn: '2026-04-01',
+                endsOn: '2026-09-30',
+                units: [
+                  { id: 'u1', ordinal: 1, title: 'Plants and seeds', plannedPeriods: 8, planPeriods: 3 },
+                ],
+                plannedPeriods: 8,
+              },
+            ],
+            unscheduled: [
+              { id: 'u2', ordinal: 2, title: 'Water cycle', plannedPeriods: null, planPeriods: 0 },
+            ],
+          },
+        };
+      }
+      if (url.endsWith('/schedule') && init.method === 'POST') return { body: {} };
+      if (url.includes('/coverage?')) return { body: coverage(false) };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    renderWithApp(<LearningPage me={base} campuses={campuses} selectedCampusId="n" />);
+    await user.selectOptions(await screen.findByLabelText('Class'), 's5a');
+    await user.selectOptions((await screen.findAllByLabelText('Subject'))[1]!, 'sci');
+    expect(await screen.findByText(/8 periods planned, lesson plans cover 3/)).toBeInTheDocument();
+    expect(screen.getByText('Not in a term yet', { selector: 'h4' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Schedule Water cycle' }));
+    await user.selectOptions(screen.getByLabelText('Term'), 't1');
+    await user.type(screen.getByLabelText('Periods planned'), '6');
+    await user.click(screen.getByRole('button', { name: 'Save schedule' }));
+    const post = calls.find((c) => c.url.endsWith('/u2/schedule'))!;
+    expect(JSON.parse(String(post.init.body))).toEqual({ termId: 't1', plannedPeriods: 6 });
+  });
 });

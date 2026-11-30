@@ -291,4 +291,46 @@ class LearningApiIT extends ApiITSupport {
             }
         }
     }
+
+    @Test
+    void curriculumManagersScheduleUnitsIntoTermsAndSeeTheSchemeOfWork() throws Exception {
+        String grade = ownerString("select g.id from grade_level g join programme p on p.id = g.programme_id where p.code = 'CBSE-K12' and g.code = 'G6'");
+        String eng = ownerString("select s.id from subject s join programme p on p.id = s.programme_id where p.code = 'CBSE-K12' and s.code = 'ENG'");
+        String term1 = ownerString("select t.id from academic_term t join programme p on p.id = t.programme_id where p.code = 'CBSE-K12' and t.label = 'Term 1' limit 1");
+        String foreign = ownerString("select t.id from academic_term t join programme p on p.id = t.programme_id where p.code = 'STATE-K10' limit 1");
+        String syllabus = "/api/v1/grade-levels/" + grade + "/curriculum";
+        String scheme = "/api/v1/grade-levels/" + grade + "/scheme?subjectId=" + eng;
+        try {
+            String a = unit(syllabus, eng, "IT Scheme A");
+            String b = unit(syllabus, eng, "IT Scheme B");
+            String sched = "{\"termId\":\"" + term1 + "\",\"plannedPeriods\":8}";
+
+            // Only curriculum managers schedule; a term from another programme and silly numbers are refused.
+            mvc.perform(json(post("/api/v1/curriculum-units/" + a + "/schedule"), "dev-ravi", sched)).andExpect(status().isForbidden());
+            mvc.perform(json(post("/api/v1/curriculum-units/" + a + "/schedule"), "dev-meera", sched)).andExpect(status().isNotFound());
+            mvc.perform(json(post("/api/v1/curriculum-units/" + a + "/schedule"), "dev-asha", "{\"termId\":\"" + foreign + "\",\"plannedPeriods\":8}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("invalid_schedule"));
+            mvc.perform(json(post("/api/v1/curriculum-units/" + a + "/schedule"), "dev-asha", "{\"plannedPeriods\":0}")).andExpect(status().isBadRequest());
+            mvc.perform(json(post("/api/v1/curriculum-units/" + a + "/schedule"), "dev-asha", sched)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.plannedPeriods").value(8));
+
+            // A plan with 3 periods shows against the unit; teachers read the scheme, guardians cannot.
+            mvc.perform(json(post("/api/v1/curriculum-units/" + a + "/lesson-plans"), "dev-ravi",
+                "{\"title\":\"Scheme plan\",\"objectives\":\"Read short stories\",\"periods\":3}")).andExpect(status().isCreated());
+            mvc.perform(as(get(scheme), "dev-meera")).andExpect(status().isNotFound());
+            mvc.perform(as(get(scheme), "dev-ravi")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.terms[?(@.termId=='" + term1 + "')].plannedPeriods").value(8))
+                .andExpect(jsonPath("$.terms[?(@.termId=='" + term1 + "')].units[?(@.id=='" + a + "')].planPeriods").value(3))
+                .andExpect(jsonPath("$.unscheduled[?(@.id=='" + b + "')]").isNotEmpty())
+                .andExpect(jsonPath("$.unscheduled[?(@.id=='" + a + "')]").isEmpty());
+
+            // Clearing puts the unit back among the unscheduled.
+            mvc.perform(json(post("/api/v1/curriculum-units/" + a + "/schedule"), "dev-asha", "{}")).andExpect(status().isOk());
+            mvc.perform(as(get(scheme), "dev-ravi")).andExpect(jsonPath("$.unscheduled[?(@.id=='" + a + "')]").isNotEmpty());
+            org.junit.jupiter.api.Assertions.assertEquals(2, ownerCount("select count(*) from audit_event where action = 'curriculum.unit_scheduled' and resource_id = '" + a + "'"));
+        } finally {
+            ownerUpdate("delete from lesson_plan where unit_id in (select id from curriculum_unit where title like 'IT Scheme %');"
+                + "delete from curriculum_unit where title like 'IT Scheme %';");
+        }
+    }
 }

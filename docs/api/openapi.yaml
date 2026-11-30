@@ -2546,6 +2546,36 @@ paths:
       responses:
         '200': { description: Plans, content: { application/json: { schema: { type: array, items: { type: object, properties: { id: { type: string, format: uuid }, title: { type: string }, unitTitle: { type: string } } } } } } }
         '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/curriculum-units/{unitId}/schedule:
+    post:
+      tags: [Learning]
+      summary: Put a syllabus unit in a term of its grade's programme with planned periods; null clears (CURRICULUM_MANAGE)
+      parameters:
+        - { name: unitId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                termId: { type: string, format: uuid, nullable: true }
+                plannedPeriods: { type: integer, minimum: 1, maximum: 100, nullable: true }
+      responses:
+        "200": { description: Scheduled }
+        "400": { description: invalid_schedule, term not in the grade's programme }
+        "403": { description: Not allowed }
+        "404": { description: Unit not found }
+  /api/v1/grade-levels/{gradeId}/scheme:
+    get:
+      tags: [Learning]
+      summary: Scheme of work for a grade and subject, units by term with planned periods against lesson plan periods (LEARNING_READ)
+      parameters:
+        - { name: gradeId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: subjectId, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: "Terms (with units and planned totals) and units not yet in a term" }
+        "404": { description: Not found }
   /api/v1/sections/{sectionId}/lesson-log/slots:
     get:
       tags: [Learning]

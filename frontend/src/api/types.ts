@@ -651,6 +651,26 @@ export interface LessonSlot {
   logged: LessonLogEntry | null;
 }
 
+export interface SchemeUnit {
+  id: string;
+  ordinal: number;
+  title: string;
+  plannedPeriods: number | null;
+  planPeriods: number;
+}
+
+export interface Scheme {
+  terms: {
+    termId: string;
+    label: string;
+    startsOn: string;
+    endsOn: string;
+    units: SchemeUnit[];
+    plannedPeriods: number;
+  }[];
+  unscheduled: SchemeUnit[];
+}
+
 export interface CoverageUnit {
   id: string;
   ordinal: number;

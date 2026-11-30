@@ -181,6 +181,65 @@ public class LearningController {
             .stream().findFirst().orElseThrow(ApiException::notFound);
     }
 
+    // ---- scheme of work -------------------------------------------------------------------------------------
+
+    /** Sets or clears the term and the planned number of periods of a unit. */
+    public record ScheduleBody(UUID termId, @Min(1) @Max(100) Integer plannedPeriods) { }
+
+    public record SchemeUnit(UUID id, int ordinal, String title, Integer plannedPeriods, int planPeriods) { }
+
+    public record SchemeTerm(UUID termId, String label, LocalDate startsOn, LocalDate endsOn, List<SchemeUnit> units, int plannedPeriods) { }
+
+    public record Scheme(List<SchemeTerm> terms, List<SchemeUnit> unscheduled) { }
+
+    @PostMapping("/curriculum-units/{id}/schedule")
+    public SchemeUnit schedule(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody ScheduleBody req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireGrade(jdbc, ctx, unitGrade(jdbc, id), Permission.CURRICULUM_MANAGE, true);
+            try {
+                jdbc.update("update curriculum_unit set term_id = ?, planned_periods = ? where id = ?", req.termId(), req.plannedPeriods(), id);
+            } catch (DataIntegrityViolationException e) {
+                throw ApiException.badRequest("invalid_schedule", "The term must belong to this grade's programme, and periods must be 1 to 100.");
+            }
+            audit.write(jdbc, ctx, "curriculum.unit_scheduled", "curriculum_unit", id.toString(), "SUCCESS", null, Map.of());
+            return jdbc.query(SCHEME_UNIT_SQL + " where u.id = ?", (rs, i) -> schemeUnit(rs), id).get(0);
+        });
+    }
+
+    private static final String SCHEME_UNIT_SQL = """
+        select u.id, u.ordinal, u.title, u.planned_periods, u.term_id,
+               coalesce((select max(l.periods) from lesson_plan l where l.unit_id = u.id), 0)
+          from curriculum_unit u
+        """;
+
+    private static SchemeUnit schemeUnit(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new SchemeUnit(rs.getObject(1, UUID.class), rs.getInt(2), rs.getString(3), (Integer) rs.getObject(4), rs.getInt(6));
+    }
+
+    /** One subject's year laid out by term: which units fall in which term, with planned periods against what lesson plans cover. */
+    @GetMapping("/grade-levels/{gradeId}/scheme")
+    public Scheme scheme(RequestContext ctx, @PathVariable UUID gradeId, @RequestParam UUID subjectId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireGrade(jdbc, ctx, gradeId, Permission.LEARNING_READ, false);
+            record Row(UUID term, SchemeUnit unit) { }
+            List<Row> rows = jdbc.query(SCHEME_UNIT_SQL + " where u.grade_level_id = ? and u.subject_id = ? order by u.ordinal",
+                (rs, i) -> new Row(rs.getObject(5, UUID.class), schemeUnit(rs)), gradeId, subjectId);
+            List<SchemeTerm> terms = jdbc.query("""
+                select t.id, t.label, t.starts_on, t.ends_on
+                  from academic_term t join grade_level g on g.programme_id = t.programme_id
+                 where g.id = ? order by t.starts_on desc limit 12
+                """, (rs, i) -> {
+                    UUID tid = rs.getObject(1, UUID.class);
+                    List<SchemeUnit> units = rows.stream().filter(r -> tid.equals(r.term())).map(Row::unit).toList();
+                    return new SchemeTerm(tid, rs.getString(2), rs.getObject(3, LocalDate.class), rs.getObject(4, LocalDate.class), units,
+                        units.stream().mapToInt(u -> u.plannedPeriods() == null ? 0 : u.plannedPeriods()).sum());
+                }, gradeId);
+            List<SchemeUnit> unscheduled = rows.stream().filter(r -> r.term() == null || terms.stream().noneMatch(t -> t.termId().equals(r.term())))
+                .map(Row::unit).toList();
+            return new Scheme(terms.stream().sorted(java.util.Comparator.comparing(SchemeTerm::startsOn)).toList(), unscheduled);
+        });
+    }
+
     // ---- lesson plans ---------------------------------------------------------------------------------------
 
     public record PlanBody(@NotBlank @Size(min = 2, max = 120) String title, @NotBlank @Size(min = 5, max = 1000) String objectives,

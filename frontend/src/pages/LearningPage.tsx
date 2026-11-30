@@ -1,4 +1,5 @@
 import { LessonLog } from './LessonLog';
+import { SchemeOfWork } from './SchemeOfWork';
 import { LessonPlans } from './LessonPlans';
 import { useState } from 'react';
 import { ApiError, apiRequest } from '../api/client';
@@ -338,6 +339,14 @@ function SyllabusCoverage({ me, cls }: { me: Me; cls: ClassChoice }) {
         </Field>
       </div>
       {subjectId !== '' && <Units key={subjectId} me={me} cls={cls} subjectId={subjectId} />}
+      {subjectId !== '' && (
+        <SchemeOfWork
+          key={`scheme-${subjectId}`}
+          gradeId={cls.gradeId}
+          subjectId={subjectId}
+          canEdit={canEditSyllabus(me)}
+        />
+      )}
     </section>
   );
 }
