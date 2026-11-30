@@ -3,6 +3,7 @@ package com.schoomano;
 import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -10,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 /** B14: confidential support cases. Teachers and guardians (even of the same child) never see them. */
@@ -226,5 +228,45 @@ class StudentSupportApiIT extends ApiITSupport {
             .andExpect(status().isOk()).andExpect(jsonPath("$.referrals[1].status").value("WITHDRAWN"));
         assertEquals(2, ownerCount("select count(*) from audit_event where action = 'support_referral.raised' and resource_id = '" + caseId + "'"));
         assertEquals(2, ownerCount("select count(*) from audit_event where action = 'support_referral.ended' and resource_id = '" + caseId + "'"));
+    }
+
+    @Test
+    void reportsAndLettersAreKeptWithACaseAndOnlyCaseStaffSeeThem() throws Exception {
+        String vivaan = "13000000-0000-4000-8000-000000000021";
+        String caseId = JsonPath.read(mvc.perform(json(post("/api/v1/students/" + vivaan + "/support-cases"), "dev-asha",
+            "{\"category\":\"LEARNING\",\"title\":\"Assessment report on file\"}")).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+        String files = "/api/v1/support-cases/" + caseId + "/files";
+        byte[] pdf = "%PDF-1.4 report".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+
+        // Teachers and guardians see nothing; the file must be a real PDF, PNG or JPEG.
+        mvc.perform(multipart(files).file(new MockMultipartFile("file", "r.pdf", "application/pdf", pdf)).header("Authorization", dev("dev-ravi"))).andExpect(status().isNotFound());
+        mvc.perform(multipart(files).file(new MockMultipartFile("file", "r.pdf", "application/pdf", pdf)).header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());
+        mvc.perform(multipart(files).file(new MockMultipartFile("file", "r.pdf", "application/pdf", "<html>x</html>".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+            .header("Authorization", dev("dev-asha"))).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("unsupported_file"));
+        String fileId = JsonPath.read(mvc.perform(multipart(files).file(new MockMultipartFile("file", "../report", "application/pdf", pdf)).header("Authorization", dev("dev-asha")))
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.files", hasSize(1))).andExpect(jsonPath("$.files[0].fileName").value("report.pdf"))
+            .andReturn().getResponse().getContentAsString(), "$.files[0].id");
+
+        // Case staff read it in the case and download it as an attachment, audited; others get "not found".
+        mvc.perform(as(get("/api/v1/support-cases/" + caseId), "dev-asha")).andExpect(jsonPath("$.files", hasSize(1)));
+        byte[] got = mvc.perform(as(get(files + "/" + fileId), "dev-asha")).andExpect(status().isOk())
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Content-Disposition", org.hamcrest.Matchers.startsWith("attachment")))
+            .andReturn().getResponse().getContentAsByteArray();
+        org.junit.jupiter.api.Assertions.assertArrayEquals(pdf, got);
+        mvc.perform(as(get(files + "/" + fileId), "dev-ravi")).andExpect(status().isNotFound());
+        mvc.perform(as(get(files + "/" + fileId), "dev-meera")).andExpect(status().isNotFound());
+        mvc.perform(as(get(files + "/00000000-0000-4000-8000-000000000999"), "dev-asha")).andExpect(status().isNotFound());
+        assertEquals(1, ownerCount("select count(*) from audit_event where action = 'support_case.file_read' and resource_id = '" + caseId + "'"));
+
+        // At most ten files; a closed case takes none.
+        for (int i = 2; i <= 10; i++) {
+            mvc.perform(multipart(files).file(new MockMultipartFile("file", "r" + i + ".pdf", "application/pdf", pdf)).header("Authorization", dev("dev-asha"))).andExpect(status().isCreated());
+        }
+        mvc.perform(multipart(files).file(new MockMultipartFile("file", "r11.pdf", "application/pdf", pdf)).header("Authorization", dev("dev-asha")))
+            .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("too_many_files"));
+        mvc.perform(json(post("/api/v1/support-cases/" + caseId + "/status"), "dev-asha", "{\"status\":\"CLOSED\",\"reason\":\"Settled well\"}")).andExpect(status().isOk());
+        mvc.perform(multipart(files).file(new MockMultipartFile("file", "late.pdf", "application/pdf", pdf)).header("Authorization", dev("dev-asha")))
+            .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("case_closed"));
+        mvc.perform(as(get(files + "/" + fileId), "dev-asha")).andExpect(status().isOk());
     }
 }

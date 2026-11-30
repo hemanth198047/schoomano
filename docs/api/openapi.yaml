@@ -2880,6 +2880,36 @@ paths:
         '200': { description: Referrals with the child's name, case title, target, reason and status }
         '400': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/support-cases/{id}/files:
+    post:
+      tags: [Student support]
+      summary: Keep a PDF, PNG or JPEG of up to 5 MB with the case (STUDENT_SUPPORT_WRITE). Files are permanent, checked from the bytes and scanned (file_rejected if refused). At most 10 per case; a closed case takes none
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        '201': { description: The case with its notes, goals, referrals and files }
+        '400': { description: empty_file, file_too_large, unreadable_file, unsupported_file or file_rejected, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: too_many_files or case_closed, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/support-cases/{id}/files/{fileId}:
+    get:
+      tags: [Student support]
+      summary: Download a file kept with the case (STUDENT_SUPPORT_READ). Always an attachment; every download is audited
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: fileId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: The file bytes }
+        '404': { $ref: '#/components/responses/Problem' }
   /api/v1/support-cases/{id}/notes:
     post:
       tags: [Student support]

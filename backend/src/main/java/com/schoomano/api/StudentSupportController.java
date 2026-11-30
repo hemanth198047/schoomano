@@ -5,10 +5,13 @@ import com.schoomano.domain.access.Resource;
 import com.schoomano.domain.tenancy.ScopePath;
 import com.schoomano.platform.ApiException;
 import com.schoomano.platform.AuditWriter;
+import com.schoomano.domain.documents.UploadRules;
 import com.schoomano.platform.Authorizer;
+import com.schoomano.platform.FileScanner;
 import com.schoomano.platform.RequestContext;
 import com.schoomano.platform.ScopeDirectory;
 import com.schoomano.platform.TenantTx;
+import com.schoomano.platform.UploadedFile;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -20,7 +23,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -28,8 +34,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 /**
  * B14 student support (M10). Confidential cases about a child. Only roles holding the student-support permissions
@@ -46,7 +54,10 @@ public class StudentSupportController {
     private final AcademicAccess access;
     private final ScopeDirectory scopes;
 
-    public StudentSupportController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, ScopeDirectory scopes) {
+    private final FileScanner scanner;
+
+    public StudentSupportController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, ScopeDirectory scopes, FileScanner scanner) {
+        this.scanner = scanner;
         this.tenantTx = tenantTx;
         this.authz = authz;
         this.audit = audit;
@@ -82,7 +93,10 @@ public class StudentSupportController {
     public record ReferralQueueItem(UUID id, UUID caseId, UUID studentId, String studentName, String caseTitle, String kind, String target,
                                     String reason, String status, OffsetDateTime at) { }
 
-    public record CaseDetail(CaseSummary summary, String closedReason, List<NoteView> notes, List<GoalView> goals, List<ReferralView> referrals) { }
+    public record CaseFileView(UUID id, String fileName, String contentType, int sizeBytes, String by, OffsetDateTime at) { }
+
+    public record CaseDetail(CaseSummary summary, String closedReason, List<NoteView> notes, List<GoalView> goals, List<ReferralView> referrals,
+                             List<CaseFileView> files) { }
 
     public record NoteCreate(@NotBlank @Size(min = 2, max = 4000) String body) { }
 
@@ -466,6 +480,57 @@ public class StudentSupportController {
         });
     }
 
+    // ---- files kept with a case ---------------------------------------------------------------------------------
+
+    /** Keeps a report, letter or scan with the case. Permanent; checked and scanned before it is stored. */
+    @PostMapping("/support-cases/{id}/files")
+    @ResponseStatus(HttpStatus.CREATED)
+    public CaseDetail attach(RequestContext ctx, @PathVariable UUID id, @RequestPart("file") MultipartFile file) {
+        UploadedFile up = UploadedFile.accept(file, scanner);
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            CaseSummary s = summary(jdbc, id);
+            requireStudent(jdbc, ctx, s.studentId(), true);
+            if ("CLOSED".equals(s.status())) {
+                throw new ApiException(HttpStatus.CONFLICT, "case_closed", "This case is closed and takes no more files.");
+            }
+            UUID fileId;
+            try {
+                fileId = jdbc.queryForObject("""
+                    insert into support_case_file (tenant_id, case_id, file_name, content_type, size_bytes, sha256, content, uploaded_by)
+                    values (?, ?, ?, ?, ?, ?, ?, ?) returning id
+                    """, UUID.class, ctx.tenant().value(), id, up.fileName(), up.contentType(), up.bytes().length, up.sha256(), up.bytes(),
+                    ctx.actor().personId());
+            } catch (DataIntegrityViolationException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "too_many_files", "A case can have at most 10 files.");
+            }
+            audit.write(jdbc, ctx, "support_case.file_added", "student_support_case", id.toString(), "SUCCESS", null,
+                Map.of("fileId", fileId.toString(), "contentType", up.contentType(), "bytes", up.bytes().length));
+            return fullDetail(jdbc, id);
+        });
+    }
+
+    /** Downloads a kept file. Always as an attachment, and every download is recorded. */
+    @GetMapping("/support-cases/{id}/files/{fileId}")
+    public ResponseEntity<byte[]> caseFile(RequestContext ctx, @PathVariable UUID id, @PathVariable UUID fileId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            CaseSummary s = summary(jdbc, id);
+            requireStudent(jdbc, ctx, s.studentId(), false);
+            List<Map<String, Object>> rows = jdbc.queryForList(
+                "select file_name, content_type, content from support_case_file where id = ? and case_id = ?", fileId, id);
+            if (rows.isEmpty()) {
+                throw ApiException.notFound();
+            }
+            Map<String, Object> r = rows.get(0);
+            audit.write(jdbc, ctx, "support_case.file_read", "student_support_case", id.toString(), "SUCCESS", null, Map.of("fileId", fileId.toString()));
+            return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, UploadRules.contentDisposition((String) r.get("file_name")))
+                .header("X-Content-Type-Options", "nosniff")
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .contentType(MediaType.parseMediaType((String) r.get("content_type")))
+                .body((byte[]) r.get("content"));
+        });
+    }
+
     // ---- helpers --------------------------------------------------------------------------------------------
 
     private static final String SUMMARY_SQL = """
@@ -506,7 +571,13 @@ public class StudentSupportController {
              where r.case_id = ? order by r.created_at, r.id
             """, (rs, i) -> new ReferralView(rs.getObject(1, UUID.class), rs.getString(2), rs.getObject(3, UUID.class), rs.getString(4), rs.getString(5),
                 rs.getString(6), rs.getString(7), rs.getString(8), rs.getObject(9, OffsetDateTime.class), rs.getObject(10, OffsetDateTime.class)), id);
-        return new CaseDetail(summary(jdbc, id), reason, notes, goals, referrals);
+        List<CaseFileView> files = jdbc.query("""
+            select f.id, f.file_name, f.content_type, f.size_bytes, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), f.uploaded_at
+              from support_case_file f left join person p on p.id = f.uploaded_by
+             where f.case_id = ? order by f.uploaded_at, f.id
+            """, (rs, i) -> new CaseFileView(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getInt(4), rs.getString(5),
+                rs.getObject(6, OffsetDateTime.class)), id);
+        return new CaseDetail(summary(jdbc, id), reason, notes, goals, referrals, files);
     }
 
     private UUID addNote(JdbcTemplate jdbc, RequestContext ctx, UUID caseId, String body) {

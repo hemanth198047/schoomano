@@ -18,6 +18,7 @@ import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
 import { ConcernInbox, RaiseConcern } from './StudentConcerns';
+import { CaseFiles } from './StudentCaseFiles';
 import { MyReferrals, Referrals } from './StudentReferrals';
 
 /** Only the principal, administrators and counsellors hold student-support access; the server decides, this just hides the screen. */
@@ -310,7 +311,7 @@ function CaseView({ id, yearId, onChanged }: { id: string; yearId: string; onCha
   const [busy, setBusy] = useState(false);
   if (detail.status === 'loading') return <LoadingState label="Opening case" />;
   if (detail.status === 'error') return <ErrorState error={detail.error} onRetry={reload} />;
-  const { summary, notes, closedReason, goals, referrals } = detail.data;
+  const { summary, notes, closedReason, goals, referrals, files } = detail.data;
   const closed = summary.status === 'CLOSED';
 
   async function run(fn: () => Promise<unknown>) {
@@ -351,6 +352,7 @@ function CaseView({ id, yearId, onChanged }: { id: string; yearId: string; onCha
       </ol>
       <Goals caseId={id} goals={goals} closed={closed} onChanged={reload} />
       <Referrals caseId={id} yearId={yearId} referrals={referrals} closed={closed} onChanged={reload} />
+      <CaseFiles caseId={id} files={files} closed={closed} onChanged={reload} />
       {closed && closedReason && <p className="notice">Closed: {closedReason}</p>}
       {error && (
         <p className="notice" role="alert">

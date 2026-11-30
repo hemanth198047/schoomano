@@ -730,6 +730,16 @@ export interface SupportCaseDetail {
   notes: { id: string; body: string; author: string; at: string }[];
   goals: SupportGoal[];
   referrals: SupportReferral[];
+  files: SupportCaseFile[];
+}
+
+export interface SupportCaseFile {
+  id: string;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  by: string;
+  at: string;
 }
 
 export interface SupportReferral {

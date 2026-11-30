@@ -1,6 +1,6 @@
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Campus, Me } from '../api/types';
 import { axeViolations, renderWithApp, stubFetch } from '../test/render';
 import { StudentSupportPage, canSeeStudentSupport } from './StudentSupportPage';
@@ -91,6 +91,7 @@ describe('StudentSupportPage', () => {
             closedReason: status === 'CLOSED' ? 'Settled well' : null,
             goals,
             referrals: [],
+            files: [],
             notes: [
               {
                 id: 'n1',
@@ -243,7 +244,7 @@ describe('StudentSupportPage', () => {
       if (url.includes('/support-concerns')) return { body: [] };
       if (url.includes('/support-cases/c1'))
         return {
-          body: { summary: summary('OPEN'), closedReason: null, goals: [], notes: [], referrals },
+          body: { summary: summary('OPEN'), closedReason: null, goals: [], notes: [], referrals, files: [] },
         };
       if (url.includes('/support-cases')) return { body: [summary('OPEN')] };
       return { status: 404, body: { code: 'not_found', detail: 'no' } };
@@ -286,6 +287,7 @@ describe('StudentSupportPage', () => {
             closedReason: null,
             goals: [],
             notes: [],
+            files: [],
             referrals: [
               {
                 id: 'r1',
@@ -315,5 +317,53 @@ describe('StudentSupportPage', () => {
     await user.click(withdraw);
     const post = calls.find((c) => c.url.endsWith('/end'))!;
     expect(JSON.parse(String(post.init.body))).toEqual({ status: 'WITHDRAWN', note: 'No longer needed' });
+  });
+
+  it('keeps a file with a case and downloads one that is kept', async () => {
+    Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:f'), revokeObjectURL: vi.fn() });
+    const kept = {
+      id: 'f1',
+      fileName: 'report.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: 10,
+      by: 'Asha',
+      at: '2026-11-03T09:00:00Z',
+    };
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.endsWith('/counsellors')) return { body: [] };
+      if (url.endsWith('/support-cases/c1/files') && init.method === 'POST') return { status: 201, body: {} };
+      if (url.endsWith('/support-cases/c1/files/f1')) return { body: {} };
+      if (url.includes('/support-concerns')) return { body: [] };
+      if (url.includes('/support-cases/c1'))
+        return {
+          body: {
+            summary: summary('OPEN'),
+            closedReason: null,
+            goals: [],
+            notes: [],
+            referrals: [],
+            files: [kept],
+          },
+        };
+      if (url.includes('/support-cases')) return { body: [summary('OPEN')] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    renderWithApp(<StudentSupportPage me={admin} campuses={campuses} selectedCampusId="n" />);
+    await user.click(await screen.findByRole('button', { name: "Open Anaya Rao's case" }));
+    await user.click(await screen.findByRole('button', { name: 'Download report.pdf' }));
+    await vi.waitFor(() =>
+      expect(calls.some((c) => c.url.endsWith('/support-cases/c1/files/f1'))).toBe(true),
+    );
+    await user.upload(
+      screen.getByLabelText(/Keep a file with this case/),
+      new File(['%PDF-1.4'], 'new.pdf', { type: 'application/pdf' }),
+    );
+    await vi.waitFor(() =>
+      expect(calls.some((c) => c.url.endsWith('/support-cases/c1/files') && c.init.method === 'POST')).toBe(
+        true,
+      ),
+    );
   });
 });
