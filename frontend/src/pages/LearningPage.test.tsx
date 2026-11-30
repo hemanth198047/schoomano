@@ -333,13 +333,27 @@ describe('LearningPage', () => {
                 startsOn: '2026-04-01',
                 endsOn: '2026-09-30',
                 units: [
-                  { id: 'u1', ordinal: 1, title: 'Plants and seeds', plannedPeriods: 8, planPeriods: 3 },
+                  {
+                    id: 'u1',
+                    ordinal: 1,
+                    title: 'Plants and seeds',
+                    plannedPeriods: 8,
+                    planPeriods: 3,
+                    boardRef: 'NCERT Science 6, Ch 7',
+                  },
                 ],
                 plannedPeriods: 8,
               },
             ],
             unscheduled: [
-              { id: 'u2', ordinal: 2, title: 'Water cycle', plannedPeriods: null, planPeriods: 0 },
+              {
+                id: 'u2',
+                ordinal: 2,
+                title: 'Water cycle',
+                plannedPeriods: null,
+                planPeriods: 0,
+                boardRef: null,
+              },
             ],
           },
         };
@@ -353,12 +367,18 @@ describe('LearningPage', () => {
     await user.selectOptions(await screen.findByLabelText('Class'), 's5a');
     await user.selectOptions((await screen.findAllByLabelText('Subject'))[1]!, 'sci');
     expect(await screen.findByText(/8 periods planned, lesson plans cover 3/)).toBeInTheDocument();
+    expect(screen.getByText(/\(NCERT Science 6, Ch 7\)/)).toBeInTheDocument();
     expect(screen.getByText('Not in a term yet', { selector: 'h4' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Schedule Water cycle' }));
     await user.selectOptions(screen.getByLabelText('Term'), 't1');
     await user.type(screen.getByLabelText('Periods planned'), '6');
+    await user.type(screen.getByLabelText('Board reference'), 'CBSE Science 6, Unit 2');
     await user.click(screen.getByRole('button', { name: 'Save schedule' }));
     const post = calls.find((c) => c.url.endsWith('/u2/schedule'))!;
-    expect(JSON.parse(String(post.init.body))).toEqual({ termId: 't1', plannedPeriods: 6 });
+    expect(JSON.parse(String(post.init.body))).toEqual({
+      termId: 't1',
+      plannedPeriods: 6,
+      boardRef: 'CBSE Science 6, Unit 2',
+    });
   });
 });

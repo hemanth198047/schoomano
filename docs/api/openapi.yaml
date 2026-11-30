@@ -2549,7 +2549,7 @@ paths:
   /api/v1/curriculum-units/{unitId}/schedule:
     post:
       tags: [Learning]
-      summary: Put a syllabus unit in a term of its grade's programme with planned periods; null clears (CURRICULUM_MANAGE)
+      summary: Put a syllabus unit in a term of its grade's programme with planned periods and a board reference (2 to 120 characters); missing values clear (CURRICULUM_MANAGE)
       parameters:
         - { name: unitId, in: path, required: true, schema: { type: string, format: uuid } }
       requestBody:
@@ -2561,6 +2561,7 @@ paths:
               properties:
                 termId: { type: string, format: uuid, nullable: true }
                 plannedPeriods: { type: integer, minimum: 1, maximum: 100, nullable: true }
+                boardRef: { type: string, maxLength: 120, nullable: true }
       responses:
         "200": { description: Scheduled }
         "400": { description: invalid_schedule, term not in the grade's programme }

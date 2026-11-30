@@ -315,7 +315,7 @@ class LearningApiIT extends ApiITSupport {
         try {
             String a = unit(syllabus, eng, "IT Scheme A");
             String b = unit(syllabus, eng, "IT Scheme B");
-            String sched = "{\"termId\":\"" + term1 + "\",\"plannedPeriods\":8}";
+            String sched = "{\"termId\":\"" + term1 + "\",\"plannedPeriods\":8,\"boardRef\":\"NCERT Science 6, Ch 7\"}";
 
             // Only curriculum managers schedule; a term from another programme and silly numbers are refused.
             mvc.perform(json(post("/api/v1/curriculum-units/" + a + "/schedule"), "dev-ravi", sched)).andExpect(status().isForbidden());
@@ -324,7 +324,12 @@ class LearningApiIT extends ApiITSupport {
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("invalid_schedule"));
             mvc.perform(json(post("/api/v1/curriculum-units/" + a + "/schedule"), "dev-asha", "{\"plannedPeriods\":0}")).andExpect(status().isBadRequest());
             mvc.perform(json(post("/api/v1/curriculum-units/" + a + "/schedule"), "dev-asha", sched)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.plannedPeriods").value(8));
+                .andExpect(jsonPath("$.plannedPeriods").value(8)).andExpect(jsonPath("$.boardRef").value("NCERT Science 6, Ch 7"));
+            mvc.perform(json(post("/api/v1/curriculum-units/" + a + "/schedule"), "dev-asha", "{\"boardRef\":\"x\"}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("invalid_schedule"));
+            mvc.perform(json(post("/api/v1/curriculum-units/" + a + "/schedule"), "dev-asha", "{\"boardRef\":\"" + "b".repeat(121) + "\"}"))
+                .andExpect(status().isBadRequest());
+            org.junit.jupiter.api.Assertions.assertEquals("NCERT Science 6, Ch 7", ownerString("select board_ref from curriculum_unit where id = '" + a + "'"));
 
             // A plan with 3 periods shows against the unit; teachers read the scheme, guardians cannot.
             mvc.perform(json(post("/api/v1/curriculum-units/" + a + "/lesson-plans"), "dev-ravi",

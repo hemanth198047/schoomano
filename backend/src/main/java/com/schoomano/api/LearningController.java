@@ -184,9 +184,9 @@ public class LearningController {
     // ---- scheme of work -------------------------------------------------------------------------------------
 
     /** Sets or clears the term and the planned number of periods of a unit. */
-    public record ScheduleBody(UUID termId, @Min(1) @Max(100) Integer plannedPeriods) { }
+    public record ScheduleBody(UUID termId, @Min(1) @Max(100) Integer plannedPeriods, @Size(max = 120) String boardRef) { }
 
-    public record SchemeUnit(UUID id, int ordinal, String title, Integer plannedPeriods, int planPeriods) { }
+    public record SchemeUnit(UUID id, int ordinal, String title, Integer plannedPeriods, int planPeriods, String boardRef) { }
 
     public record SchemeTerm(UUID termId, String label, LocalDate startsOn, LocalDate endsOn, List<SchemeUnit> units, int plannedPeriods) { }
 
@@ -197,9 +197,10 @@ public class LearningController {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             requireGrade(jdbc, ctx, unitGrade(jdbc, id), Permission.CURRICULUM_MANAGE, true);
             try {
-                jdbc.update("update curriculum_unit set term_id = ?, planned_periods = ? where id = ?", req.termId(), req.plannedPeriods(), id);
+                jdbc.update("update curriculum_unit set term_id = ?, planned_periods = ?, board_ref = ? where id = ?",
+                    req.termId(), req.plannedPeriods(), blank(req.boardRef()), id);
             } catch (DataIntegrityViolationException e) {
-                throw ApiException.badRequest("invalid_schedule", "The term must belong to this grade's programme, and periods must be 1 to 100.");
+                throw ApiException.badRequest("invalid_schedule", "The term must belong to this grade's programme, periods must be 1 to 100, and a board reference 2 to 120 characters.");
             }
             audit.write(jdbc, ctx, "curriculum.unit_scheduled", "curriculum_unit", id.toString(), "SUCCESS", null, Map.of());
             return jdbc.query(SCHEME_UNIT_SQL + " where u.id = ?", (rs, i) -> schemeUnit(rs), id).get(0);
@@ -208,12 +209,12 @@ public class LearningController {
 
     private static final String SCHEME_UNIT_SQL = """
         select u.id, u.ordinal, u.title, u.planned_periods, u.term_id,
-               coalesce((select max(l.periods) from lesson_plan l where l.unit_id = u.id), 0)
+               coalesce((select max(l.periods) from lesson_plan l where l.unit_id = u.id), 0), u.board_ref
           from curriculum_unit u
         """;
 
     private static SchemeUnit schemeUnit(java.sql.ResultSet rs) throws java.sql.SQLException {
-        return new SchemeUnit(rs.getObject(1, UUID.class), rs.getInt(2), rs.getString(3), (Integer) rs.getObject(4), rs.getInt(6));
+        return new SchemeUnit(rs.getObject(1, UUID.class), rs.getInt(2), rs.getString(3), (Integer) rs.getObject(4), rs.getInt(6), rs.getString(7));
     }
 
     /** One subject's year laid out by term: which units fall in which term, with planned periods against what lesson plans cover. */

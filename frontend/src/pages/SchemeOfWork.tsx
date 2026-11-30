@@ -26,6 +26,7 @@ export function SchemeOfWork({
   const [editing, setEditing] = useState<string | null>(null);
   const [term, setTerm] = useState('');
   const [periods, setPeriods] = useState('');
+  const [boardRef, setBoardRef] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   async function save(unit: SchemeUnit) {
@@ -33,7 +34,11 @@ export function SchemeOfWork({
     try {
       await apiRequest(session, `/api/v1/curriculum-units/${unit.id}/schedule`, {
         method: 'POST',
-        body: { termId: term || undefined, plannedPeriods: periods ? Number(periods) : undefined },
+        body: {
+          termId: term || undefined,
+          plannedPeriods: periods ? Number(periods) : undefined,
+          boardRef: boardRef.trim() || undefined,
+        },
       });
       setEditing(null);
       reload();
@@ -49,7 +54,8 @@ export function SchemeOfWork({
 
   const row = (u: SchemeUnit, currentTerm: string) => (
     <li key={u.id}>
-      {u.ordinal}. {u.title}{' '}
+      {u.ordinal}. {u.title}
+      {u.boardRef ? ` (${u.boardRef})` : ''}{' '}
       <span className="muted">
         {u.plannedPeriods ? `${u.plannedPeriods} periods planned` : 'periods not planned'}
         {u.planPeriods > 0 ? `, lesson plans cover ${u.planPeriods}` : ''}
@@ -61,6 +67,7 @@ export function SchemeOfWork({
             setEditing(editing === u.id ? null : u.id);
             setTerm(currentTerm);
             setPeriods(u.plannedPeriods ? String(u.plannedPeriods) : '');
+            setBoardRef(u.boardRef ?? '');
           }}
         >{`Schedule ${u.title}`}</Button>
       )}
@@ -88,6 +95,11 @@ export function SchemeOfWork({
                 value={periods}
                 onChange={(e) => setPeriods(e.target.value)}
               />
+            )}
+          </Field>
+          <Field label="Board reference">
+            {(p) => (
+              <input {...p} value={boardRef} maxLength={120} onChange={(e) => setBoardRef(e.target.value)} />
             )}
           </Field>
           <Button onClick={() => void save(u)}>Save schedule</Button>

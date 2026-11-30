@@ -657,6 +657,7 @@ export interface SchemeUnit {
   title: string;
   plannedPeriods: number | null;
   planPeriods: number;
+  boardRef: string | null;
 }
 
 export interface Scheme {
