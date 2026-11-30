@@ -296,6 +296,7 @@ public class LearningController {
     public LogEntry saveLog(RequestContext ctx, @PathVariable UUID sectionId, @Valid @RequestBody LogBody req) {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             requireSection(jdbc, ctx, sectionId, Permission.LEARNING_WRITE, true);
+            requireMayLog(jdbc, ctx, sectionId, req.subjectId(), req.taughtOn());
             try {
                 jdbc.update("""
                     insert into lesson_log (tenant_id, class_section_id, subject_id, taught_on, period_id, lesson_plan_id, summary, recorded_by)
@@ -313,6 +314,44 @@ public class LearningController {
                 """, (rs, i) -> logEntry(rs), sectionId, req.subjectId(), req.taughtOn(), req.periodId()).get(0);
             audit.write(jdbc, ctx, "lesson_log.saved", "lesson_log", saved.id().toString(), "SUCCESS", null, Map.of());
             return saved;
+        });
+    }
+
+    /**
+     * Who may log a lesson: where a class has class teachers, or the subject is on its timetable, a person who is only a
+     * teacher may log it only if they are a class teacher, are timetabled for that subject in the class, or are standing in
+     * on that date. Principals and administrators are never held back; a class with neither keeps working as before.
+     */
+    private void requireMayLog(JdbcTemplate jdbc, RequestContext ctx, UUID sectionId, UUID subjectId, LocalDate on) {
+        UUID me = ctx.actor().personId();
+        Boolean blocked = jdbc.queryForObject("""
+            select (exists (select 1 from class_teacher c where c.class_section_id = ? and c.ended_at is null)
+                    or exists (select 1 from timetable_entry e where e.class_section_id = ? and e.subject_id = ?))
+               and not exists (select 1 from class_teacher c where c.class_section_id = ? and c.ended_at is null and c.teacher_person_id = ?)
+               and not exists (select 1 from timetable_entry e where e.class_section_id = ? and e.subject_id = ? and e.teacher_person_id = ?)
+               and not exists (select 1 from substitution s join timetable_entry e on e.id = s.timetable_entry_id
+                                where e.class_section_id = ? and e.subject_id = ? and s.substitute_person_id = ? and s.on_date = ?)
+               and not exists (select 1 from role_grant g where g.person_id = ? and g.role_key in ('group_admin', 'campus_admin', 'principal')
+                                and g.valid_from <= now() and (g.valid_to is null or g.valid_to > now()))
+            """, Boolean.class, sectionId, sectionId, subjectId, sectionId, me, sectionId, subjectId, me, sectionId, subjectId, me, on, me);
+        if (Boolean.TRUE.equals(blocked)) {
+            throw ApiException.forbidden("Only a teacher of this class and subject can log its lessons. Ask the office to add you to the class or the timetable.");
+        }
+    }
+
+    /** Plans a teacher could name when logging a lesson: those for this class's grade and the subject. */
+    @GetMapping("/sections/{sectionId}/lesson-log/plans")
+    public List<Map<String, Object>> loggablePlans(RequestContext ctx, @PathVariable UUID sectionId, @RequestParam UUID subjectId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireSection(jdbc, ctx, sectionId, Permission.LEARNING_READ, false);
+            return jdbc.queryForList("""
+                select l.id, l.title, u.title as "unitTitle"
+                  from lesson_plan l
+                  join curriculum_unit u on u.id = l.unit_id
+                  join class_section s on s.grade_level_id = u.grade_level_id
+                 where s.id = ? and u.subject_id = ?
+                 order by u.ordinal, l.created_at limit 200
+                """, sectionId, subjectId);
         });
     }
 

@@ -20,6 +20,7 @@ export function LessonLog({ sectionId, canWrite }: { me?: Me; sectionId: string;
   const [recent, reloadRecent] = useApiResource<LessonLogEntry[]>(`/api/v1/sections/${sectionId}/lesson-log`);
   const [open, setOpen] = useState<string | null>(null);
   const [summary, setSummary] = useState('');
+  const [planId, setPlanId] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   async function save(slot: LessonSlot) {
@@ -27,10 +28,17 @@ export function LessonLog({ sectionId, canWrite }: { me?: Me; sectionId: string;
     try {
       await apiRequest(session, `/api/v1/sections/${sectionId}/lesson-log`, {
         method: 'PUT',
-        body: { subjectId: slot.subjectId, taughtOn: date, periodId: slot.periodId, summary: summary.trim() },
+        body: {
+          subjectId: slot.subjectId,
+          taughtOn: date,
+          periodId: slot.periodId,
+          lessonPlanId: planId || undefined,
+          summary: summary.trim(),
+        },
       });
       setOpen(null);
       setSummary('');
+      setPlanId('');
       reloadSlots();
       reloadRecent();
     } catch (e) {
@@ -70,7 +78,12 @@ export function LessonLog({ sectionId, canWrite }: { me?: Me; sectionId: string;
                     <strong>{s.periodLabel}</strong> {s.subjectName}{' '}
                     <span className="muted">{s.teacher}</span>
                   </p>
-                  {s.logged && <p>Taught: {s.logged.summary}</p>}
+                  {s.logged && (
+                    <p>
+                      Taught: {s.logged.summary}
+                      {s.logged.planTitle ? ` (plan: ${s.logged.planTitle})` : ''}
+                    </p>
+                  )}
                   {canWrite &&
                     (open === key ? (
                       <>
@@ -85,6 +98,12 @@ export function LessonLog({ sectionId, canWrite }: { me?: Me; sectionId: string;
                             />
                           )}
                         </Field>
+                        <PlanPicker
+                          sectionId={sectionId}
+                          subjectId={s.subjectId}
+                          value={planId}
+                          onChange={setPlanId}
+                        />
                         <p className="form__actions">
                           <Button disabled={summary.trim().length < 3} onClick={() => void save(s)}>
                             Save lesson
@@ -100,6 +119,7 @@ export function LessonLog({ sectionId, canWrite }: { me?: Me; sectionId: string;
                         onClick={() => {
                           setOpen(key);
                           setSummary(s.logged?.summary ?? '');
+                          setPlanId(s.logged?.lessonPlanId ?? '');
                         }}
                       >{`${s.logged ? 'Correct' : 'Log'} ${s.subjectName}, ${s.periodLabel}`}</Button>
                     ))}
@@ -123,5 +143,37 @@ export function LessonLog({ sectionId, canWrite }: { me?: Me; sectionId: string;
           </ul>
         ))}
     </section>
+  );
+}
+
+/** Offers the lesson plans written for this class's grade and subject. Shown only when there are some. */
+function PlanPicker({
+  sectionId,
+  subjectId,
+  value,
+  onChange,
+}: {
+  sectionId: string;
+  subjectId: string;
+  value: string;
+  onChange: (id: string) => void;
+}) {
+  const [plans] = useApiResource<{ id: string; title: string; unitTitle: string }[]>(
+    `/api/v1/sections/${sectionId}/lesson-log/plans?subjectId=${subjectId}`,
+  );
+  if (plans.status !== 'ready' || !Array.isArray(plans.data) || plans.data.length === 0) return null;
+  return (
+    <Field label="Lesson plan used" hint="Optional">
+      {(p) => (
+        <select {...p} value={value} onChange={(e) => onChange(e.target.value)}>
+          <option value="">No plan</option>
+          {plans.data.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.unitTitle}: {x.title}
+            </option>
+          ))}
+        </select>
+      )}
+    </Field>
   );
 }

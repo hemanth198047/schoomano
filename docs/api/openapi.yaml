@@ -2515,7 +2515,7 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
     put:
       tags: [Learning]
-      summary: Record what was taught for one class, subject, date and period (LEARNING_WRITE). Saving the same slot again corrects the summary and plan. The date is today or the last 30 days; the period is a lesson period of the class's campus; a plan must be for the class's grade and subject
+      summary: Record what was taught for one class, subject, date and period (LEARNING_WRITE). Saving the same slot again corrects the summary and plan. The date is today or the last 30 days; the period is a lesson period of the class's campus; a plan must be for the class's grade and subject. Where the class has class teachers or the subject is on its timetable, a teacher who is neither a class teacher, timetabled for it, nor standing in that day gets 403; principals and administrators are not held back
       parameters:
         - { name: sectionId, in: path, required: true, schema: { type: string, format: uuid } }
       requestBody:
@@ -2535,6 +2535,16 @@ paths:
         '200': { description: The entry, content: { application/json: { schema: { $ref: '#/components/schemas/LessonLogEntry' } } } }
         '400': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/sections/{sectionId}/lesson-log/plans:
+    get:
+      tags: [Learning]
+      summary: Lesson plans a teacher could name when logging a lesson, those for this class's grade and the subject (LEARNING_READ)
+      parameters:
+        - { name: sectionId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: subjectId, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Plans, content: { application/json: { schema: { type: array, items: { type: object, properties: { id: { type: string, format: uuid }, title: { type: string }, unitTitle: { type: string } } } } } } }
         '404': { $ref: '#/components/responses/Problem' }
   /api/v1/sections/{sectionId}/lesson-log/slots:
     get:

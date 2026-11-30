@@ -249,6 +249,22 @@ class LearningApiIT extends ApiITSupport {
                 .andExpect(jsonPath("$.periodLabel").value("Period 1")).andReturn().getResponse().getContentAsString(), "$.id");
             mvc.perform(json(put(base), "dev-ravi", body.replace("Parts of a seed", "Parts of a seed and germination"))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(id)).andExpect(jsonPath("$.summary").value("Parts of a seed and germination"));
+            // A teacher who is not on this class's timetable for the subject is held back; the office is not.
+            mvc.perform(json(put(base), "dev-sunita", body)).andExpect(status().isForbidden());
+            String same = body.replace("Parts of a seed", "Parts of a seed and germination");
+            mvc.perform(json(put(base), "dev-asha", same)).andExpect(status().isOk()).andExpect(jsonPath("$.id").value(id));
+
+            // The plan picker lists plans for this grade and subject, and a chosen plan is shown on the entry.
+            String grade = ownerString("select grade_level_id from class_section where id = '" + sec + "'");
+            String unitId = unit("/api/v1/grade-levels/" + grade + "/curriculum", sci, "IT Log unit");
+            String planId = JsonPath.read(mvc.perform(json(post("/api/v1/curriculum-units/" + unitId + "/lesson-plans"), "dev-ravi",
+                "{\"title\":\"Seed plan\",\"objectives\":\"Name the parts of a seed\",\"periods\":1}")).andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString(), "$.id");
+            mvc.perform(as(get(base + "/plans?subjectId=" + sci), "dev-ravi")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id=='" + planId + "')].title").value("Seed plan"));
+            mvc.perform(as(get(base + "/plans?subjectId=" + sci), "dev-meera")).andExpect(status().isNotFound());
+            mvc.perform(json(put(base), "dev-ravi", same.replace("\"summary\"", "\"lessonPlanId\":\"" + planId + "\",\"summary\"")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.planTitle").value("Seed plan"));
             String tomorrow = ownerString("select (current_date + 1)::text");
             mvc.perform(json(put(base), "dev-ravi", body.replace(today, tomorrow))).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("invalid_log"));
@@ -261,6 +277,8 @@ class LearningApiIT extends ApiITSupport {
             ownerUpdate("alter table lesson_log disable trigger lesson_log_check;"
                 + "delete from lesson_log where class_section_id = '" + sec + "';"
                 + "alter table lesson_log enable trigger lesson_log_check;"
+                + "delete from lesson_plan where unit_id in (select id from curriculum_unit where title = 'IT Log unit');"
+                + "delete from curriculum_unit where title = 'IT Log unit';"
                 + "delete from timetable_entry where class_section_id = '" + sec + "' and period_id = '" + period + "' and subject_id = '" + sci + "' and day_of_week = extract(isodow from current_date)::int;");
             if ("NONE".equals(prior)) {
                 ownerUpdate("delete from timetable_publication where academic_year_id = '" + year + "'");

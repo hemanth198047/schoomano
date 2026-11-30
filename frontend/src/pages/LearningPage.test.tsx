@@ -290,6 +290,8 @@ describe('LearningPage', () => {
       if (url.includes('/academic-structure')) return { body: structure };
       if (url.endsWith('/homework')) return { body: [] };
       if (url.includes('/lesson-log/slots')) return { body: [slot()] };
+      if (url.includes('/lesson-log/plans'))
+        return { body: [{ id: 'lp1', title: 'Seed plan', unitTitle: 'Plants' }] };
       if (url.endsWith('/lesson-log') && init.method === 'PUT') {
         logged = { id: 'l1', summary: 'Parts of a seed' };
         return { body: logged };
@@ -304,6 +306,7 @@ describe('LearningPage', () => {
     const save = screen.getByRole('button', { name: 'Save lesson' });
     expect(save).toBeDisabled();
     await user.type(screen.getByLabelText(/What was taught/), 'Parts of a seed');
+    await user.selectOptions(await screen.findByLabelText(/Lesson plan used/), 'lp1');
     await user.click(save);
     expect(await screen.findByText('Taught: Parts of a seed')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Correct Science, Period 1' })).toBeInTheDocument();
@@ -311,6 +314,7 @@ describe('LearningPage', () => {
     expect(JSON.parse(String(put.init.body))).toMatchObject({
       subjectId: 'sci',
       periodId: 'pd1',
+      lessonPlanId: 'lp1',
       summary: 'Parts of a seed',
     });
   });
