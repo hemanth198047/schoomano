@@ -258,6 +258,18 @@ class LearningApiIT extends ApiITSupport {
             String same = body.replace("Parts of a seed", "Parts of a seed and germination");
             mvc.perform(json(put(base), "dev-asha", same)).andExpect(status().isOk()).andExpect(jsonPath("$.id").value(id));
 
+            // The same rule holds for homework: the timetabled teacher sets it, another teacher cannot set, mark or cancel it.
+            String hwBody = "{\"subjectId\":\"" + sci + "\",\"title\":\"IT Rule homework\",\"dueOn\":\"" + ownerString("select (current_date + 2)::text") + "\"}";
+            String hwUrl = "/api/v1/sections/" + sec + "/homework";
+            mvc.perform(json(post(hwUrl), "dev-sunita", hwBody)).andExpect(status().isForbidden());
+            String hwId = JsonPath.read(mvc.perform(json(post(hwUrl), "dev-ravi", hwBody)).andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString(), "$.id");
+            String anaya = "13000000-0000-4000-8000-000000000020";
+            mvc.perform(json(put("/api/v1/homework/" + hwId + "/submissions/" + anaya), "dev-sunita", "{\"status\":\"SUBMITTED\"}")).andExpect(status().isForbidden());
+            mvc.perform(json(put("/api/v1/homework/" + hwId + "/submissions/" + anaya), "dev-ravi", "{\"status\":\"SUBMITTED\"}")).andExpect(status().isOk());
+            mvc.perform(as(post("/api/v1/homework/" + hwId + "/cancel"), "dev-sunita")).andExpect(status().isForbidden());
+            mvc.perform(as(post("/api/v1/homework/" + hwId + "/cancel"), "dev-asha")).andExpect(status().isOk());
+
             // The plan picker lists plans for this grade and subject, and a chosen plan is shown on the entry.
             String grade = ownerString("select grade_level_id from class_section where id = '" + sec + "'");
             String unitId = unit("/api/v1/grade-levels/" + grade + "/curriculum", sci, "IT Log unit");

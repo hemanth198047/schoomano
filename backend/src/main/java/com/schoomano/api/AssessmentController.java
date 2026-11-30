@@ -124,6 +124,7 @@ public class AssessmentController {
     public AssessmentView create(RequestContext ctx, @PathVariable UUID sectionId, @Valid @RequestBody CreateRequest req) {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             requireWrite(jdbc, ctx, sectionId);
+            TeachingRule.requireMayTeach(jdbc, ctx, sectionId, req.subjectId(), java.time.LocalDate.now(), "set its assessments");
             UUID id = UUID.randomUUID();
             try {
                 jdbc.update("""
@@ -173,6 +174,7 @@ public class AssessmentController {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             AssessmentView a = viewOrNotFound(jdbc, id);
             requireWrite(jdbc, ctx, a.sectionId());
+            TeachingRule.requireMayTeach(jdbc, ctx, a.sectionId(), a.subjectId(), java.time.LocalDate.now(), "enter its marks");
             boolean locked = "LOCKED".equals(a.status());
             String reason = req.reason() == null ? null : req.reason().trim();
             if (locked && (reason == null || reason.length() < 5)) {

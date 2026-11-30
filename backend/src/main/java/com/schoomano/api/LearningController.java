@@ -376,26 +376,8 @@ public class LearningController {
         });
     }
 
-    /**
-     * Who may log a lesson: where a class has class teachers, or the subject is on its timetable, a person who is only a
-     * teacher may log it only if they are a class teacher, are timetabled for that subject in the class, or are standing in
-     * on that date. Principals and administrators are never held back; a class with neither keeps working as before.
-     */
     private void requireMayLog(JdbcTemplate jdbc, RequestContext ctx, UUID sectionId, UUID subjectId, LocalDate on) {
-        UUID me = ctx.actor().personId();
-        Boolean blocked = jdbc.queryForObject("""
-            select (exists (select 1 from class_teacher c where c.class_section_id = ? and c.ended_at is null)
-                    or exists (select 1 from timetable_entry e where e.class_section_id = ? and e.subject_id = ?))
-               and not exists (select 1 from class_teacher c where c.class_section_id = ? and c.ended_at is null and c.teacher_person_id = ?)
-               and not exists (select 1 from timetable_entry e where e.class_section_id = ? and e.subject_id = ? and e.teacher_person_id = ?)
-               and not exists (select 1 from substitution s join timetable_entry e on e.id = s.timetable_entry_id
-                                where e.class_section_id = ? and e.subject_id = ? and s.substitute_person_id = ? and s.on_date = ?)
-               and not exists (select 1 from role_grant g where g.person_id = ? and g.role_key in ('group_admin', 'campus_admin', 'principal')
-                                and g.valid_from <= now() and (g.valid_to is null or g.valid_to > now()))
-            """, Boolean.class, sectionId, sectionId, subjectId, sectionId, me, sectionId, subjectId, me, sectionId, subjectId, me, on, me);
-        if (Boolean.TRUE.equals(blocked)) {
-            throw ApiException.forbidden("Only a teacher of this class and subject can log its lessons. Ask the office to add you to the class or the timetable.");
-        }
+        TeachingRule.requireMayTeach(jdbc, ctx, sectionId, subjectId, on, "log its lessons");
     }
 
     /** Plans a teacher could name when logging a lesson: those for this class's grade and the subject. */
@@ -501,6 +483,7 @@ public class LearningController {
     public Homework setHomework(RequestContext ctx, @PathVariable UUID sectionId, @Valid @RequestBody HomeworkCreate req) {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             requireSection(jdbc, ctx, sectionId, Permission.LEARNING_WRITE, true);
+            TeachingRule.requireMayTeach(jdbc, ctx, sectionId, req.subjectId(), LocalDate.now(), "set its homework");
             UUID id;
             try {
                 id = jdbc.queryForObject("""
@@ -532,6 +515,7 @@ public class LearningController {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             Homework h = homework(jdbc, id);
             requireSection(jdbc, ctx, h.sectionId(), Permission.LEARNING_WRITE, true);
+            TeachingRule.requireMayTeach(jdbc, ctx, h.sectionId(), h.subjectId(), LocalDate.now(), "cancel its homework");
             if (!"CANCELLED".equals(h.status())) {
                 jdbc.update("update homework set status = 'CANCELLED' where id = ?", id);
                 audit.write(jdbc, ctx, "homework.cancelled", "homework", id.toString(), "SUCCESS", null, Map.of("sectionId", h.sectionId().toString()));
@@ -578,6 +562,7 @@ public class LearningController {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             Homework h = homework(jdbc, id);
             requireSection(jdbc, ctx, h.sectionId(), Permission.LEARNING_WRITE, true);
+            TeachingRule.requireMayTeach(jdbc, ctx, h.sectionId(), h.subjectId(), LocalDate.now(), "record its homework");
             if ("CANCELLED".equals(h.status())) {
                 throw new ApiException(HttpStatus.CONFLICT, "homework_cancelled", "This homework was cancelled.");
             }
