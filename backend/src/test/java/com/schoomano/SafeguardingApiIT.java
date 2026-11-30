@@ -3,6 +3,7 @@ package com.schoomano;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.hasItem;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -116,5 +117,49 @@ class SafeguardingApiIT extends ApiITSupport {
         mvc.perform(json(post(act), "dev-farah", "{\"toStatus\":\"TRIAGED\",\"note\":\"Looked at today\"}")).andExpect(status().isOk());
         mvc.perform(json(post(act), "dev-farah", "{\"toStatus\":\"CLOSED\",\"note\":\"Agency has taken it on\"}")).andExpect(status().isOk());
         mvc.perform(json(post(refer), "dev-farah", body)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("report_closed"));
+    }
+
+    @Test
+    void theLeadNamesACaseTeamWhoCanOpenOnlyThatReport() throws Exception {
+        String id = JsonPath.read(mvc.perform(json(post("/api/v1/students/" + ANAYA + "/safeguarding-reports"), "dev-ravi",
+            report("MEDIUM", "Child is very withdrawn and flinches when touched"))).andExpect(status().isCreated())
+            .andReturn().getResponse().getContentAsString(), "$.id");
+        String report = "/api/v1/safeguarding-reports/" + id;
+        String team = report + "/team";
+        String sunita = "13000000-0000-4000-8000-000000000004";
+
+        // Before being named, a teacher sees nothing; naming is the lead's alone.
+        mvc.perform(as(get(report), "dev-sunita")).andExpect(status().isNotFound());
+        mvc.perform(as(get("/api/v1/safeguarding-reports/assigned"), "dev-sunita")).andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(0)));
+        mvc.perform(json(post(team), "dev-ravi", "{\"personId\":\"" + sunita + "\"}")).andExpect(status().isNotFound());
+        mvc.perform(json(post(team), "dev-asha", "{\"personId\":\"" + sunita + "\"}")).andExpect(status().isNotFound());
+        mvc.perform(as(get(team + "/candidates"), "dev-asha")).andExpect(status().isNotFound());
+
+        // Only staff can be named: not the child, not a guardian.
+        mvc.perform(json(post(team), "dev-farah", "{\"personId\":\"" + ANAYA + "\"}")).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("cannot_add"));
+        mvc.perform(json(post(team), "dev-farah", "{\"personId\":\"13000000-0000-4000-8000-000000000010\"}")).andExpect(status().isConflict());
+        mvc.perform(as(get(team + "/candidates"), "dev-farah")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[?(@.personId == '" + sunita + "')]").exists());
+
+        mvc.perform(json(post(team), "dev-farah", "{\"personId\":\"" + sunita + "\"}")).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.team", hasSize(1))).andExpect(jsonPath("$.team[0].personId").value(sunita));
+        mvc.perform(json(post(team), "dev-farah", "{\"personId\":\"" + sunita + "\"}")).andExpect(status().isConflict());
+        mvc.perform(as(get(team + "/candidates"), "dev-farah")).andExpect(jsonPath("$[?(@.personId == '" + sunita + "')]").isEmpty());
+
+        // The member opens and acts on that report, sees it in her assigned list, and still cannot pick the team or see the school-wide list.
+        mvc.perform(as(get(report), "dev-sunita")).andExpect(status().isOk());
+        mvc.perform(as(get("/api/v1/safeguarding-reports/assigned"), "dev-sunita")).andExpect(jsonPath("$", hasSize(1)))
+            .andExpect(jsonPath("$[0].id").value(id));
+        mvc.perform(json(post(report + "/actions"), "dev-sunita", "{\"note\":\"Spoke to the class teacher\"}")).andExpect(status().isOk());
+        mvc.perform(json(post(team), "dev-sunita", "{\"personId\":\"13000000-0000-4000-8000-000000000002\"}")).andExpect(status().isNotFound());
+        mvc.perform(as(get("/api/v1/academic-years/" + YEAR + "/safeguarding-reports"), "dev-sunita")).andExpect(status().isNotFound());
+        assertEquals(1, ownerCount("select count(*) from audit_event where action = 'safeguarding.team_added' and resource_id = '" + id + "'"));
+
+        // Removing her closes the door again, but the history stays.
+        mvc.perform(as(delete(team + "/" + sunita), "dev-farah")).andExpect(status().isOk()).andExpect(jsonPath("$.team", hasSize(0)));
+        mvc.perform(as(get(report), "dev-sunita")).andExpect(status().isNotFound());
+        mvc.perform(as(delete(team + "/" + sunita), "dev-farah")).andExpect(status().isNotFound());
+        assertEquals(1, ownerCount("select count(*) from safeguarding_case_team where report_id = '" + id + "' and removed_at is not null"));
     }
 }

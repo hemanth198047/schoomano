@@ -78,6 +78,7 @@ jobs:
           $P -f backend/db/tests/support_concern_test.sql
           $P -f backend/db/tests/safeguarding_test.sql
           $P -f backend/db/tests/safeguarding_referral_test.sql
+          $P -f backend/db/tests/safeguarding_case_team_test.sql
           $P -f backend/db/tests/health_test.sql
           $P -f backend/db/tests/procurement_test.sql
           $P -f backend/db/tests/hr_test.sql

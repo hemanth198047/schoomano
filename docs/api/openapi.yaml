@@ -2703,6 +2703,46 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { description: Step not allowed from here, or report closed, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/safeguarding-reports/assigned:
+    get:
+      tags: [Safeguarding]
+      summary: Open reports the caller has been named to (case team). Recorded in the audit trail
+      responses:
+        '200': { description: Reports, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/SafeguardingSummary' } } } } }
+  /api/v1/safeguarding-reports/{id}/team/candidates:
+    get:
+      tags: [Safeguarding]
+      summary: Staff who could be named to the case team. Only the designated lead (by role); everyone else gets not found
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Staff, content: { application/json: { schema: { type: array, items: { type: object, properties: { personId: { type: string, format: uuid }, name: { type: string } } } } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/safeguarding-reports/{id}/team:
+    post:
+      tags: [Safeguarding]
+      summary: Name a member of staff to the case team, who can then open this report only. Only the designated lead by role (not a team member or emergency-access holder). The person is told, and the change is audited
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [personId], properties: { personId: { type: string, format: uuid } } }
+      responses:
+        '201': { description: Updated report, content: { application/json: { schema: { $ref: '#/components/schemas/SafeguardingDetail' } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: Report closed, already on the team, or not a member of staff, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/safeguarding-reports/{id}/team/{personId}:
+    delete:
+      tags: [Safeguarding]
+      summary: Take a member off the case team. The row is kept with who removed them and when
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: personId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Updated report, content: { application/json: { schema: { $ref: '#/components/schemas/SafeguardingDetail' } } } }
+        '404': { $ref: '#/components/responses/Problem' }
   /api/v1/safeguarding-reports/{id}/referrals:
     post:
       tags: [Safeguarding]

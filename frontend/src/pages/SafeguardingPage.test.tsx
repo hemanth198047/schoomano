@@ -83,7 +83,14 @@ describe('SafeguardingPage', () => {
   it('lets the lead follow the steps and insists on a note to escalate', async () => {
     let status = 'REPORTED';
     let referrals: unknown[] = [];
+    let team: unknown[] = [];
     const calls = stubFetch((url, init) => {
+      if (url.endsWith('/safeguarding-reports/assigned')) return { body: [] };
+      if (url.endsWith('/team/candidates')) return { body: [{ personId: 'u1', name: 'Sunita Rao' }] };
+      if (url.endsWith('/team') && init.method === 'POST') {
+        team = [{ personId: 'u1', name: 'Sunita Rao', addedBy: 'Farah', addedAt: '2026-11-02T09:00:00Z' }];
+        return { body: {} };
+      }
       if (url.endsWith('/referrals') && init.method === 'POST') {
         referrals = [
           {
@@ -112,6 +119,7 @@ describe('SafeguardingPage', () => {
             reportedBy: 'Ravi',
             actions: [],
             referrals,
+            team,
           },
         };
       if (url.includes('/safeguarding-reports')) return { body: [summary(status)] };
@@ -125,6 +133,16 @@ describe('SafeguardingPage', () => {
     expect(screen.queryByRole('button', { name: /Move to escalated/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Move to triaged' }));
     expect(await screen.findByRole('button', { name: 'Move to under review' })).toBeInTheDocument();
+    expect(screen.getByText('Only the lead so far.')).toBeInTheDocument();
+    const add = screen.getByRole('button', { name: 'Add to team' });
+    expect(add).toBeDisabled();
+    await user.selectOptions(screen.getByLabelText('Add to the team'), 'u1');
+    await user.click(add);
+    expect(
+      await screen.findByRole('button', { name: 'Remove Sunita Rao from the team' }),
+    ).toBeInTheDocument();
+    const added = calls.find((c) => c.url.endsWith('/team') && c.init.method === 'POST')!;
+    expect(JSON.parse(String(added.init.body))).toEqual({ personId: 'u1' });
     expect(screen.getByText('None recorded.')).toBeInTheDocument();
     const record = screen.getByRole('button', { name: 'Record referral' });
     expect(record).toBeDisabled();

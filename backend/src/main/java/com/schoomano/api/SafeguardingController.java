@@ -24,6 +24,7 @@ import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -70,8 +71,12 @@ public class SafeguardingController {
 
     public record ReferralView(UUID id, String agency, LocalDate referredOn, String reference, String note, String by, OffsetDateTime at) { }
 
+    public record TeamMember(UUID personId, String name, String addedBy, OffsetDateTime addedAt) { }
+
+    public record TeamAdd(@NotNull UUID personId) { }
+
     public record ReportDetail(ReportSummary summary, String description, LocalDate occurredOn, String reportedBy, List<ActionView> actions,
-                               List<ReferralView> referrals) { }
+                               List<ReferralView> referrals, List<TeamMember> team) { }
 
     public record ReferralCreate(@NotNull @Pattern(regexp = "^(POLICE|CHILD_WELFARE_COMMITTEE|CHILDLINE|HEALTH_SERVICE|SOCIAL_WORKER|OTHER)$") String agency,
                                  @NotNull LocalDate referredOn, @Size(min = 2, max = 120) String reference, @Size(max = 2000) String note) { }
@@ -107,7 +112,7 @@ public class SafeguardingController {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             AcademicAccess.Year year = access.loadYear(jdbc, ctx, yearId);
             ScopePath campus = access.campusPath(jdbc, ctx, year.campusId());
-            authz.requireOrNotFound(jdbc, ctx, Permission.SAFEGUARDING_CASE_READ, restricted(null, campus, null));
+            authz.requireOrNotFound(jdbc, ctx, Permission.SAFEGUARDING_CASE_READ, restricted(null, campus, null, Set.of()));
             audit.write(jdbc, ctx, "safeguarding.listed", "academic_year", yearId.toString(), "SUCCESS", null, Map.of());
             return jdbc.query(SUMMARY_SQL + """
                  where exists (select 1 from student_enrollment e where e.student_person_id = r.student_person_id and e.academic_year_id = ?)
@@ -181,6 +186,75 @@ public class SafeguardingController {
         });
     }
 
+    /** Reports the caller has been named to; the only list a case-team member (who holds no role over safeguarding) can see. */
+    @GetMapping("/safeguarding-reports/assigned")
+    public List<ReportSummary> assigned(RequestContext ctx) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            audit.write(jdbc, ctx, "safeguarding.assigned_listed", "person", ctx.actor().personId().toString(), "SUCCESS", null, Map.of());
+            return jdbc.query(SUMMARY_SQL + """
+                 where r.status <> 'CLOSED' and exists (select 1 from safeguarding_case_team t
+                        where t.report_id = r.id and t.person_id = ? and t.removed_at is null)
+                 order by r.reported_at
+                """, (rs, i) -> map(rs), ctx.actor().personId());
+        });
+    }
+
+    /** Staff who could be named: anyone with a current role, not already on the team, and not a pupil. Only for the lead. */
+    @GetMapping("/safeguarding-reports/{id}/team/candidates")
+    public List<Map<String, Object>> candidates(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireLead(jdbc, ctx, id);
+            return jdbc.queryForList("""
+                select p.id as "personId", trim(p.given_name || ' ' || coalesce(p.family_name, '')) as name
+                  from person p
+                 where exists (select 1 from role_grant g where g.person_id = p.id and (g.valid_to is null or g.valid_to > now()))
+                   and not exists (select 1 from student_enrollment e where e.student_person_id = p.id)
+                   and not exists (select 1 from safeguarding_case_team t where t.report_id = ? and t.person_id = p.id and t.removed_at is null)
+                 order by name limit 100
+                """, id);
+        });
+    }
+
+    /** Names one member of staff to the case team. Only the designated lead (by role) may; a break-glass holder or team member may not. */
+    @PostMapping("/safeguarding-reports/{id}/team")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ReportDetail addToTeam(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody TeamAdd req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            ReportSummary s = requireLead(jdbc, ctx, id);
+            if ("CLOSED".equals(s.status())) {
+                throw new ApiException(HttpStatus.CONFLICT, "report_closed", "A closed report takes no case team.");
+            }
+            try {
+                jdbc.update("insert into safeguarding_case_team (tenant_id, report_id, person_id, added_by) values (?, ?, ?, ?)",
+                    ctx.tenant().value(), id, req.personId(), ctx.actor().personId());
+            } catch (DataIntegrityViolationException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "cannot_add", "That person is already on the team or is not a member of staff.");
+            }
+            UUID campus = jdbc.queryForObject(
+                "select e.campus_id from student_enrollment e where e.student_person_id = ? order by e.created_at desc limit 1", UUID.class, s.studentId());
+            jdbc.queryForObject("select notice_tell_staff('SECURITY', ?, ?, ?, ?::uuid[], null)", Integer.class, campus,
+                "You have been added to a safeguarding case team",
+                "Open Safeguarding and look under reports assigned to you. Keep what you read confidential.",
+                "{" + req.personId() + "}");
+            audit.write(jdbc, ctx, "safeguarding.team_added", "safeguarding_report", id.toString(), "SUCCESS", null, Map.of("personId", req.personId().toString()));
+            return detailBody(jdbc, id);
+        });
+    }
+
+    @DeleteMapping("/safeguarding-reports/{id}/team/{personId}")
+    public ReportDetail removeFromTeam(RequestContext ctx, @PathVariable UUID id, @PathVariable UUID personId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireLead(jdbc, ctx, id);
+            int n = jdbc.update("update safeguarding_case_team set removed_by = ?, removed_at = clock_timestamp() where report_id = ? and person_id = ? and removed_at is null",
+                ctx.actor().personId(), id, personId);
+            if (n == 0) {
+                throw ApiException.notFound();
+            }
+            audit.write(jdbc, ctx, "safeguarding.team_removed", "safeguarding_report", id.toString(), "SUCCESS", null, Map.of("personId", personId.toString()));
+            return detailBody(jdbc, id);
+        });
+    }
+
     // ---- helpers --------------------------------------------------------------------------------------------
 
     private ReportDetail detailBody(JdbcTemplate jdbc, UUID id) {
@@ -200,7 +274,27 @@ public class SafeguardingController {
              where f.report_id = ? order by f.referred_on, f.recorded_at
             """, (rs, i) -> new ReferralView(rs.getObject(1, UUID.class), rs.getString(2), rs.getObject(3, LocalDate.class), rs.getString(4), rs.getString(5),
                 rs.getString(6), rs.getObject(7, OffsetDateTime.class)), id);
-        return new ReportDetail(s, (String) row.get("description"), toLocalDate(row.get("occurred_on")), (String) row.get("reporter"), actions, referrals);
+        return new ReportDetail(s, (String) row.get("description"), toLocalDate(row.get("occurred_on")), (String) row.get("reporter"), actions, referrals, team(jdbc, id));
+    }
+
+    private List<TeamMember> team(JdbcTemplate jdbc, UUID id) {
+        return jdbc.query("""
+            select t.person_id, trim(p.given_name || ' ' || coalesce(p.family_name, '')),
+                   trim(coalesce(a.given_name, '') || ' ' || coalesce(a.family_name, '')), t.added_at
+              from safeguarding_case_team t join person p on p.id = t.person_id left join person a on a.id = t.added_by
+             where t.report_id = ? and t.removed_at is null order by t.added_at
+            """, (rs, i) -> new TeamMember(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getObject(4, OffsetDateTime.class)), id);
+    }
+
+    /** The lead acts by role only: being on the case team or holding emergency access opens a report but does not let you pick the team. */
+    private ReportSummary requireLead(JdbcTemplate jdbc, RequestContext ctx, UUID id) {
+        ReportSummary s = jdbc.query(SUMMARY_SQL + " where r.id = ?", (rs, i) -> map(rs), id).stream().findFirst().orElseThrow(ApiException::notFound);
+        ScopePath path = scopes.studentPath(jdbc, ctx.tenant(), s.studentId()).orElseThrow(ApiException::notFound);
+        var d = authz.check(jdbc, ctx, Permission.SAFEGUARDING_CASE_READ, restricted(id, path, s.studentId(), Set.of()));
+        if (!d.allowed() || d.basis() != com.schoomano.domain.access.AccessDecision.Basis.ROLE) {
+            throw ApiException.notFound();
+        }
+        return s;
     }
 
     private static LocalDate toLocalDate(Object o) {
@@ -225,11 +319,13 @@ public class SafeguardingController {
     private ReportSummary authorised(JdbcTemplate jdbc, RequestContext ctx, UUID id) {
         ReportSummary s = jdbc.query(SUMMARY_SQL + " where r.id = ?", (rs, i) -> map(rs), id).stream().findFirst().orElseThrow(ApiException::notFound);
         ScopePath path = scopes.studentPath(jdbc, ctx.tenant(), s.studentId()).orElseThrow(ApiException::notFound);
-        authz.requireOrNotFound(jdbc, ctx, Permission.SAFEGUARDING_CASE_READ, restricted(id, path, s.studentId()));
+        Set<UUID> team = Set.copyOf(jdbc.queryForList(
+            "select person_id from safeguarding_case_team where report_id = ? and removed_at is null", UUID.class, id));
+        authz.requireOrNotFound(jdbc, ctx, Permission.SAFEGUARDING_CASE_READ, restricted(id, path, s.studentId(), team));
         return s;
     }
 
-    private static Resource restricted(UUID id, ScopePath path, UUID studentId) {
-        return new Resource("safeguarding_case", id, path, Sensitivity.SAFEGUARDING, studentId, Set.of());
+    private static Resource restricted(UUID id, ScopePath path, UUID studentId, Set<UUID> team) {
+        return new Resource("safeguarding_case", id, path, Sensitivity.SAFEGUARDING, studentId, team);
     }
 }

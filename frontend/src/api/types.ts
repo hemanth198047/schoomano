@@ -689,6 +689,7 @@ export interface SafeguardingDetail {
   reportedBy: string;
   actions: { from: string; to: string | null; note: string | null; by: string; at: string }[];
   referrals: SafeguardingReferral[];
+  team: { personId: string; name: string; addedBy: string; addedAt: string }[];
 }
 
 export interface SafeguardingReferral {

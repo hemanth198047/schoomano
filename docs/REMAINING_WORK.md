@@ -28,7 +28,7 @@ web (mobile where useful), tests, docs, CI. The detail for each module is in its
 17. **M07 curriculum** (M): lesson plans, schemes of work, resources, board mapping, ~~edit, reorder and remove units~~ (B82). (A syllabus belongs to a grade, not to a year, so there is nothing to copy to the next year.)
 18. **M08 learning delivery** (L): ~~homework status per child with comments~~ and ~~parent acknowledgement~~ (B86); children uploading their work and marks (needs item 3), resources, lesson log linked to the timetable, teacher-to-class assignment.
 19. **M10 student support** (M): counsellor role, ~~teachers raising a concern~~ (B87), referrals, sharing with guardians, support plans with goals, overdue-review alerts, break-glass for outside roles.
-20. **M11 safeguarding** (M): case team assignment, break-glass screen and emergency-access request from the screen, ~~external referrals~~ (B88), rules for telling guardians, other incident types. (Retention and deletion rules wait on D7.)
+20. **M11 safeguarding** (M): ~~case team assignment~~ (B89), break-glass screen and emergency-access request from the screen, ~~external referrals~~ (B88), rules for telling guardians, other incident types. (Retention and deletion rules wait on D7.)
 21. **M02 admissions** (L): public enquiry form, follow-up tasks, entrance tests and interviews, documents, application fees, waitlist ordering, sibling and staff-ward rules, source and conversion reports, offer by message.
 
 ## Wave D. Platform and decisions

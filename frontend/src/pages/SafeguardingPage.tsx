@@ -100,6 +100,7 @@ export function SafeguardingPage({
           {structure.status === 'ready' && structure.data.year && (
             <>
               <Raise key={`r-${structure.data.year.id}`} yearId={structure.data.year.id} />
+              <Assigned />
               <Reports key={structure.data.year.id} yearId={structure.data.year.id} />
             </>
           )}
@@ -310,7 +311,7 @@ function ReportView({ id, onChanged }: { id: string; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   if (detail.status === 'loading') return <LoadingState label="Opening report" />;
   if (detail.status === 'error') return <ErrorState error={detail.error} onRetry={reload} />;
-  const { summary, description, actions, reportedBy, occurredOn, referrals } = detail.data;
+  const { summary, description, actions, reportedBy, occurredOn, referrals, team } = detail.data;
 
   async function act(toStatus?: SafeguardingStatus) {
     setBusy(true);
@@ -350,6 +351,7 @@ function ReportView({ id, onChanged }: { id: string; onChanged: () => void }) {
           </li>
         ))}
       </ol>
+      <CaseTeam id={id} team={team} closed={summary.status === 'CLOSED'} onChanged={reload} />
       <h3>Referrals to outside agencies</h3>
       {referrals.length === 0 ? (
         <p className="muted">None recorded.</p>
@@ -484,5 +486,119 @@ function RecordReferral({ id, onSaved }: { id: string; onSaved: () => void }) {
         </Button>
       </p>
     </div>
+  );
+}
+
+/** Reports the signed-in person has been named to. Shown only when there are some. */
+function Assigned() {
+  const [list, reload] = useApiResource<SafeguardingSummary[]>('/api/v1/safeguarding-reports/assigned');
+  const [openId, setOpenId] = useState<string | null>(null);
+  if (list.status !== 'ready' || list.data.length === 0) return null;
+  return (
+    <section aria-labelledby="assigned-h">
+      <h2 id="assigned-h">Assigned to you</h2>
+      <ul className="plain-list">
+        {list.data.map((r) => (
+          <li key={r.id}>
+            <p>
+              <strong>{r.studentName}</strong>{' '}
+              <span className="muted">
+                {CATEGORIES[r.category] ?? r.category}, {SEVERITIES[r.severity] ?? r.severity}
+              </span>{' '}
+              <Button variant="quiet" onClick={() => setOpenId(openId === r.id ? null : r.id)}>
+                {openId === r.id
+                  ? `Hide ${r.studentName}'s assigned report`
+                  : `Open ${r.studentName}'s assigned report`}
+              </Button>
+            </p>
+            {openId === r.id && <ReportView key={r.id} id={r.id} onChanged={reload} />}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** Who may open this one report besides the lead. Only the lead can change it; others just see the names. */
+function CaseTeam({
+  id,
+  team,
+  closed,
+  onChanged,
+}: {
+  id: string;
+  team: SafeguardingDetail['team'];
+  closed: boolean;
+  onChanged: () => void;
+}) {
+  const session = useApiSession();
+  const [candidates, reloadCandidates] = useApiResource<{ personId: string; name: string }[]>(
+    `/api/v1/safeguarding-reports/${id}/team/candidates`,
+  );
+  const [pick, setPick] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const isLead = candidates.status === 'ready';
+
+  async function change(path: string, method: 'POST' | 'DELETE', body?: unknown) {
+    setError(null);
+    try {
+      await apiRequest(session, path, { method, body });
+      setPick('');
+      reloadCandidates();
+      onChanged();
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  return (
+    <>
+      <h3>Case team</h3>
+      {team.length === 0 ? (
+        <p className="muted">Only the lead so far.</p>
+      ) : (
+        <ul className="plain-list" aria-label="Case team">
+          {team.map((m) => (
+            <li key={m.personId}>
+              {m.name}{' '}
+              <span className="muted">
+                added by {m.addedBy}, {m.addedAt.slice(0, 10)}
+              </span>{' '}
+              {isLead && !closed && (
+                <Button
+                  variant="quiet"
+                  onClick={() =>
+                    void change(`/api/v1/safeguarding-reports/${id}/team/${m.personId}`, 'DELETE')
+                  }
+                >{`Remove ${m.name} from the team`}</Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {isLead && !closed && candidates.data.length > 0 && (
+        <div className="form form--inline">
+          <Field label="Add to the team">
+            {(p) => (
+              <select {...p} value={pick} onChange={(e) => setPick(e.target.value)}>
+                <option value="">Choose a member of staff</option>
+                {candidates.data.map((c) => (
+                  <option key={c.personId} value={c.personId}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+          <Button
+            disabled={!pick}
+            onClick={() => void change(`/api/v1/safeguarding-reports/${id}/team`, 'POST', { personId: pick })}
+          >
+            Add to team
+          </Button>
+        </div>
+      )}
+    </>
   );
 }
