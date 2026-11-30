@@ -10,6 +10,8 @@ import com.schoomano.platform.RequestContext;
 import com.schoomano.platform.ScopeDirectory;
 import com.schoomano.platform.TenantTx;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -177,6 +179,89 @@ public class LearningController {
     private UUID unitGrade(JdbcTemplate jdbc, UUID unitId) {
         return jdbc.queryForList("select grade_level_id from curriculum_unit where id = ?", UUID.class, unitId)
             .stream().findFirst().orElseThrow(ApiException::notFound);
+    }
+
+    // ---- lesson plans ---------------------------------------------------------------------------------------
+
+    public record PlanBody(@NotBlank @Size(min = 2, max = 120) String title, @NotBlank @Size(min = 5, max = 1000) String objectives,
+                           @Size(max = 3000) String activities, @Size(max = 1000) String resources,
+                           @NotNull @Min(1) @Max(20) Integer periods) { }
+
+    public record Plan(UUID id, UUID unitId, String title, String objectives, String activities, String resources, int periods,
+                       UUID authorId, String author, OffsetDateTime updatedAt) { }
+
+    private static final String PLAN_SQL = """
+        select l.id, l.unit_id, l.title, l.objectives, l.activities, l.resources, l.periods, l.author_id,
+               trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), l.updated_at
+          from lesson_plan l left join person p on p.id = l.author_id
+        """;
+
+    private static Plan plan(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new Plan(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4), rs.getString(5),
+            rs.getString(6), rs.getInt(7), rs.getObject(8, UUID.class), rs.getString(9), rs.getObject(10, OffsetDateTime.class));
+    }
+
+    /** Colleagues in the campus can read each other's plans for a unit. */
+    @GetMapping("/curriculum-units/{unitId}/lesson-plans")
+    public List<Plan> plans(RequestContext ctx, @PathVariable UUID unitId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireGrade(jdbc, ctx, unitGrade(jdbc, unitId), Permission.LEARNING_READ, false);
+            return jdbc.query(PLAN_SQL + " where l.unit_id = ? order by l.created_at", (rs, i) -> plan(rs), unitId);
+        });
+    }
+
+    @PostMapping("/curriculum-units/{unitId}/lesson-plans")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Plan addPlan(RequestContext ctx, @PathVariable UUID unitId, @Valid @RequestBody PlanBody req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireGrade(jdbc, ctx, unitGrade(jdbc, unitId), Permission.LEARNING_WRITE, true);
+            UUID id;
+            try {
+                id = jdbc.queryForObject("""
+                    insert into lesson_plan (tenant_id, unit_id, title, objectives, activities, resources, periods, author_id)
+                    values (?, ?, ?, ?, ?, ?, ?, ?) returning id
+                    """, UUID.class, ctx.tenant().value(), unitId, req.title().trim(), req.objectives().trim(), blank(req.activities()),
+                    blank(req.resources()), req.periods(), ctx.actor().personId());
+            } catch (DataIntegrityViolationException e) {
+                throw ApiException.badRequest("invalid_plan", "A unit has at most 20 lesson plans.");
+            }
+            audit.write(jdbc, ctx, "lesson_plan.added", "lesson_plan", id.toString(), "SUCCESS", null, Map.of("unitId", unitId.toString()));
+            return jdbc.query(PLAN_SQL + " where l.id = ?", (rs, i) -> plan(rs), id).get(0);
+        });
+    }
+
+    /** Only the author revises a plan. */
+    @PutMapping("/lesson-plans/{id}")
+    public Plan changePlan(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody PlanBody req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Plan p = jdbc.query(PLAN_SQL + " where l.id = ?", (rs, i) -> plan(rs), id).stream().findFirst().orElseThrow(ApiException::notFound);
+            requireGrade(jdbc, ctx, unitGrade(jdbc, p.unitId()), Permission.LEARNING_WRITE, true);
+            if (!p.authorId().equals(ctx.actor().personId())) {
+                throw ApiException.forbidden("Only the teacher who wrote a plan can change it.");
+            }
+            jdbc.update("update lesson_plan set title = ?, objectives = ?, activities = ?, resources = ?, periods = ? where id = ?",
+                req.title().trim(), req.objectives().trim(), blank(req.activities()), blank(req.resources()), req.periods(), id);
+            audit.write(jdbc, ctx, "lesson_plan.changed", "lesson_plan", id.toString(), "SUCCESS", null, Map.of());
+            return jdbc.query(PLAN_SQL + " where l.id = ?", (rs, i) -> plan(rs), id).get(0);
+        });
+    }
+
+    /** The author, or whoever manages the syllabus, can remove a plan. */
+    @DeleteMapping("/lesson-plans/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void removePlan(RequestContext ctx, @PathVariable UUID id) {
+        tenantTx.run(ctx.tenant(), jdbc -> {
+            Plan p = jdbc.query(PLAN_SQL + " where l.id = ?", (rs, i) -> plan(rs), id).stream().findFirst().orElseThrow(ApiException::notFound);
+            UUID grade = unitGrade(jdbc, p.unitId());
+            if (p.authorId().equals(ctx.actor().personId())) {
+                requireGrade(jdbc, ctx, grade, Permission.LEARNING_WRITE, true);
+            } else {
+                requireGrade(jdbc, ctx, grade, Permission.CURRICULUM_MANAGE, true);
+            }
+            jdbc.update("delete from lesson_plan where id = ?", id);
+            audit.write(jdbc, ctx, "lesson_plan.removed", "lesson_plan", id.toString(), "SUCCESS", null, Map.of());
+            return null;
+        });
     }
 
     // ---- coverage -------------------------------------------------------------------------------------------

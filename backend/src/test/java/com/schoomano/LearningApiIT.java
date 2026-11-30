@@ -179,4 +179,40 @@ class LearningApiIT extends ApiITSupport {
         mvc.perform(json(put(subs + "/" + anaya), "dev-ravi", "{\"status\":\"SUBMITTED\"}")).andExpect(status().isConflict())
             .andExpect(jsonPath("$.code").value("homework_cancelled"));
     }
+
+    @Test
+    void teachersWriteAndReviseLessonPlansForAUnitAndColleaguesCanRead() throws Exception {
+        String grade = ownerString("select g.id from grade_level g join programme p on p.id = g.programme_id where p.code = 'CBSE-K12' and g.code = 'G6'");
+        String eng = ownerString("select s.id from subject s join programme p on p.id = s.programme_id where p.code = 'CBSE-K12' and s.code = 'ENG'");
+        String unitId = null;
+        try {
+            unitId = unit("/api/v1/grade-levels/" + grade + "/curriculum", eng, "IT Plan unit");
+            String plans = "/api/v1/curriculum-units/" + unitId + "/lesson-plans";
+            String body = "{\"title\":\"Reading aloud\",\"objectives\":\"Read a paragraph with expression\",\"activities\":\"Pair reading\",\"resources\":\"Class reader p.12\",\"periods\":2}";
+
+            // Teachers write plans; guardians see nothing; the input is checked.
+            mvc.perform(json(post(plans), "dev-meera", body)).andExpect(status().isNotFound());
+            mvc.perform(json(post(plans), "dev-ravi", body.replace("\"periods\":2", "\"periods\":0"))).andExpect(status().isBadRequest());
+            mvc.perform(json(post(plans), "dev-ravi", body.replace("Read a paragraph with expression", "no"))).andExpect(status().isBadRequest());
+            String id = JsonPath.read(mvc.perform(json(post(plans), "dev-ravi", body)).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.periods").value(2)).andReturn().getResponse().getContentAsString(), "$.id");
+
+            // A colleague reads it but cannot change it; the author can.
+            mvc.perform(as(get(plans), "dev-sunita")).andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].author").value("Ravi Teacher (synthetic)"));
+            mvc.perform(as(get(plans), "dev-meera")).andExpect(status().isNotFound());
+            mvc.perform(json(put("/api/v1/lesson-plans/" + id), "dev-sunita", body)).andExpect(status().isForbidden());
+            mvc.perform(json(put("/api/v1/lesson-plans/" + id), "dev-ravi", body.replace("Reading aloud", "Reading aloud, revised").replace("\"periods\":2", "\"periods\":3")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.title").value("Reading aloud, revised")).andExpect(jsonPath("$.periods").value(3));
+
+            // A colleague cannot remove it; the author can, once.
+            mvc.perform(as(delete("/api/v1/lesson-plans/" + id), "dev-sunita")).andExpect(status().isForbidden());
+            mvc.perform(as(delete("/api/v1/lesson-plans/" + id), "dev-ravi")).andExpect(status().isNoContent());
+            mvc.perform(as(delete("/api/v1/lesson-plans/" + id), "dev-ravi")).andExpect(status().isNotFound());
+            org.junit.jupiter.api.Assertions.assertEquals(1, ownerCount("select count(*) from audit_event where action = 'lesson_plan.changed' and resource_id = '" + id + "'"));
+        } finally {
+            ownerUpdate("delete from lesson_plan where unit_id in (select id from curriculum_unit where title = 'IT Plan unit');"
+                + "delete from curriculum_unit where title = 'IT Plan unit';");
+        }
+    }
 }

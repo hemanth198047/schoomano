@@ -614,6 +614,19 @@ export interface HomeworkSubmission {
   acknowledgedAt: string | null;
 }
 
+export interface LessonPlan {
+  id: string;
+  unitId: string;
+  title: string;
+  objectives: string;
+  activities: string | null;
+  resources: string | null;
+  periods: number;
+  authorId: string;
+  author: string;
+  updatedAt: string;
+}
+
 export interface CoverageUnit {
   id: string;
   ordinal: number;

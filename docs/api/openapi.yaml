@@ -2456,6 +2456,51 @@ paths:
         '200': { description: Cancelled, content: { application/json: { schema: { $ref: '#/components/schemas/Homework' } } } }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/curriculum-units/{unitId}/lesson-plans:
+    get:
+      tags: [Learning]
+      summary: Lesson plans for one syllabus unit, oldest first (LEARNING_READ). Colleagues in the campus can read each other's
+      parameters:
+        - { name: unitId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Plans, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/LessonPlan' } } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [Learning]
+      summary: Write a lesson plan for a unit (LEARNING_WRITE). A unit has at most 20 plans
+      parameters:
+        - { name: unitId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/LessonPlanBody' } } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/LessonPlan' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/lesson-plans/{id}:
+    put:
+      tags: [Learning]
+      summary: Revise a plan. Only the teacher who wrote it (others get 403)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/LessonPlanBody' } } }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/LessonPlan' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [Learning]
+      summary: Remove a plan. The author, or whoever has CURRICULUM_MANAGE
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Removed }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
   /api/v1/students/{studentId}/homework:
     get:
       tags: [Learning]
@@ -4734,6 +4779,28 @@ components:
         id: { type: string, format: uuid }
         receivedAt: { type: string, format: date-time }
         message: { type: string }
+    LessonPlanBody:
+      type: object
+      required: [title, objectives, periods]
+      properties:
+        title: { type: string, minLength: 2, maxLength: 120 }
+        objectives: { type: string, minLength: 5, maxLength: 1000 }
+        activities: { type: string, maxLength: 3000 }
+        resources: { type: string, maxLength: 1000 }
+        periods: { type: integer, minimum: 1, maximum: 20 }
+    LessonPlan:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        unitId: { type: string, format: uuid }
+        title: { type: string }
+        objectives: { type: string }
+        activities: { type: string, nullable: true }
+        resources: { type: string, nullable: true }
+        periods: { type: integer }
+        authorId: { type: string, format: uuid }
+        author: { type: string }
+        updatedAt: { type: string, format: date-time }
     SafeguardingSummary:
       type: object
       properties:

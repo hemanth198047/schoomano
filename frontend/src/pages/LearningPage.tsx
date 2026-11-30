@@ -1,3 +1,4 @@
+import { LessonPlans } from './LessonPlans';
 import { useState } from 'react';
 import { ApiError, apiRequest } from '../api/client';
 import type { AcademicStructure, Campus, Coverage, HomeworkItem, HomeworkSubmission, Me } from '../api/types';
@@ -347,6 +348,7 @@ function Units({ me, cls, subjectId }: { me: Me; cls: ClassChoice; subjectId: st
   const [title, setTitle] = useState('');
   const [outcomes, setOutcomes] = useState('');
   const [editing, setEditing] = useState<string | null>(null);
+  const [planFor, setPlanFor] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editOutcomes, setEditOutcomes] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -414,6 +416,10 @@ function Units({ me, cls, subjectId }: { me: Me; cls: ClassChoice; subjectId: st
                   )
                 )}
                 {u.outcomes && <p className="muted">{u.outcomes}</p>}
+                <Button variant="quiet" onClick={() => setPlanFor(planFor === u.id ? null : u.id)}>
+                  {planFor === u.id ? `Hide plans for ${u.title}` : `Lesson plans for ${u.title}`}
+                </Button>
+                {planFor === u.id && <LessonPlans me={me} unitId={u.id} canWrite={canTeach(me)} />}
                 {canEditSyllabus(me) && (
                   <span>
                     <Button

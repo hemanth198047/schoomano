@@ -211,4 +211,67 @@ describe('LearningPage', () => {
     expect(put.url).toContain('/homework/h1/submissions/s1');
     expect(JSON.parse(String(put.init.body))).toEqual({ status: 'SUBMITTED', feedback: 'Lovely drawing' });
   });
+
+  it('lets a teacher write a lesson plan for a unit and edit only their own', async () => {
+    let plans: unknown[] = [
+      {
+        id: 'l1',
+        unitId: 'u1',
+        title: 'Colleague plan',
+        objectives: 'Name the parts of a seed',
+        activities: null,
+        resources: null,
+        periods: 1,
+        authorId: 'other',
+        author: 'Sunita',
+        updatedAt: '2026-11-20T09:00:00Z',
+      },
+    ];
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.endsWith('/homework')) return { body: [] };
+      if (url.endsWith('/lesson-plans') && init.method === 'POST') {
+        plans = [
+          ...plans,
+          {
+            id: 'l2',
+            unitId: 'u1',
+            title: 'My plan',
+            objectives: 'Grow a bean',
+            activities: null,
+            resources: null,
+            periods: 2,
+            authorId: teacher.personId,
+            author: 'Ravi',
+            updatedAt: '2026-11-30T09:00:00Z',
+          },
+        ];
+        return { body: {} };
+      }
+      if (url.endsWith('/lesson-plans')) return { body: plans };
+      if (url.includes('/coverage?')) return { body: coverage(false) };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    renderWithApp(<LearningPage me={teacher} campuses={campuses} selectedCampusId="n" />);
+    await user.selectOptions(await screen.findByLabelText('Class'), 's5a');
+    await user.selectOptions((await screen.findAllByLabelText('Subject'))[1]!, 'sci');
+    await user.click(await screen.findByRole('button', { name: 'Lesson plans for Plants and seeds' }));
+    expect(await screen.findByText('Colleague plan')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Edit plan Colleague plan/ })).not.toBeInTheDocument();
+    const add = screen.getByRole('button', { name: 'Add plan' });
+    expect(add).toBeDisabled();
+    await user.type(screen.getByLabelText('Plan title'), 'My plan');
+    await user.type(screen.getByLabelText(/Objectives/), 'Grow a bean');
+    await user.clear(screen.getByLabelText('Periods needed'));
+    await user.type(screen.getByLabelText('Periods needed'), '2');
+    await user.click(add);
+    expect(await screen.findByRole('button', { name: 'Edit plan My plan' })).toBeInTheDocument();
+    const post = calls.find((c) => c.url.endsWith('/lesson-plans') && c.init.method === 'POST')!;
+    expect(JSON.parse(String(post.init.body))).toEqual({
+      title: 'My plan',
+      objectives: 'Grow a bean',
+      periods: 2,
+    });
+  });
 });
