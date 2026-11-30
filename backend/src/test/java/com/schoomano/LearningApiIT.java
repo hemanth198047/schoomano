@@ -222,7 +222,11 @@ class LearningApiIT extends ApiITSupport {
         String year = "15000000-0000-4000-8000-000000000001";
         String tenant = "10000000-0000-4000-8000-000000000001";
         String sci = ownerString("select s.id from subject s join programme p on p.id = s.programme_id where p.code = 'CBSE-K12' and s.code = 'SCI'");
-        String period = ownerString("select id from period where campus_id = '12000000-0000-4000-8000-000000000001' and ordinal = 1");
+        String period = ownerString("select p.id from period p where p.campus_id = '12000000-0000-4000-8000-000000000001' and not p.is_break"
+            + " and not exists (select 1 from timetable_entry e where e.period_id = p.id and e.day_of_week = extract(isodow from current_date)::int"
+            + " and (e.teacher_person_id = '13000000-0000-4000-8000-000000000002' or e.class_section_id = md5('section-CBSE-K12-5-A')::uuid))"
+            + " order by p.ordinal limit 1");
+        String periodLabel = ownerString("select label from period where id = '" + period + "'");
         String today = ownerString("select current_date::text");
         String prior = ownerString("select coalesce((select status from timetable_publication where academic_year_id = '" + year + "'), 'NONE')");
         try {
@@ -246,7 +250,7 @@ class LearningApiIT extends ApiITSupport {
             mvc.perform(json(put(base), "dev-meera", body)).andExpect(status().isNotFound());
             mvc.perform(json(put(base), "dev-ravi", body.replace("Parts of a seed", "no"))).andExpect(status().isBadRequest());
             String id = JsonPath.read(mvc.perform(json(put(base), "dev-ravi", body)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.periodLabel").value("Period 1")).andReturn().getResponse().getContentAsString(), "$.id");
+                .andExpect(jsonPath("$.periodLabel").value(periodLabel)).andReturn().getResponse().getContentAsString(), "$.id");
             mvc.perform(json(put(base), "dev-ravi", body.replace("Parts of a seed", "Parts of a seed and germination"))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(id)).andExpect(jsonPath("$.summary").value("Parts of a seed and germination"));
             // A teacher who is not on this class's timetable for the subject is held back; the office is not.
