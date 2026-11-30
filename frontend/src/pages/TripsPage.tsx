@@ -303,6 +303,7 @@ function Detail({
             yearId={yearId}
             onInvite={(id) => run(`/api/v1/trips/${trip.id}/participants`, { studentIds: [id] })}
           />
+          {trip.costPaise > 0 && <InvoiceFee trip={trip} />}
           <p>
             {started && (
               <Button variant="quiet" onClick={() => void run(`/api/v1/trips/${trip.id}/complete`)}>
@@ -354,6 +355,65 @@ function Invite({ yearId, onInvite }: { yearId: string; onInvite: (studentId: st
             </li>
           ))}
         </ul>
+      )}
+    </div>
+  );
+}
+
+/** Bills the trip fee to the children whose guardians said yes. Safe to press again: nobody is billed twice. */
+function InvoiceFee({ trip }: { trip: Trip }) {
+  const session = useApiSession();
+  const [dueOn, setDueOn] = useState(trip.tripDate);
+  const [result, setResult] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function invoice() {
+    setError(null);
+    setResult(null);
+    setBusy(true);
+    try {
+      const r = await apiRequest<{
+        invoiced: number;
+        alreadyInvoiced: number;
+        withoutConsent: number;
+        totalPaise: number;
+      }>(session, `/api/v1/trips/${trip.id}/invoices`, { method: 'POST', body: { dueOn } });
+      setResult(
+        `Invoiced ${r.invoiced} ${r.invoiced === 1 ? 'child' : 'children'} (${formatPaise(r.totalPaise)}). ` +
+          `${r.alreadyInvoiced} already invoiced, ${r.withoutConsent} without consent.`,
+      );
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div>
+      <div className="form form--inline">
+        <Field
+          label={`Fee due on (${trip.name})`}
+          hint={`${formatPaise(trip.costPaise)} per child, on or before the trip day`}
+        >
+          {(p) => (
+            <input
+              {...p}
+              type="date"
+              max={trip.tripDate}
+              value={dueOn}
+              onChange={(e) => setDueOn(e.target.value)}
+            />
+          )}
+        </Field>
+        <Button variant="secondary" busy={busy} disabled={dueOn === ''} onClick={() => void invoice()}>
+          {`Invoice the fee for ${trip.name}`}
+        </Button>
+      </div>
+      {result && <p role="status">{result}</p>}
+      {error && (
+        <p className="notice" role="alert">
+          {error}
+        </p>
       )}
     </div>
   );

@@ -122,4 +122,60 @@ class TripApiIT extends ApiITSupport {
         mvc.perform(as(get("/api/v1/students/" + ANAYA + "/trips"), "dev-meera")).andExpect(status().isOk())
             .andExpect(jsonPath("$.length()").value(1));
     }
+
+    @Test
+    void theTripFeeIsInvoicedOncePerChildWithConsent() throws Exception {
+        staff("f01", "dev-tp-f01", "campus_admin");
+        staff("f02", "dev-tp-f02", "teacher");
+        staff("f03", "dev-tp-f03", "finance_officer");
+        String list = "/api/v1/academic-years/" + YEAR + "/trips";
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+        String body = "{\"name\":\"IT Fee Trip\",\"destination\":\"Fort\",\"tripDate\":\"" + today + "\",\"costPaise\":75000,\"consentDeadline\":\"" + today + "\"}";
+        String trip = JsonPath.read(create(list, "dev-tp-f01", body), "$.id");
+        String free = JsonPath.read(create(list, "dev-tp-f01", body.replace("IT Fee Trip", "IT Free Trip").replace("75000", "0")), "$.id");
+        String cancelled = JsonPath.read(create(list, "dev-tp-f01", body.replace("IT Fee Trip", "IT Cancelled Trip")), "$.id");
+        mvc.perform(json(post("/api/v1/trips/" + cancelled + "/cancel"), "dev-tp-f01", "{}")).andExpect(status().isOk());
+        String invite = "{\"studentIds\":[\"" + ANAYA + "\"]}";
+        mvc.perform(json(post("/api/v1/trips/" + trip + "/participants"), "dev-tp-f01", invite)).andExpect(status().isOk());
+        String url = "/api/v1/trips/" + trip + "/invoices";
+        String due = "{\"dueOn\":\"" + today + "\"}";
+
+        // Only the campus office with fee rights may; a teacher, the finance officer alone and a guardian are told nothing.
+        mvc.perform(json(post(url), "dev-tp-f02", due)).andExpect(status().isNotFound());
+        mvc.perform(json(post(url), "dev-tp-f03", due)).andExpect(status().isNotFound());
+        mvc.perform(json(post(url), "dev-meera", due)).andExpect(status().isNotFound());
+        mvc.perform(json(post(url), "dev-other", due)).andExpect(status().isNotFound());
+        mvc.perform(json(post(url), "dev-tp-f01", "{\"dueOn\":\"" + today.plusDays(1) + "\"}")).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("due_after_trip"));
+        mvc.perform(json(post("/api/v1/trips/" + free + "/invoices"), "dev-tp-f01", due)).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("no_fee"));
+        mvc.perform(json(post("/api/v1/trips/" + cancelled + "/invoices"), "dev-tp-f01", due)).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("trip_cancelled"));
+
+        try {
+            // Without consent nobody is billed.
+            mvc.perform(json(post(url), "dev-tp-f01", due)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.invoiced").value(0)).andExpect(jsonPath("$.withoutConsent").value(1));
+            assertEquals(0, ownerCount("select count(*) from invoice where batch_key = 'trip-" + trip + "'"));
+
+            // With consent the child is billed the trip fee, once.
+            mvc.perform(json(post("/api/v1/trips/" + trip + "/consent"), "dev-meera", "{\"studentId\":\"" + ANAYA + "\",\"decision\":\"GIVEN\"}")).andExpect(status().isOk());
+            mvc.perform(json(post(url), "dev-tp-f01", due)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.invoiced").value(1)).andExpect(jsonPath("$.withoutConsent").value(0)).andExpect(jsonPath("$.totalPaise").value(75000));
+            mvc.perform(json(post(url), "dev-tp-f01", due)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.invoiced").value(0)).andExpect(jsonPath("$.alreadyInvoiced").value(1));
+            assertEquals(1, ownerCount("select count(*) from invoice where batch_key = 'trip-" + trip + "' and total_paise = 75000"));
+            assertEquals(1, ownerCount("select count(*) from invoice_line l join invoice i on i.id = l.invoice_id where i.batch_key = 'trip-" + trip + "' and l.description = 'Trip: IT Fee Trip'"));
+            mvc.perform(as(get("/api/v1/students/" + ANAYA + "/invoices"), "dev-meera")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.totalPaise==75000)]").isNotEmpty());
+            assertEquals(3, ownerCount("select count(*) from audit_event where action = 'trip.fee_invoiced' and resource_id = '" + trip + "'"));
+        } finally {
+            ownerUpdate("""
+                alter table invoice_line disable trigger invoice_line_immutable;
+                delete from invoice_line where invoice_id in (select id from invoice where batch_key = 'trip-%1$s');
+                delete from invoice where batch_key = 'trip-%1$s';
+                alter table invoice_line enable trigger invoice_line_immutable;
+                """.formatted(trip));
+        }
+    }
 }

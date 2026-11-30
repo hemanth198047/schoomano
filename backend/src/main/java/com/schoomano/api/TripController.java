@@ -75,6 +75,10 @@ public class TripController {
 
     public record ConsentView(UUID tripId, UUID studentId, String decision, boolean replacedEarlier) { }
 
+    public record InvoiceTrip(@NotNull LocalDate dueOn) { }
+
+    public record InvoiceTripResult(int invoiced, int alreadyInvoiced, int withoutConsent, long totalPaise) { }
+
     public record HeadcountCreate(@NotNull UUID studentId, @NotNull @Pattern(regexp = "DEPARTED|RETURNED") String checkpoint) { }
 
     public record HeadcountResult(UUID studentId, String checkpoint, boolean replayed) { }
@@ -199,6 +203,66 @@ public class TripController {
                  where p.trip_id = ? and p.status = 'INVITED' order by 3
                 """, (rs, i) -> new Participant(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4),
                     rs.getBoolean(5), rs.getBoolean(6)), id);
+        });
+    }
+
+    // ---- the trip fee ----------------------------------------------------------------------------------------
+
+    /**
+     * Invoices the trip fee to every child on the list whose guardians' latest answer is "given". One invoice per child
+     * per trip: the batch key makes a second request skip children already invoiced instead of billing them twice.
+     * Needs both the trip and the fee permission at the campus.
+     */
+    @PostMapping("/trips/{id}/invoices")
+    public InvoiceTripResult invoiceFee(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody InvoiceTrip req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID campusId = tripCampus(jdbc, id);
+            manage(jdbc, ctx, campusId);
+            authz.requireOrForbidden(jdbc, ctx, Permission.FEE_MANAGE, Resource.ordinary("invoice", null, access.campusPath(jdbc, ctx, campusId), null));
+            record Fee(String name, long cost, String status, LocalDate on, UUID yearId) { }
+            Fee trip = jdbc.queryForObject("select name, cost_paise, status, trip_date, academic_year_id from trip where id = ?",
+                (rs, i) -> new Fee(rs.getString(1), rs.getLong(2), rs.getString(3), rs.getObject(4, LocalDate.class), rs.getObject(5, UUID.class)), id);
+            if ("CANCELLED".equals(trip.status())) {
+                throw new ApiException(HttpStatus.CONFLICT, "trip_cancelled", "This trip was cancelled, so no fee can be invoiced.");
+            }
+            if (trip.cost() <= 0) {
+                throw ApiException.badRequest("no_fee", "This trip has no fee.");
+            }
+            if (req.dueOn().isAfter(trip.on())) {
+                throw ApiException.badRequest("due_after_trip", "The fee must be due on or before the day of the trip.");
+            }
+            String batchKey = "trip-" + id;
+            List<UUID> students = jdbc.queryForList("""
+                select p.student_person_id from trip_participant p
+                 where p.trip_id = ? and p.status = 'INVITED'
+                   and coalesce((select c.decision from trip_consent c where c.trip_id = p.trip_id and c.student_person_id = p.student_person_id
+                                  order by c.decided_at desc, c.id limit 1), 'NONE') = 'GIVEN'
+                 order by p.student_person_id
+                """, UUID.class, id);
+            int without = jdbc.queryForObject("select count(*) from trip_participant where trip_id = ? and status = 'INVITED'", Integer.class, id) - students.size();
+            int invoiced = 0;
+            int already = 0;
+            try {
+                for (UUID student : students) {
+                    if (jdbc.queryForObject("select count(*) from invoice where batch_key = ? and student_person_id = ?", Integer.class, batchKey, student) > 0) {
+                        already++;
+                        continue;
+                    }
+                    String number = jdbc.queryForObject("select fee_next_invoice_number(?)", String.class, trip.yearId());
+                    UUID invoice = jdbc.queryForObject("""
+                        insert into invoice (tenant_id, campus_id, academic_year_id, student_person_id, number, due_on, total_paise, batch_key, issued_by)
+                        values (?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
+                        """, UUID.class, ctx.tenant().value(), campusId, trip.yearId(), student, number, req.dueOn(), trip.cost(), batchKey, ctx.actor().personId());
+                    jdbc.update("insert into invoice_line (tenant_id, invoice_id, fee_head_id, description, amount_paise) values (?, ?, null, ?, ?)",
+                        ctx.tenant().value(), invoice, "Trip: " + trip.name(), trip.cost());
+                    invoiced++;
+                }
+            } catch (DataIntegrityViolationException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "invoicing_failed", "The fee could not be invoiced. Try again, and check the trip list.");
+            }
+            audit.write(jdbc, ctx, "trip.fee_invoiced", "trip", id.toString(), "SUCCESS", null,
+                Map.of("invoiced", invoiced, "alreadyInvoiced", already, "withoutConsent", without));
+            return new InvoiceTripResult(invoiced, already, without, (long) invoiced * trip.cost());
         });
     }
 

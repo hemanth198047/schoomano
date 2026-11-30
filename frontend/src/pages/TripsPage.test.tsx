@@ -77,6 +77,40 @@ describe('TripsPage', () => {
     });
   });
 
+  it('lets the campus office invoice the trip fee and says who was left out', async () => {
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.endsWith('/invoices') && init.method === 'POST')
+        return { body: { invoiced: 2, alreadyInvoiced: 1, withoutConsent: 3, totalPaise: 100000 } };
+      if (url.endsWith('/participants')) return { body: [] };
+      if (url.endsWith('/trips')) return { body: [museum] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    renderWithApp(<TripsPage me={person('campus_admin')} campuses={campuses} selectedCampusId="n" />);
+    await user.click(await screen.findByRole('button', { name: 'Open Museum visit' }));
+    await user.click(await screen.findByRole('button', { name: 'Invoice the fee for Museum visit' }));
+    expect(await screen.findByText(/Invoiced 2 children/)).toHaveTextContent(
+      'Invoiced 2 children (₹1,000.00). 1 already invoiced, 3 without consent.',
+    );
+    const post = calls.find((c) => c.url.endsWith('/trips/t1/invoices'));
+    expect(JSON.parse(String(post?.init.body))).toEqual({ dueOn: today });
+  });
+
+  it('does not offer the fee button for a free trip', async () => {
+    stubFetch((url) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.endsWith('/participants')) return { body: [] };
+      if (url.endsWith('/trips')) return { body: [{ ...museum, costPaise: 0 }] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    renderWithApp(<TripsPage me={person('campus_admin')} campuses={campuses} selectedCampusId="n" />);
+    await user.click(await screen.findByRole('button', { name: 'Open Museum visit' }));
+    await screen.findByText('Nobody invited yet.');
+    expect(screen.queryByRole('button', { name: /Invoice the fee/ })).not.toBeInTheDocument();
+  });
+
   it('lets a teacher count heads only for children with consent', async () => {
     const calls = stubFetch((url, init) => {
       if (url.includes('/academic-structure')) return { body: structure };

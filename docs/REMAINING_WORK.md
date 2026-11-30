@@ -20,7 +20,7 @@ web (mobile where useful), tests, docs, CI. The detail for each module is in its
 11. **M15 finance** (L): purchase orders and goods received, quotes and comparison, partial payments, ledger and chart of accounts, bank reconciliation, budget carry-over, group consolidated reports, ~~vendor edit screen~~ (B78).
 12. **M17 transport** (M): ~~guardian boarding notices~~ (B77), edit routes and vehicles, reorder stops, fees linkage, authorised pick-up adults, incident log, driver and vehicle documents. (GPS tracking needs hardware, outside.)
 13. **M18 co-curricular** (M): fixtures, house points, achievements and certificates, per-activity leaders, waiting lists, activity fees, parent consent, edit activity, reports.
-14. **M19 trips** (M): invoice the trip fee, signed consent and medical declaration, risk assessment, staff ratio, notices when consent is missing, emergency contacts on the day, reports.
+14. **M19 trips** (M): ~~invoice the trip fee~~ (B79), signed consent and medical declaration, risk assessment, staff ratio, notices when consent is missing, emergency contacts on the day, reports.
 15. **M21 facilities and visitors** (S): fill the gaps in its Missing list.
 16. **M24 compliance** (M): evidence attachments, reminders and escalation, group view, owner as a linked person, evidence pack export, mobile screen. (Retention schedules and data-subject-request workflows wait on D7.)
 

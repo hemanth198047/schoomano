@@ -3331,6 +3331,27 @@ paths:
         '400': { description: Invalid decision, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { description: deadline_passed or trip_closed, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/trips/{id}/invoices:
+    post:
+      tags: [Trips]
+      summary: Invoice the trip fee to every child on the list whose guardians said yes (TRIP_MANAGE and FEE_MANAGE, audited)
+      description: One invoice per child per trip; repeating the request skips children already invoiced, even if that invoice was later cancelled. Refused for a cancelled trip, a trip with no fee, or a due date after the trip day.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [dueOn], properties: { dueOn: { type: string, format: date } } }
+      responses:
+        '200':
+          description: Counts
+          content:
+            application/json:
+              schema: { type: object, properties: { invoiced: { type: integer }, alreadyInvoiced: { type: integer }, withoutConsent: { type: integer }, totalPaise: { type: integer, format: int64 } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: trip_cancelled or invoicing_failed, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/trips/{id}/headcount:
     post:
       tags: [Trips]
