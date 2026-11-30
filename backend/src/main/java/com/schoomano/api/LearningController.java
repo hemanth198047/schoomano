@@ -264,6 +264,97 @@ public class LearningController {
         });
     }
 
+    // ---- lesson log -----------------------------------------------------------------------------------------
+
+    public record LogBody(@NotNull UUID subjectId, @NotNull LocalDate taughtOn, UUID periodId, UUID lessonPlanId,
+                          @NotBlank @Size(min = 3, max = 500) String summary) { }
+
+    public record LogEntry(UUID id, LocalDate taughtOn, UUID subjectId, String subjectName, UUID periodId, String periodLabel,
+                           UUID lessonPlanId, String planTitle, String summary, String recordedBy, OffsetDateTime updatedAt) { }
+
+    public record Slot(UUID periodId, String periodLabel, java.time.LocalTime startsAt, UUID subjectId, String subjectName,
+                       String teacher, LogEntry logged) { }
+
+    private static final String LOG_SQL = """
+        select l.id, l.taught_on, l.subject_id, sb.name, l.period_id, pd.label, l.lesson_plan_id, lp.title, l.summary,
+               trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), l.updated_at
+          from lesson_log l
+          join subject sb on sb.id = l.subject_id
+          left join period pd on pd.id = l.period_id
+          left join lesson_plan lp on lp.id = l.lesson_plan_id
+          left join person p on p.id = l.recorded_by
+        """;
+
+    private static LogEntry logEntry(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new LogEntry(rs.getObject(1, UUID.class), rs.getObject(2, LocalDate.class), rs.getObject(3, UUID.class), rs.getString(4),
+            rs.getObject(5, UUID.class), rs.getString(6), rs.getObject(7, UUID.class), rs.getString(8), rs.getString(9), rs.getString(10),
+            rs.getObject(11, OffsetDateTime.class));
+    }
+
+    /** Records what was taught in one period of one class. Saving the same slot again corrects it. */
+    @PutMapping("/sections/{sectionId}/lesson-log")
+    public LogEntry saveLog(RequestContext ctx, @PathVariable UUID sectionId, @Valid @RequestBody LogBody req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireSection(jdbc, ctx, sectionId, Permission.LEARNING_WRITE, true);
+            try {
+                jdbc.update("""
+                    insert into lesson_log (tenant_id, class_section_id, subject_id, taught_on, period_id, lesson_plan_id, summary, recorded_by)
+                    values (?, ?, ?, ?, ?, ?, ?, ?)
+                    on conflict (tenant_id, class_section_id, subject_id, taught_on, (coalesce(period_id, '00000000-0000-0000-0000-000000000000'::uuid)))
+                    do update set summary = excluded.summary, lesson_plan_id = excluded.lesson_plan_id
+                    """, ctx.tenant().value(), sectionId, req.subjectId(), req.taughtOn(), req.periodId(), req.lessonPlanId(),
+                    req.summary().trim(), ctx.actor().personId());
+            } catch (DataIntegrityViolationException e) {
+                throw ApiException.badRequest("invalid_log", "Log a lesson for today or the last 30 days, with a lesson period of this campus and a plan for this grade and subject.");
+            }
+            LogEntry saved = jdbc.query(LOG_SQL + """
+                 where l.class_section_id = ? and l.subject_id = ? and l.taught_on = ?
+                   and coalesce(l.period_id, '00000000-0000-0000-0000-000000000000'::uuid) = coalesce(?::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
+                """, (rs, i) -> logEntry(rs), sectionId, req.subjectId(), req.taughtOn(), req.periodId()).get(0);
+            audit.write(jdbc, ctx, "lesson_log.saved", "lesson_log", saved.id().toString(), "SUCCESS", null, Map.of());
+            return saved;
+        });
+    }
+
+    /** The class's lesson log, newest first. Defaults to the last 14 days. */
+    @GetMapping("/sections/{sectionId}/lesson-log")
+    public List<LogEntry> log(RequestContext ctx, @PathVariable UUID sectionId,
+                              @RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireSection(jdbc, ctx, sectionId, Permission.LEARNING_READ, false);
+            LocalDate end = to == null ? LocalDate.now() : to;
+            LocalDate start = from == null ? end.minusDays(14) : from;
+            if (start.isAfter(end) || start.plusDays(120).isBefore(end)) {
+                throw ApiException.badRequest("invalid_range", "Ask for at most 120 days, with the start before the end.");
+            }
+            return jdbc.query(LOG_SQL + " where l.class_section_id = ? and l.taught_on between ? and ? order by l.taught_on desc, pd.ordinal nulls last, l.recorded_at limit 300",
+                (rs, i) -> logEntry(rs), sectionId, start, end);
+        });
+    }
+
+    /** The class's timetable for a date, with what has been logged against each period. Drives the "log today's lessons" list. */
+    @GetMapping("/sections/{sectionId}/lesson-log/slots")
+    public List<Slot> slots(RequestContext ctx, @PathVariable UUID sectionId, @RequestParam LocalDate date) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireSection(jdbc, ctx, sectionId, Permission.LEARNING_READ, false);
+            int dow = date.getDayOfWeek().getValue();
+            List<Object[]> rows = jdbc.query("""
+                select e.period_id, pd.label, pd.starts_at, e.subject_id, sb.name,
+                       trim(coalesce(t.given_name, '') || ' ' || coalesce(t.family_name, ''))
+                  from timetable_entry e
+                  join timetable_publication tp on tp.tenant_id = e.tenant_id and tp.academic_year_id = e.academic_year_id and tp.status = 'PUBLISHED'
+                  join period pd on pd.id = e.period_id
+                  join subject sb on sb.id = e.subject_id
+                  left join person t on t.id = e.teacher_person_id
+                 where e.class_section_id = ? and e.day_of_week = ? order by pd.ordinal
+                """, (rs, i) -> new Object[] {rs.getObject(1, UUID.class), rs.getString(2), rs.getObject(3, java.time.LocalTime.class),
+                    rs.getObject(4, UUID.class), rs.getString(5), rs.getString(6)}, sectionId, dow);
+            List<LogEntry> logged = jdbc.query(LOG_SQL + " where l.class_section_id = ? and l.taught_on = ?", (rs, i) -> logEntry(rs), sectionId, date);
+            return rows.stream().map(r -> new Slot((UUID) r[0], (String) r[1], (java.time.LocalTime) r[2], (UUID) r[3], (String) r[4], (String) r[5],
+                logged.stream().filter(l -> r[0].equals(l.periodId()) && r[3].equals(l.subjectId())).findFirst().orElse(null))).toList();
+        });
+    }
+
     // ---- coverage -------------------------------------------------------------------------------------------
 
     @GetMapping("/sections/{sectionId}/coverage")

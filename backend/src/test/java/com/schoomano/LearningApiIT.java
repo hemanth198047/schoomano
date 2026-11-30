@@ -215,4 +215,58 @@ class LearningApiIT extends ApiITSupport {
                 + "delete from curriculum_unit where title = 'IT Plan unit';");
         }
     }
+
+    @Test
+    void teachersLogWhatWasTaughtAgainstTheTimetable() throws Exception {
+        String sec = ownerString("select md5('section-CBSE-K12-5-A')::uuid");
+        String year = "15000000-0000-4000-8000-000000000001";
+        String tenant = "10000000-0000-4000-8000-000000000001";
+        String sci = ownerString("select s.id from subject s join programme p on p.id = s.programme_id where p.code = 'CBSE-K12' and s.code = 'SCI'");
+        String period = ownerString("select id from period where campus_id = '12000000-0000-4000-8000-000000000001' and ordinal = 1");
+        String today = ownerString("select current_date::text");
+        String prior = ownerString("select coalesce((select status from timetable_publication where academic_year_id = '" + year + "'), 'NONE')");
+        try {
+            if ("NONE".equals(prior)) {
+                ownerUpdate("insert into timetable_publication (tenant_id, academic_year_id, status, version, published_at) values ('" + tenant + "', '" + year + "', 'PUBLISHED', 1, now())");
+            } else if (!"PUBLISHED".equals(prior)) {
+                ownerUpdate("update timetable_publication set status = 'PUBLISHED' where academic_year_id = '" + year + "'");
+            }
+            ownerUpdate("insert into timetable_entry (tenant_id, academic_year_id, class_section_id, day_of_week, period_id, subject_id, teacher_person_id) values ('"
+                + tenant + "', '" + year + "', '" + sec + "', extract(isodow from current_date)::int, '" + period + "', '" + sci + "', '13000000-0000-4000-8000-000000000002')");
+            String base = "/api/v1/sections/" + sec + "/lesson-log";
+
+            // Today's timetable shows the period, nothing logged yet.
+            mvc.perform(as(get(base + "/slots?date=" + today), "dev-ravi")).andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1))).andExpect(jsonPath("$[0].subjectName").value("Science"))
+                .andExpect(noValue("$[0].logged"));
+            mvc.perform(as(get(base + "/slots?date=" + today), "dev-meera")).andExpect(status().isNotFound());
+
+            // Logging: guardians cannot; a teacher can; saving again corrects the same entry.
+            String body = "{\"subjectId\":\"" + sci + "\",\"taughtOn\":\"" + today + "\",\"periodId\":\"" + period + "\",\"summary\":\"Parts of a seed\"}";
+            mvc.perform(json(put(base), "dev-meera", body)).andExpect(status().isNotFound());
+            mvc.perform(json(put(base), "dev-ravi", body.replace("Parts of a seed", "no"))).andExpect(status().isBadRequest());
+            String id = JsonPath.read(mvc.perform(json(put(base), "dev-ravi", body)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.periodLabel").value("Period 1")).andReturn().getResponse().getContentAsString(), "$.id");
+            mvc.perform(json(put(base), "dev-ravi", body.replace("Parts of a seed", "Parts of a seed and germination"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(id)).andExpect(jsonPath("$.summary").value("Parts of a seed and germination"));
+            String tomorrow = ownerString("select (current_date + 1)::text");
+            mvc.perform(json(put(base), "dev-ravi", body.replace(today, tomorrow))).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("invalid_log"));
+
+            mvc.perform(as(get(base), "dev-ravi")).andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].summary").value("Parts of a seed and germination"));
+            mvc.perform(as(get(base + "/slots?date=" + today), "dev-ravi")).andExpect(jsonPath("$[0].logged.id").value(id));
+            org.junit.jupiter.api.Assertions.assertEquals(2, ownerCount("select count(*) from audit_event where action = 'lesson_log.saved' and resource_id = '" + id + "'"));
+        } finally {
+            ownerUpdate("alter table lesson_log disable trigger lesson_log_check;"
+                + "delete from lesson_log where class_section_id = '" + sec + "';"
+                + "alter table lesson_log enable trigger lesson_log_check;"
+                + "delete from timetable_entry where class_section_id = '" + sec + "' and period_id = '" + period + "' and subject_id = '" + sci + "' and day_of_week = extract(isodow from current_date)::int;");
+            if ("NONE".equals(prior)) {
+                ownerUpdate("delete from timetable_publication where academic_year_id = '" + year + "'");
+            } else if (!"PUBLISHED".equals(prior)) {
+                ownerUpdate("update timetable_publication set status = '" + prior + "' where academic_year_id = '" + year + "'");
+            }
+        }
+    }
 }

@@ -627,6 +627,30 @@ export interface LessonPlan {
   updatedAt: string;
 }
 
+export interface LessonLogEntry {
+  id: string;
+  taughtOn: string;
+  subjectId: string;
+  subjectName: string;
+  periodId: string | null;
+  periodLabel: string | null;
+  lessonPlanId: string | null;
+  planTitle: string | null;
+  summary: string;
+  recordedBy: string;
+  updatedAt: string;
+}
+
+export interface LessonSlot {
+  periodId: string;
+  periodLabel: string;
+  startsAt: string;
+  subjectId: string;
+  subjectName: string;
+  teacher: string;
+  logged: LessonLogEntry | null;
+}
+
 export interface CoverageUnit {
   id: string;
   ordinal: number;

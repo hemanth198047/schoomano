@@ -274,4 +274,44 @@ describe('LearningPage', () => {
       periods: 2,
     });
   });
+
+  it("shows the day's timetable and lets a teacher log what was taught", async () => {
+    let logged: unknown = null;
+    const slot = () => ({
+      periodId: 'pd1',
+      periodLabel: 'Period 1',
+      startsAt: '08:30:00',
+      subjectId: 'sci',
+      subjectName: 'Science',
+      teacher: 'Ravi',
+      logged,
+    });
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.endsWith('/homework')) return { body: [] };
+      if (url.includes('/lesson-log/slots')) return { body: [slot()] };
+      if (url.endsWith('/lesson-log') && init.method === 'PUT') {
+        logged = { id: 'l1', summary: 'Parts of a seed' };
+        return { body: logged };
+      }
+      if (url.includes('/lesson-log')) return { body: [] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    renderWithApp(<LearningPage me={teacher} campuses={campuses} selectedCampusId="n" />);
+    await user.selectOptions(await screen.findByLabelText('Class'), 's5a');
+    await user.click(await screen.findByRole('button', { name: 'Log Science, Period 1' }));
+    const save = screen.getByRole('button', { name: 'Save lesson' });
+    expect(save).toBeDisabled();
+    await user.type(screen.getByLabelText(/What was taught/), 'Parts of a seed');
+    await user.click(save);
+    expect(await screen.findByText('Taught: Parts of a seed')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Correct Science, Period 1' })).toBeInTheDocument();
+    const put = calls.find((c) => c.init.method === 'PUT')!;
+    expect(JSON.parse(String(put.init.body))).toMatchObject({
+      subjectId: 'sci',
+      periodId: 'pd1',
+      summary: 'Parts of a seed',
+    });
+  });
 });

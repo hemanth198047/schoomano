@@ -2501,6 +2501,51 @@ paths:
         '204': { description: Removed }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/sections/{sectionId}/lesson-log:
+    get:
+      tags: [Learning]
+      summary: The class's lesson log, newest first (LEARNING_READ). Defaults to the last 14 days; at most 120 days
+      parameters:
+        - { name: sectionId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: to, in: query, required: false, schema: { type: string, format: date } }
+      responses:
+        '200': { description: Entries, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/LessonLogEntry' } } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+    put:
+      tags: [Learning]
+      summary: Record what was taught for one class, subject, date and period (LEARNING_WRITE). Saving the same slot again corrects the summary and plan. The date is today or the last 30 days; the period is a lesson period of the class's campus; a plan must be for the class's grade and subject
+      parameters:
+        - { name: sectionId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subjectId, taughtOn, summary]
+              properties:
+                subjectId: { type: string, format: uuid }
+                taughtOn: { type: string, format: date }
+                periodId: { type: string, format: uuid }
+                lessonPlanId: { type: string, format: uuid }
+                summary: { type: string, minLength: 3, maxLength: 500 }
+      responses:
+        '200': { description: The entry, content: { application/json: { schema: { $ref: '#/components/schemas/LessonLogEntry' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/sections/{sectionId}/lesson-log/slots:
+    get:
+      tags: [Learning]
+      summary: The class's published timetable for a date, with what has been logged against each period
+      parameters:
+        - { name: sectionId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: date, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        '200': { description: Periods of the day, content: { application/json: { schema: { type: array, items: { type: object, properties: { periodId: { type: string, format: uuid }, periodLabel: { type: string }, startsAt: { type: string }, subjectId: { type: string, format: uuid }, subjectName: { type: string }, teacher: { type: string }, logged: { nullable: true, allOf: [{ $ref: '#/components/schemas/LessonLogEntry' }] } } } } } } }
+        '404': { $ref: '#/components/responses/Problem' }
   /api/v1/students/{studentId}/homework:
     get:
       tags: [Learning]
@@ -4779,6 +4824,20 @@ components:
         id: { type: string, format: uuid }
         receivedAt: { type: string, format: date-time }
         message: { type: string }
+    LessonLogEntry:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        taughtOn: { type: string, format: date }
+        subjectId: { type: string, format: uuid }
+        subjectName: { type: string }
+        periodId: { type: string, format: uuid, nullable: true }
+        periodLabel: { type: string, nullable: true }
+        lessonPlanId: { type: string, format: uuid, nullable: true }
+        planTitle: { type: string, nullable: true }
+        summary: { type: string }
+        recordedBy: { type: string }
+        updatedAt: { type: string, format: date-time }
     LessonPlanBody:
       type: object
       required: [title, objectives, periods]

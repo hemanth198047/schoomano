@@ -1,3 +1,4 @@
+import { LessonLog } from './LessonLog';
 import { LessonPlans } from './LessonPlans';
 import { useState } from 'react';
 import { ApiError, apiRequest } from '../api/client';
@@ -112,6 +113,7 @@ function ClassLearning({ me, cls }: { me: Me; cls: ClassChoice }) {
     <>
       <Homework me={me} cls={cls} />
       <SyllabusCoverage me={me} cls={cls} />
+      <LessonLog sectionId={cls.id} canWrite={canTeach(me)} />
     </>
   );
 }
