@@ -16,10 +16,14 @@ import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
+import { ConcernInbox, RaiseConcern } from './StudentConcerns';
 
 /** Only the principal and administrators hold student-support access; the server decides, this just hides the screen. */
 export const canSeeStudentSupport = (me: Me) =>
   me.roles.some((r) => ['principal', 'campus_admin', 'group_admin'].includes(r.roleKey));
+
+/** Teachers may tell the school about a worry, but cannot read any case. */
+const canRaiseConcern = (me: Me) => me.roles.some((r) => r.roleKey === 'teacher');
 
 const CATEGORIES: Record<string, string> = {
   LEARNING: 'Learning',
@@ -56,9 +60,12 @@ export function StudentSupportPage({
         title="Student support"
         lead="Confidential cases about children who need extra help. Every time a case is opened it is recorded."
       />
-      {!canSeeStudentSupport(me) ? (
+      {!canSeeStudentSupport(me) && !canRaiseConcern(me) ? (
         <EmptyState title="Not available">
-          <p>Student support cases are limited to the principal and administrators.</p>
+          <p>
+            Student support cases are limited to the principal and administrators. Teachers can raise a
+            concern.
+          </p>
         </EmptyState>
       ) : (
         <>
@@ -83,7 +90,12 @@ export function StudentSupportPage({
             <EmptyState title="No academic year yet" />
           )}
           {structure.status === 'ready' && structure.data.year && (
-            <Cases key={structure.data.year.id} yearId={structure.data.year.id} />
+            <>
+              {canRaiseConcern(me) && <RaiseConcern yearId={structure.data.year.id} />}
+              {canSeeStudentSupport(me) && (
+                <Cases key={structure.data.year.id} yearId={structure.data.year.id} />
+              )}
+            </>
           )}
         </>
       )}
@@ -99,6 +111,13 @@ function Cases({ yearId }: { yearId: string }) {
   const [openId, setOpenId] = useState<string | null>(null);
   return (
     <>
+      <ConcernInbox
+        yearId={yearId}
+        onTaken={(id) => {
+          reload();
+          setOpenId(id);
+        }}
+      />
       <NewCase
         yearId={yearId}
         onCreated={(id) => {

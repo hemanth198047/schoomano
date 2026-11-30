@@ -310,7 +310,7 @@ function ReportView({ id, onChanged }: { id: string; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   if (detail.status === 'loading') return <LoadingState label="Opening report" />;
   if (detail.status === 'error') return <ErrorState error={detail.error} onRetry={reload} />;
-  const { summary, description, actions, reportedBy, occurredOn } = detail.data;
+  const { summary, description, actions, reportedBy, occurredOn, referrals } = detail.data;
 
   async function act(toStatus?: SafeguardingStatus) {
     setBusy(true);
@@ -350,6 +350,34 @@ function ReportView({ id, onChanged }: { id: string; onChanged: () => void }) {
           </li>
         ))}
       </ol>
+      <h3>Referrals to outside agencies</h3>
+      {referrals.length === 0 ? (
+        <p className="muted">None recorded.</p>
+      ) : (
+        <ul className="plain-list" aria-label="Referrals">
+          {referrals.map((r) => (
+            <li key={r.id}>
+              <p>
+                {AGENCIES[r.agency] ?? r.agency}, {r.referredOn}
+                {r.reference ? `, ref ${r.reference}` : ''}
+                {r.note ? `: ${r.note}` : ''}
+              </p>
+              <p className="muted">
+                {r.by}, {r.at.slice(0, 10)}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+      {summary.status !== 'CLOSED' && (
+        <RecordReferral
+          id={id}
+          onSaved={() => {
+            reload();
+            onChanged();
+          }}
+        />
+      )}
       {error && (
         <p className="notice" role="alert">
           {error}
@@ -377,6 +405,84 @@ function ReportView({ id, onChanged }: { id: string; onChanged: () => void }) {
           </p>
         </>
       )}
+    </div>
+  );
+}
+
+const AGENCIES: Record<string, string> = {
+  POLICE: 'Police',
+  CHILD_WELFARE_COMMITTEE: 'Child welfare committee',
+  CHILDLINE: 'Childline',
+  HEALTH_SERVICE: 'Health service',
+  SOCIAL_WORKER: 'Social worker',
+  OTHER: 'Other agency',
+};
+
+function RecordReferral({ id, onSaved }: { id: string; onSaved: () => void }) {
+  const session = useApiSession();
+  const [agency, setAgency] = useState('CHILD_WELFARE_COMMITTEE');
+  const [referredOn, setReferredOn] = useState('');
+  const [reference, setReference] = useState('');
+  const [note, setNote] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      await apiRequest(session, `/api/v1/safeguarding-reports/${id}/referrals`, {
+        method: 'POST',
+        body: {
+          agency,
+          referredOn,
+          reference: reference.trim() || undefined,
+          note: note.trim() || undefined,
+        },
+      });
+      setReferredOn('');
+      setReference('');
+      setNote('');
+      onSaved();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="form">
+      <Field label="Referred to">
+        {(p) => (
+          <select {...p} value={agency} onChange={(e) => setAgency(e.target.value)}>
+            {Object.entries(AGENCIES).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+        )}
+      </Field>
+      <Field label="Date referred">
+        {(p) => (
+          <input {...p} type="date" value={referredOn} onChange={(e) => setReferredOn(e.target.value)} />
+        )}
+      </Field>
+      <Field label="Their reference" hint="Optional">
+        {(p) => (
+          <input {...p} value={reference} maxLength={120} onChange={(e) => setReference(e.target.value)} />
+        )}
+      </Field>
+      <Field label="Referral note" hint="Optional">
+        {(p) => <input {...p} value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} />}
+      </Field>
+      {error && <p role="alert">{error}</p>}
+      <p className="form__actions">
+        <Button busy={busy} disabled={!referredOn} onClick={() => void save()}>
+          Record referral
+        </Button>
+      </p>
     </div>
   );
 }

@@ -631,6 +631,19 @@ export interface Coverage {
 
 export type SupportStatus = 'OPEN' | 'MONITORING' | 'CLOSED';
 
+export interface SupportConcern {
+  id: string;
+  studentId: string;
+  studentName: string;
+  category: string;
+  description: string;
+  raisedBy: string;
+  raisedAt: string;
+  status: 'OPEN' | 'TAKEN' | 'DECLINED';
+  caseId: string | null;
+  handledNote: string | null;
+}
+
 export interface SupportCaseSummary {
   id: string;
   studentId: string;
@@ -675,6 +688,17 @@ export interface SafeguardingDetail {
   occurredOn: string | null;
   reportedBy: string;
   actions: { from: string; to: string | null; note: string | null; by: string; at: string }[];
+  referrals: SafeguardingReferral[];
+}
+
+export interface SafeguardingReferral {
+  id: string;
+  agency: string;
+  referredOn: string;
+  reference: string | null;
+  note: string | null;
+  by: string;
+  at: string;
 }
 
 export interface HealthVisit {

@@ -64,4 +64,57 @@ class StudentSupportApiIT extends ApiITSupport {
             .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.id=='" + id + "')]", hasSize(1)));
         mvc.perform(as(get("/api/v1/academic-years/15000000-0000-4000-8000-000000000001/support-cases"), "dev-ravi")).andExpect(status().isNotFound());
     }
+
+    @Test
+    void teachersRaiseConcernsAndThePrincipalTakesThemOnOrDeclines() throws Exception {
+        ownerUpdate("""
+            insert into person (id, tenant_id, school_ref, given_name, family_name) values ('13000000-0000-4000-8000-000000000f31', '10000000-0000-4000-8000-000000000001', 'STF-IT-f31', 'dev-sp-t1', 'Staff')
+              on conflict (id) do nothing;
+            insert into identity (tenant_id, person_id, issuer, subject, email)
+              values ('10000000-0000-4000-8000-000000000001', '13000000-0000-4000-8000-000000000f31', 'dev', 'dev-sp-t1', 'dev-sp-t1@example.invalid') on conflict do nothing;
+            insert into role_grant (tenant_id, person_id, role_key, scope_level, scope_id, reason)
+              select '10000000-0000-4000-8000-000000000001', '13000000-0000-4000-8000-000000000f31', 'teacher', 'CAMPUS', '12000000-0000-4000-8000-000000000002', 'it'
+               where not exists (select 1 from role_grant where person_id = '13000000-0000-4000-8000-000000000f31');
+            """);
+        String vivaan = "13000000-0000-4000-8000-000000000021";
+        String year2 = "15000000-0000-4000-8000-000000000002";
+        String raise = "/api/v1/students/" + vivaan + "/support-concerns";
+        String body = "{\"category\":\"WELLBEING\",\"description\":\"Has eaten alone for two weeks and seems upset\"}";
+
+        // Teachers raise and get a receipt only; guardians and other schools cannot; bad input is refused.
+        mvc.perform(json(post(raise), "dev-meera", body)).andExpect(status().isNotFound());
+        mvc.perform(json(post(raise), "dev-other", body)).andExpect(status().isNotFound());
+        mvc.perform(json(post(raise), "dev-ravi", body)).andExpect(status().isNotFound());
+        mvc.perform(json(post(raise), "dev-sp-t1", "{\"category\":\"WELLBEING\",\"description\":\"short\"}")).andExpect(status().isBadRequest());
+        mvc.perform(json(post("/api/v1/students/13000000-0000-4000-8000-000000000002/support-concerns"), "dev-sp-t1", body)).andExpect(status().isNotFound());
+        String first = JsonPath.read(mvc.perform(json(post(raise), "dev-sp-t1", body)).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.message").isNotEmpty()).andReturn().getResponse().getContentAsString(), "$.id");
+        String second = JsonPath.read(mvc.perform(json(post(raise), "dev-sp-t1", body.replace("eaten alone", "stopped talking"))).andExpect(status().isCreated())
+            .andReturn().getResponse().getContentAsString(), "$.id");
+
+        // Only the principal and office read them; the raiser cannot read back.
+        String list = "/api/v1/academic-years/" + year2 + "/support-concerns";
+        mvc.perform(as(get(list), "dev-sp-t1")).andExpect(status().isNotFound());
+        mvc.perform(as(get(list), "dev-meera")).andExpect(status().isNotFound());
+        mvc.perform(as(get(list + "?status=BOGUS"), "dev-asha")).andExpect(status().isBadRequest());
+        mvc.perform(as(get(list + "?status=OPEN"), "dev-asha")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[?(@.id=='" + first + "')].raisedBy").value("dev-sp-t1 Staff"));
+
+        // Taking one on opens a case with the concern as its first note; it cannot be handled twice.
+        mvc.perform(json(post("/api/v1/support-concerns/" + first + "/take"), "dev-sp-t1", "{}")).andExpect(status().isNotFound());
+        String caseId = JsonPath.read(mvc.perform(json(post("/api/v1/support-concerns/" + first + "/take"), "dev-asha", "{}")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.category").value("WELLBEING")).andExpect(jsonPath("$.status").value("OPEN")).andReturn().getResponse().getContentAsString(), "$.id");
+        mvc.perform(as(get("/api/v1/support-cases/" + caseId), "dev-asha")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.notes[0].body").value(org.hamcrest.Matchers.containsString("Has eaten alone for two weeks")));
+        mvc.perform(json(post("/api/v1/support-concerns/" + first + "/take"), "dev-asha", "{}")).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("concern_handled"));
+
+        // Declining needs a note and is final too.
+        mvc.perform(json(post("/api/v1/support-concerns/" + second + "/decline"), "dev-asha", "{\"note\":\"no\"}")).andExpect(status().isBadRequest());
+        mvc.perform(json(post("/api/v1/support-concerns/" + second + "/decline"), "dev-asha", "{\"note\":\"The class teacher is already on it\"}")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("DECLINED")).andExpect(jsonPath("$.handledNote").value("The class teacher is already on it"));
+        mvc.perform(json(post("/api/v1/support-concerns/" + second + "/take"), "dev-asha", "{}")).andExpect(status().isConflict());
+        assertEquals(1, ownerCount("select count(*) from audit_event where action = 'support_concern.taken' and resource_id = '" + first + "'"));
+        assertEquals(1, ownerCount("select count(*) from audit_event where action = 'support_concern.declined' and resource_id = '" + second + "'"));
+    }
 }

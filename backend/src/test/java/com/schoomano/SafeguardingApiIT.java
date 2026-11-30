@@ -88,4 +88,33 @@ class SafeguardingApiIT extends ApiITSupport {
         assertEquals(4, ownerCount("select count(*) from audit_event where action = 'safeguarding.acted' and resource_id = '" + high + "'"));
         assertEquals(1, ownerCount("select count(*) from audit_event where action = 'safeguarding.reported' and resource_id = '" + low + "'"));
     }
+
+    @Test
+    void theLeadRecordsReferralsToOutsideAgenciesUntilTheReportIsClosed() throws Exception {
+        String url = "/api/v1/students/" + ANAYA + "/safeguarding-reports";
+        String id = JsonPath.read(mvc.perform(json(post(url), "dev-ravi", report("MEDIUM", "Child says someone at home hurts them")))
+            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+        String refer = "/api/v1/safeguarding-reports/" + id + "/referrals";
+        String today = ownerString("select current_date::text");
+        String body = "{\"agency\":\"CHILDLINE\",\"referredOn\":\"" + today + "\",\"reference\":\"CL-7731\",\"note\":\"Phoned with the child's consent\"}";
+
+        // Only the lead may record one; dates must make sense; the agency must be one of the known kinds.
+        mvc.perform(json(post(refer), "dev-ravi", body)).andExpect(status().isNotFound());
+        mvc.perform(json(post(refer), "dev-asha", body)).andExpect(status().isNotFound());
+        mvc.perform(json(post(refer), "dev-meera", body)).andExpect(status().isNotFound());
+        mvc.perform(json(post(refer), "dev-farah", body.replace(today, "2999-01-01"))).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("invalid_referral"));
+        mvc.perform(json(post(refer), "dev-farah", body.replace("CHILDLINE", "NEIGHBOUR"))).andExpect(status().isBadRequest());
+        mvc.perform(json(post(refer), "dev-farah", body)).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.referrals", hasSize(1))).andExpect(jsonPath("$.referrals[0].agency").value("CHILDLINE"))
+            .andExpect(jsonPath("$.referrals[0].reference").value("CL-7731"));
+        mvc.perform(as(get("/api/v1/safeguarding-reports/" + id), "dev-farah")).andExpect(jsonPath("$.referrals", hasSize(1)));
+        assertEquals(1, ownerCount("select count(*) from audit_event where action = 'safeguarding.referred' and resource_id = '" + id + "'"));
+
+        // Closing the report ends referrals.
+        String act = "/api/v1/safeguarding-reports/" + id + "/actions";
+        mvc.perform(json(post(act), "dev-farah", "{\"toStatus\":\"TRIAGED\",\"note\":\"Looked at today\"}")).andExpect(status().isOk());
+        mvc.perform(json(post(act), "dev-farah", "{\"toStatus\":\"CLOSED\",\"note\":\"Agency has taken it on\"}")).andExpect(status().isOk());
+        mvc.perform(json(post(refer), "dev-farah", body)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("report_closed"));
+    }
 }

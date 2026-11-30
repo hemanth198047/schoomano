@@ -82,7 +82,22 @@ describe('SafeguardingPage', () => {
 
   it('lets the lead follow the steps and insists on a note to escalate', async () => {
     let status = 'REPORTED';
-    stubFetch((url, init) => {
+    let referrals: unknown[] = [];
+    const calls = stubFetch((url, init) => {
+      if (url.endsWith('/referrals') && init.method === 'POST') {
+        referrals = [
+          {
+            id: 'f1',
+            agency: 'CHILD_WELFARE_COMMITTEE',
+            referredOn: '2026-11-02',
+            reference: 'CWC/55',
+            note: null,
+            by: 'Farah',
+            at: '2026-11-02T09:00:00Z',
+          },
+        ];
+        return { body: {} };
+      }
       if (url.includes('/academic-structure')) return { body: structure };
       if (url.endsWith('/actions') && init.method === 'POST') {
         status = 'TRIAGED';
@@ -96,6 +111,7 @@ describe('SafeguardingPage', () => {
             occurredOn: null,
             reportedBy: 'Ravi',
             actions: [],
+            referrals,
           },
         };
       if (url.includes('/safeguarding-reports')) return { body: [summary(status)] };
@@ -109,5 +125,18 @@ describe('SafeguardingPage', () => {
     expect(screen.queryByRole('button', { name: /Move to escalated/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Move to triaged' }));
     expect(await screen.findByRole('button', { name: 'Move to under review' })).toBeInTheDocument();
+    expect(screen.getByText('None recorded.')).toBeInTheDocument();
+    const record = screen.getByRole('button', { name: 'Record referral' });
+    expect(record).toBeDisabled();
+    await user.type(screen.getByLabelText('Date referred'), '2026-11-02');
+    await user.type(screen.getByLabelText(/Their reference/), 'CWC/55');
+    await user.click(record);
+    expect(await screen.findByText(/Child welfare committee, 2026-11-02, ref CWC\/55/)).toBeInTheDocument();
+    const post = calls.find((c) => c.url.endsWith('/referrals'))!;
+    expect(JSON.parse(String(post.init.body))).toEqual({
+      agency: 'CHILD_WELFARE_COMMITTEE',
+      referredOn: '2026-11-02',
+      reference: 'CWC/55',
+    });
   });
 });

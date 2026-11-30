@@ -75,7 +75,9 @@ jobs:
           $P -f backend/db/tests/homework_progress_test.sql
           $P -f backend/db/tests/curriculum_unit_edit_test.sql
           $P -f backend/db/tests/student_support_test.sql
+          $P -f backend/db/tests/support_concern_test.sql
           $P -f backend/db/tests/safeguarding_test.sql
+          $P -f backend/db/tests/safeguarding_referral_test.sql
           $P -f backend/db/tests/health_test.sql
           $P -f backend/db/tests/procurement_test.sql
           $P -f backend/db/tests/hr_test.sql

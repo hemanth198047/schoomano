@@ -68,7 +68,13 @@ public class SafeguardingController {
 
     public record ActionView(String from, String to, String note, String by, OffsetDateTime at) { }
 
-    public record ReportDetail(ReportSummary summary, String description, LocalDate occurredOn, String reportedBy, List<ActionView> actions) { }
+    public record ReferralView(UUID id, String agency, LocalDate referredOn, String reference, String note, String by, OffsetDateTime at) { }
+
+    public record ReportDetail(ReportSummary summary, String description, LocalDate occurredOn, String reportedBy, List<ActionView> actions,
+                               List<ReferralView> referrals) { }
+
+    public record ReferralCreate(@NotNull @Pattern(regexp = "^(POLICE|CHILD_WELFARE_COMMITTEE|CHILDLINE|HEALTH_SERVICE|SOCIAL_WORKER|OTHER)$") String agency,
+                                 @NotNull LocalDate referredOn, @Size(min = 2, max = 120) String reference, @Size(max = 2000) String note) { }
 
     public record ActionRequest(@Pattern(regexp = "^(TRIAGED|UNDER_REVIEW|ESCALATED|CLOSED)$") String toStatus,
                                 @Size(max = 4000) String note) { }
@@ -152,6 +158,29 @@ public class SafeguardingController {
         });
     }
 
+    /** Records that the school told an outside agency about this report. Permanent; not possible once the report is closed. */
+    @PostMapping("/safeguarding-reports/{id}/referrals")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ReportDetail refer(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody ReferralCreate req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            ReportSummary s = authorised(jdbc, ctx, id);
+            if ("CLOSED".equals(s.status())) {
+                throw new ApiException(HttpStatus.CONFLICT, "report_closed", "A closed report takes no more referrals.");
+            }
+            try {
+                jdbc.update("""
+                    insert into safeguarding_referral (tenant_id, report_id, agency, referred_on, reference, note, recorded_by) values (?, ?, ?, ?, ?, ?, ?)
+                    """, ctx.tenant().value(), id, req.agency(), req.referredOn(),
+                    req.reference() == null || req.reference().isBlank() ? null : req.reference().trim(),
+                    req.note() == null || req.note().isBlank() ? null : req.note().trim(), ctx.actor().personId());
+            } catch (DataIntegrityViolationException e) {
+                throw ApiException.badRequest("invalid_referral", "The date cannot be in the future or before the report was raised.");
+            }
+            audit.write(jdbc, ctx, "safeguarding.referred", "safeguarding_report", id.toString(), "SUCCESS", null, Map.of("agency", req.agency()));
+            return detailBody(jdbc, id);
+        });
+    }
+
     // ---- helpers --------------------------------------------------------------------------------------------
 
     private ReportDetail detailBody(JdbcTemplate jdbc, UUID id) {
@@ -165,7 +194,13 @@ public class SafeguardingController {
               from safeguarding_action a left join person p on p.id = a.actor_person_id
              where a.report_id = ? order by a.at, a.id
             """, (rs, i) -> new ActionView(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getObject(5, OffsetDateTime.class)), id);
-        return new ReportDetail(s, (String) row.get("description"), toLocalDate(row.get("occurred_on")), (String) row.get("reporter"), actions);
+        List<ReferralView> referrals = jdbc.query("""
+            select f.id, f.agency, f.referred_on, f.reference, f.note, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), f.recorded_at
+              from safeguarding_referral f left join person p on p.id = f.recorded_by
+             where f.report_id = ? order by f.referred_on, f.recorded_at
+            """, (rs, i) -> new ReferralView(rs.getObject(1, UUID.class), rs.getString(2), rs.getObject(3, LocalDate.class), rs.getString(4), rs.getString(5),
+                rs.getString(6), rs.getObject(7, OffsetDateTime.class)), id);
+        return new ReportDetail(s, (String) row.get("description"), toLocalDate(row.get("occurred_on")), (String) row.get("reporter"), actions, referrals);
     }
 
     private static LocalDate toLocalDate(Object o) {

@@ -17,6 +17,10 @@ const teacher: Me = {
   ...admin,
   roles: [{ roleKey: 'teacher', scopeLevel: 'CAMPUS', scopeId: 'n', scopeName: 'N' }],
 };
+const clerk: Me = {
+  ...admin,
+  roles: [{ roleKey: 'finance_officer', scopeLevel: 'CAMPUS', scopeId: 'n', scopeName: 'N' }],
+};
 const campuses: Campus[] = [
   { id: 'n', code: 'N', name: 'North Campus', timeZone: 'Asia/Kolkata', status: 'ACTIVE', legalEntity: 'X' },
 ];
@@ -45,7 +49,7 @@ describe('StudentSupportPage', () => {
     expect(canSeeStudentSupport(admin)).toBe(true);
     expect(canSeeStudentSupport(teacher)).toBe(false);
     stubFetch(() => ({ body: structure }));
-    renderWithApp(<StudentSupportPage me={teacher} campuses={campuses} selectedCampusId="n" />);
+    renderWithApp(<StudentSupportPage me={clerk} campuses={campuses} selectedCampusId="n" />);
     expect(await screen.findByText('Not available')).toBeInTheDocument();
     expect(screen.queryByText('Open a case')).not.toBeInTheDocument();
   });
@@ -94,5 +98,74 @@ describe('StudentSupportPage', () => {
     expect(await screen.findByText('Closed: Settled well')).toBeInTheDocument();
     const post = calls.find((c) => c.url.endsWith('/status'))!;
     expect(JSON.parse(String(post.init.body))).toEqual({ status: 'CLOSED', reason: 'Settled well' });
+  });
+
+  it('lets a teacher raise a concern and see only a receipt, never the cases', async () => {
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/students?')) {
+        return {
+          body: { students: [{ id: 'st1', schoolRef: 'A-1', displayName: 'Anaya Rao', guardians: 1 }] },
+        };
+      }
+      if (url.endsWith('/support-concerns') && init.method === 'POST') return { body: { id: 'k1' } };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    renderWithApp(<StudentSupportPage me={teacher} campuses={campuses} selectedCampusId="n" />);
+    await user.type(await screen.findByLabelText(/Find the child/), 'Anaya');
+    await user.click(screen.getByRole('button', { name: 'Search' }));
+    await user.click(await screen.findByRole('button', { name: 'Choose Anaya Rao' }));
+    const send = screen.getByRole('button', { name: 'Send concern' });
+    expect(send).toBeDisabled();
+    await user.type(screen.getByLabelText(/What have you noticed/), 'Has stopped eating lunch');
+    await user.click(send);
+    expect(
+      await screen.findByText(/Your concern about Anaya Rao has gone to the principal/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Cases')).not.toBeInTheDocument();
+    const post = calls.find((c) => c.url.endsWith('/support-concerns'))!;
+    expect(JSON.parse(String(post.init.body))).toEqual({
+      category: 'WELLBEING',
+      description: 'Has stopped eating lunch',
+    });
+  });
+
+  it('lets the principal take a concern on as a case or decline it with a reason', async () => {
+    let open = [
+      {
+        id: 'k1',
+        studentId: 'st1',
+        studentName: 'Anaya Rao',
+        category: 'WELLBEING',
+        description: 'Has stopped eating lunch',
+        raisedBy: 'Ravi',
+        raisedAt: '2026-11-01T09:00:00Z',
+        status: 'OPEN',
+        caseId: null,
+        handledNote: null,
+      },
+    ];
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.endsWith('/decline') && init.method === 'POST') {
+        open = [];
+        return { body: {} };
+      }
+      if (url.includes('/support-concerns')) return { body: open };
+      if (url.includes('/support-cases')) return { body: [] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    renderWithApp(<StudentSupportPage me={admin} campuses={campuses} selectedCampusId="n" />);
+    expect(await screen.findByText('Has stopped eating lunch')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: "Decline Anaya Rao's concern" }));
+    const confirm = screen.getByRole('button', { name: 'Confirm decline for Anaya Rao' });
+    expect(confirm).toBeDisabled();
+    await user.type(screen.getByLabelText(/Reason for declining/), 'Already known');
+    await user.click(confirm);
+    expect(await screen.findByText('No concerns waiting')).toBeInTheDocument();
+    const post = calls.find((c) => c.url.endsWith('/decline'))!;
+    expect(JSON.parse(String(post.init.body))).toEqual({ note: 'Already known' });
   });
 });

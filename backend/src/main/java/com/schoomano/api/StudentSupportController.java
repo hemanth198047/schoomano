@@ -70,6 +70,119 @@ public class StudentSupportController {
     public record StatusChange(@NotNull @Pattern(regexp = "^(OPEN|MONITORING|CLOSED)$") String status,
                                @Size(max = 500) String reason, LocalDate reviewOn) { }
 
+    public record ConcernCreate(@NotNull @Pattern(regexp = "^(LEARNING|BEHAVIOUR|WELLBEING|ATTENDANCE|FAMILY|OTHER)$") String category,
+                                @NotBlank @Size(min = 10, max = 2000) String description) { }
+
+    public record ConcernReceipt(UUID id, OffsetDateTime receivedAt, String message) { }
+
+    public record ConcernView(UUID id, UUID studentId, String studentName, String category, String description, String raisedBy,
+                              OffsetDateTime raisedAt, String status, UUID caseId, String handledNote) { }
+
+    public record TakeConcern(@Size(min = 2, max = 120) String title, LocalDate reviewOn) { }
+
+    public record DeclineConcern(@NotBlank @Size(min = 5, max = 500) String note) { }
+
+    // ---- concerns raised by teachers ----------------------------------------------------------------------------
+
+    /** Any teacher or office member raises a concern about a child. They get a receipt, and cannot read it back. */
+    @PostMapping("/students/{studentId}/support-concerns")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ConcernReceipt raise(RequestContext ctx, @PathVariable UUID studentId, @Valid @RequestBody ConcernCreate req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            ScopePath path = scopes.studentPath(jdbc, ctx.tenant(), studentId).orElseThrow(ApiException::notFound);
+            authz.requireOrNotFound(jdbc, ctx, Permission.STUDENT_CONCERN_RAISE, Resource.ordinary("support_concern", null, path, studentId));
+            Map<String, Object> row;
+            try {
+                row = jdbc.queryForMap("""
+                    insert into support_concern (tenant_id, student_person_id, category, description, raised_by) values (?, ?, ?, ?, ?)
+                    returning id, raised_at
+                    """, ctx.tenant().value(), studentId, req.category(), req.description().trim(), ctx.actor().personId());
+            } catch (DataIntegrityViolationException e) {
+                throw ApiException.badRequest("invalid_concern", "A concern needs an enrolled student.");
+            }
+            UUID id = (UUID) row.get("id");
+            audit.write(jdbc, ctx, "support_concern.raised", "support_concern", id.toString(), "SUCCESS", null,
+                Map.of("studentId", studentId.toString(), "category", req.category()));
+            return new ConcernReceipt(id, ((java.sql.Timestamp) row.get("raised_at")).toInstant().atOffset(java.time.ZoneOffset.UTC),
+                "Your concern was passed to the school's support team.");
+        });
+    }
+
+    /** Concerns waiting for the principal or office, oldest first, and handled ones after them. */
+    @GetMapping("/academic-years/{yearId}/support-concerns")
+    public List<ConcernView> concerns(RequestContext ctx, @PathVariable UUID yearId, @RequestParam(required = false) String status) {
+        if (status != null && !status.matches("OPEN|TAKEN|DECLINED")) {
+            throw ApiException.badRequest("invalid_status", "Status must be OPEN, TAKEN or DECLINED.");
+        }
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            AcademicAccess.Year year = access.loadYear(jdbc, ctx, yearId);
+            ScopePath campus = access.campusPath(jdbc, ctx, year.campusId());
+            authz.requireOrNotFound(jdbc, ctx, Permission.STUDENT_SUPPORT_READ, Resource.ordinary("support_case", null, campus, null));
+            audit.write(jdbc, ctx, "support_concern.listed", "academic_year", yearId.toString(), "SUCCESS", null, Map.of());
+            return jdbc.query(CONCERN_SQL + """
+                 where exists (select 1 from student_enrollment e where e.student_person_id = c.student_person_id and e.academic_year_id = ?)
+                   and (?::text is null or c.status = ?)
+                 order by c.status <> 'OPEN', c.raised_at
+                """, (rs, i) -> concern(rs), yearId, status, status);
+        });
+    }
+
+    /** Opens a support case from the concern: the concern's words become the first note. */
+    @PostMapping("/support-concerns/{id}/take")
+    public CaseSummary take(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody TakeConcern req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            ConcernView c = openConcern(jdbc, ctx, id);
+            String title = req.title() != null && !req.title().isBlank() ? req.title().trim()
+                : ("Concern raised by " + c.raisedBy()).substring(0, Math.min(120, ("Concern raised by " + c.raisedBy()).length()));
+            UUID caseId = jdbc.queryForObject("""
+                insert into student_support_case (tenant_id, student_person_id, category, title, review_on, opened_by)
+                values (?, ?, ?, ?, ?, ?) returning id
+                """, UUID.class, ctx.tenant().value(), c.studentId(), c.category(), title, req.reviewOn(), ctx.actor().personId());
+            addNote(jdbc, ctx, caseId, "Raised by " + c.raisedBy() + " on " + c.raisedAt().toLocalDate() + ": " + c.description());
+            if (jdbc.update("""
+                update support_concern set status = 'TAKEN', case_id = ?, handled_by = ?, handled_at = clock_timestamp() where id = ? and status = 'OPEN'
+                """, caseId, ctx.actor().personId(), id) == 0) {
+                throw new ApiException(HttpStatus.CONFLICT, "concern_handled", "Someone has already dealt with this concern.");
+            }
+            audit.write(jdbc, ctx, "support_concern.taken", "support_concern", id.toString(), "SUCCESS", null, Map.of("caseId", caseId.toString()));
+            return summary(jdbc, caseId);
+        });
+    }
+
+    @PostMapping("/support-concerns/{id}/decline")
+    public ConcernView decline(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody DeclineConcern req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            openConcern(jdbc, ctx, id);
+            if (jdbc.update("""
+                update support_concern set status = 'DECLINED', handled_by = ?, handled_at = clock_timestamp(), handled_note = ? where id = ? and status = 'OPEN'
+                """, ctx.actor().personId(), req.note().trim(), id) == 0) {
+                throw new ApiException(HttpStatus.CONFLICT, "concern_handled", "Someone has already dealt with this concern.");
+            }
+            audit.write(jdbc, ctx, "support_concern.declined", "support_concern", id.toString(), "SUCCESS", req.note().trim(), Map.of());
+            return jdbc.query(CONCERN_SQL + " where c.id = ?", (rs, i) -> concern(rs), id).get(0);
+        });
+    }
+
+    private ConcernView openConcern(JdbcTemplate jdbc, RequestContext ctx, UUID id) {
+        ConcernView c = jdbc.query(CONCERN_SQL + " where c.id = ?", (rs, i) -> concern(rs), id).stream().findFirst().orElseThrow(ApiException::notFound);
+        requireStudent(jdbc, ctx, c.studentId(), true);
+        if (!"OPEN".equals(c.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "concern_handled", "Someone has already dealt with this concern.");
+        }
+        return c;
+    }
+
+    private static final String CONCERN_SQL = """
+        select c.id, c.student_person_id, trim(p.given_name || ' ' || coalesce(p.family_name, '')), c.category, c.description,
+               trim(coalesce(r.given_name, '') || ' ' || coalesce(r.family_name, '')), c.raised_at, c.status, c.case_id, c.handled_note
+          from support_concern c join person p on p.id = c.student_person_id left join person r on r.id = c.raised_by
+        """;
+
+    private static ConcernView concern(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new ConcernView(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4), rs.getString(5),
+            rs.getString(6), rs.getObject(7, OffsetDateTime.class), rs.getString(8), rs.getObject(9, UUID.class), rs.getString(10));
+    }
+
     @PostMapping("/students/{studentId}/support-cases")
     @ResponseStatus(HttpStatus.CREATED)
     public CaseSummary open(RequestContext ctx, @PathVariable UUID studentId, @Valid @RequestBody CaseCreate req) {
