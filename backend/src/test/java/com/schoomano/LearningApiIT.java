@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -124,5 +125,50 @@ class LearningApiIT extends ApiITSupport {
     private String unit(String syllabus, String subject, String title) throws Exception {
         return JsonPath.read(mvc.perform(json(post(syllabus), "dev-asha", "{\"subjectId\":\"" + subject + "\",\"title\":\"" + title + "\"}"))
             .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+    }
+
+    @Test
+    void teachersRecordWhatEachChildDidAndParentsAcknowledge() throws Exception {
+        String sec = ownerString("select md5('section-CBSE-K12-5-A')::uuid");
+        String sci = ownerString("select s.id from subject s join programme p on p.id = s.programme_id where p.code = 'CBSE-K12' and s.code = 'SCI'");
+        String due = ownerString("select (current_date + 3)::text");
+        String anaya = "13000000-0000-4000-8000-000000000020";
+        String hw = JsonPath.read(mvc.perform(json(post("/api/v1/sections/" + sec + "/homework"), "dev-ravi",
+            "{\"subjectId\":\"" + sci + "\",\"title\":\"IT Progress homework\",\"dueOn\":\"" + due + "\"}"))
+            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+        String subs = "/api/v1/homework/" + hw + "/submissions";
+
+        // The class roster starts empty of marks; guardians cannot see or write it.
+        mvc.perform(as(get(subs), "dev-ravi")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[?(@.studentId=='" + anaya + "')].status", org.hamcrest.Matchers.contains(org.hamcrest.Matchers.nullValue())));
+        mvc.perform(as(get(subs), "dev-meera")).andExpect(status().isNotFound());
+        mvc.perform(json(put(subs + "/" + anaya), "dev-meera", "{\"status\":\"SUBMITTED\"}")).andExpect(status().isNotFound());
+
+        // A teacher records, changes and comments; bad statuses and children from other classes are refused.
+        mvc.perform(json(put(subs + "/" + anaya), "dev-ravi", "{\"status\":\"DONE\"}")).andExpect(status().isBadRequest());
+        mvc.perform(json(put(subs + "/13000000-0000-4000-8000-000000000002"), "dev-ravi", "{\"status\":\"SUBMITTED\"}")).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("not_in_class"));
+        mvc.perform(json(put(subs + "/" + anaya), "dev-ravi", "{\"status\":\"MISSING\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("MISSING"));
+        mvc.perform(json(put(subs + "/" + anaya), "dev-ravi", "{\"status\":\"LATE\",\"feedback\":\"Good work, hand in on time\"}")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("LATE")).andExpect(jsonPath("$.feedback").value("Good work, hand in on time"));
+        org.junit.jupiter.api.Assertions.assertEquals(1, ownerCount("select count(*) from homework_submission where homework_id = '" + hw + "'"));
+
+        // The guardian sees the result and acknowledges once; another guardian without academic rights sees nothing.
+        String progress = "/api/v1/students/" + anaya + "/homework-progress";
+        mvc.perform(as(get(progress), "dev-meera")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[?(@.homeworkId=='" + hw + "')].status").value("LATE"))
+            .andExpect(jsonPath("$[?(@.homeworkId=='" + hw + "')].acknowledgedAt", org.hamcrest.Matchers.contains(org.hamcrest.Matchers.nullValue())));
+        mvc.perform(as(get(progress), "dev-karan")).andExpect(status().isNotFound());
+        String ack = "/api/v1/students/" + anaya + "/homework/" + hw + "/acknowledge";
+        mvc.perform(as(post(ack), "dev-karan")).andExpect(status().isNotFound());
+        mvc.perform(as(post(ack), "dev-meera")).andExpect(status().isOk()).andExpect(jsonPath("$.acknowledgedAt").isNotEmpty());
+        mvc.perform(as(post(ack), "dev-meera")).andExpect(status().isOk()).andExpect(jsonPath("$.acknowledgedAt").isNotEmpty());
+        org.junit.jupiter.api.Assertions.assertEquals(1, ownerCount("select count(*) from audit_event where action = 'homework.acknowledged' and resource_id = '" + hw + "'"));
+        mvc.perform(as(get(subs), "dev-ravi")).andExpect(jsonPath("$[?(@.studentId=='" + anaya + "')].acknowledgedAt").isNotEmpty());
+
+        // Cancelled homework takes no more marks.
+        mvc.perform(as(post("/api/v1/homework/" + hw + "/cancel"), "dev-ravi")).andExpect(status().isOk());
+        mvc.perform(json(put(subs + "/" + anaya), "dev-ravi", "{\"status\":\"SUBMITTED\"}")).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("homework_cancelled"));
     }
 }

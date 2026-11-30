@@ -173,4 +173,42 @@ describe('LearningPage', () => {
       true,
     );
   });
+  it('lets a teacher record who handed in homework, with a comment', async () => {
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.endsWith('/submissions'))
+        return {
+          body: [
+            {
+              studentId: 's1',
+              studentName: 'Anaya Rao',
+              status: null,
+              feedback: null,
+              markedAt: null,
+              acknowledgedAt: null,
+            },
+            {
+              studentId: 's2',
+              studentName: 'Vihaan Iyer',
+              status: 'LATE',
+              feedback: 'Next time',
+              markedAt: '2026-11-29T04:00:00Z',
+              acknowledgedAt: '2026-11-29T05:00:00Z',
+            },
+          ],
+        };
+      if (url.includes('/submissions/') && init.method === 'PUT') return { body: {} };
+      if (url.endsWith('/homework')) return { body: [hw] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    renderWithApp(<LearningPage me={teacher} campuses={campuses} selectedCampusId="n" />);
+    await userEvent.selectOptions(await screen.findByLabelText('Class'), 's5a');
+    await userEvent.click(await screen.findByRole('button', { name: 'Who handed in Draw a plant' }));
+    expect(await screen.findByText(/Handed in late, seen by a parent/)).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Comment for Anaya Rao'), 'Lovely drawing');
+    await userEvent.click(screen.getByRole('button', { name: 'Handed in: Anaya Rao' }));
+    const put = calls.find((c) => c.init.method === 'PUT')!;
+    expect(put.url).toContain('/homework/h1/submissions/s1');
+    expect(JSON.parse(String(put.init.body))).toEqual({ status: 'SUBMITTED', feedback: 'Lovely drawing' });
+  });
 });

@@ -12,8 +12,10 @@ import com.schoomano.platform.TenantTx;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -23,6 +25,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -63,6 +66,13 @@ public class LearningController {
     public record UnitChange(@NotBlank @Size(min = 2, max = 120) String title, @Size(max = 1000) String outcomes) { }
 
     public record UnitMove(@NotBlank String direction) { }
+
+    public record SubmissionMark(@NotBlank @Pattern(regexp = "SUBMITTED|LATE|EXCUSED|MISSING") String status, @Size(max = 500) String feedback) { }
+
+    /** One child's standing on one piece of homework. status is null until the teacher records something. */
+    public record SubmissionRow(UUID studentId, String studentName, String status, String feedback, OffsetDateTime markedAt, OffsetDateTime acknowledgedAt) { }
+
+    public record ProgressRow(UUID homeworkId, String status, String feedback, OffsetDateTime acknowledgedAt) { }
 
     public record CoverageCreate(@NotNull UUID unitId, LocalDate coveredOn) { }
 
@@ -267,6 +277,110 @@ public class LearningController {
                  where h.status = 'ACTIVE' and h.due_on >= current_date - 7 order by h.due_on, h.created_at
                 """, (rs, i) -> hw(rs), studentId);
         });
+    }
+
+    // ---- homework progress ------------------------------------------------------------------------------------
+
+    /** Every child of the class with what the teacher recorded and whether a guardian has seen it. */
+    @GetMapping("/homework/{id}/submissions")
+    public List<SubmissionRow> submissions(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Homework h = homework(jdbc, id);
+            requireSection(jdbc, ctx, h.sectionId(), Permission.LEARNING_READ, false);
+            return jdbc.query("""
+                select p.id, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), s.status, s.feedback, s.marked_at, a.acknowledged_at
+                  from student_enrollment e join person p on p.tenant_id = e.tenant_id and p.id = e.student_person_id
+                       left join homework_submission s on s.tenant_id = e.tenant_id and s.homework_id = ? and s.student_person_id = e.student_person_id
+                       left join homework_acknowledgement a on a.tenant_id = e.tenant_id and a.homework_id = ? and a.student_person_id = e.student_person_id
+                 where e.class_section_id = ? and e.status = 'ENROLLED' order by 2, p.id
+                """, (rs, i) -> new SubmissionRow(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4),
+                    rs.getObject(5, OffsetDateTime.class), rs.getObject(6, OffsetDateTime.class)), id, id, h.sectionId());
+        });
+    }
+
+    /** Records or changes what happened for one child: handed in, late, excused or missing, with an optional comment. */
+    @PutMapping("/homework/{id}/submissions/{studentId}")
+    public SubmissionRow mark(RequestContext ctx, @PathVariable UUID id, @PathVariable UUID studentId, @Valid @RequestBody SubmissionMark req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Homework h = homework(jdbc, id);
+            requireSection(jdbc, ctx, h.sectionId(), Permission.LEARNING_WRITE, true);
+            if ("CANCELLED".equals(h.status())) {
+                throw new ApiException(HttpStatus.CONFLICT, "homework_cancelled", "This homework was cancelled.");
+            }
+            try {
+                jdbc.update("""
+                    insert into homework_submission (tenant_id, homework_id, student_person_id, status, feedback, marked_by)
+                    values (?, ?, ?, ?, ?, ?)
+                    on conflict (tenant_id, homework_id, student_person_id)
+                    do update set status = excluded.status, feedback = excluded.feedback, marked_by = excluded.marked_by, marked_at = clock_timestamp()
+                    """, ctx.tenant().value(), id, studentId, req.status(), blank(req.feedback()), ctx.actor().personId());
+            } catch (DataIntegrityViolationException e) {
+                throw ApiException.badRequest("not_in_class", "That child is not in this class.");
+            }
+            audit.write(jdbc, ctx, "homework.marked", "homework", id.toString(), "SUCCESS", null,
+                Map.of("studentId", studentId.toString(), "status", req.status()));
+            return submissions(jdbc, id, h.sectionId(), studentId);
+        });
+    }
+
+    /** Where one child stands on each current piece of homework. Guardians need view-academic. */
+    @GetMapping("/students/{studentId}/homework-progress")
+    public List<ProgressRow> progress(RequestContext ctx, @PathVariable UUID studentId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireStudentAcademic(jdbc, ctx, studentId);
+            return jdbc.query("""
+                select h.id, s.status, s.feedback, a.acknowledged_at
+                  from homework h join student_enrollment e on e.tenant_id = h.tenant_id and e.class_section_id = h.class_section_id
+                       and e.student_person_id = ? and e.status = 'ENROLLED'
+                       left join homework_submission s on s.tenant_id = h.tenant_id and s.homework_id = h.id and s.student_person_id = e.student_person_id
+                       left join homework_acknowledgement a on a.tenant_id = h.tenant_id and a.homework_id = h.id and a.student_person_id = e.student_person_id
+                 where h.status = 'ACTIVE' and h.due_on >= current_date - 7
+                """, (rs, i) -> new ProgressRow(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getObject(4, OffsetDateTime.class)),
+                studentId);
+        });
+    }
+
+    /** A guardian says they have seen this homework. Safe to press again. */
+    @PostMapping("/students/{studentId}/homework/{homeworkId}/acknowledge")
+    public ProgressRow acknowledge(RequestContext ctx, @PathVariable UUID studentId, @PathVariable UUID homeworkId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireStudentAcademic(jdbc, ctx, studentId);
+            int added;
+            try {
+                added = jdbc.update("""
+                    insert into homework_acknowledgement (tenant_id, homework_id, student_person_id, acknowledged_by) values (?, ?, ?, ?)
+                    on conflict (tenant_id, homework_id, student_person_id) do nothing
+                    """, ctx.tenant().value(), homeworkId, studentId, ctx.actor().personId());
+            } catch (DataIntegrityViolationException e) {
+                throw ApiException.notFound();
+            }
+            if (added > 0) {
+                audit.write(jdbc, ctx, "homework.acknowledged", "homework", homeworkId.toString(), "SUCCESS", null, Map.of("studentId", studentId.toString()));
+            }
+            return jdbc.query("""
+                select h.id, s.status, s.feedback, a.acknowledged_at
+                  from homework h left join homework_submission s on s.tenant_id = h.tenant_id and s.homework_id = h.id and s.student_person_id = ?
+                       left join homework_acknowledgement a on a.tenant_id = h.tenant_id and a.homework_id = h.id and a.student_person_id = ?
+                 where h.id = ?
+                """, (rs, i) -> new ProgressRow(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getObject(4, OffsetDateTime.class)),
+                studentId, studentId, homeworkId).stream().findFirst().orElseThrow(ApiException::notFound);
+        });
+    }
+
+    private SubmissionRow submissions(JdbcTemplate jdbc, UUID homeworkId, UUID sectionId, UUID studentId) {
+        return jdbc.query("""
+            select p.id, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), s.status, s.feedback, s.marked_at, a.acknowledged_at
+              from person p
+                   left join homework_submission s on s.tenant_id = p.tenant_id and s.homework_id = ? and s.student_person_id = p.id
+                   left join homework_acknowledgement a on a.tenant_id = p.tenant_id and a.homework_id = ? and a.student_person_id = p.id
+             where p.id = ?
+            """, (rs, i) -> new SubmissionRow(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4),
+                rs.getObject(5, OffsetDateTime.class), rs.getObject(6, OffsetDateTime.class)), homeworkId, homeworkId, studentId).get(0);
+    }
+
+    private void requireStudentAcademic(JdbcTemplate jdbc, RequestContext ctx, UUID studentId) {
+        ScopePath path = scopes.studentPath(jdbc, ctx.tenant(), studentId).orElseThrow(ApiException::notFound);
+        authz.requireOrNotFound(jdbc, ctx, Permission.STUDENT_READ_ACADEMIC, Resource.ordinary("homework", null, path, studentId));
     }
 
     // ---- helpers --------------------------------------------------------------------------------------------

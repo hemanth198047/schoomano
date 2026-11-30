@@ -605,6 +605,15 @@ export interface HomeworkItem {
   status: 'ACTIVE' | 'CANCELLED';
 }
 
+export interface HomeworkSubmission {
+  studentId: string;
+  studentName: string;
+  status: 'SUBMITTED' | 'LATE' | 'EXCUSED' | 'MISSING' | null;
+  feedback: string | null;
+  markedAt: string | null;
+  acknowledgedAt: string | null;
+}
+
 export interface CoverageUnit {
   id: string;
   ordinal: number;

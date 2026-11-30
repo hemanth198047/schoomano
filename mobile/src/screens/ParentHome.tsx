@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { ApiError, type Client } from '../core/api';
 import { formatPaise } from '../core/money';
-import { homeworkLine } from '../core/homework';
+import { homeworkLine, progressLine } from '../core/homework';
 import { activityLine, leaderLine } from '../core/activities';
 import { deviceLine, otherDevices, type MyDevice } from '../core/devices';
 import { boardingLines, routeLine } from '../core/transport';
@@ -16,6 +16,7 @@ import type {
   ChildTrip,
   ChildTransport,
   HomeworkItem,
+  HomeworkProgress,
   Me,
   PaymentOrder,
   ReportCard,
@@ -286,6 +287,7 @@ function Transport({ client, studentId }: { client: Client; studentId: string })
 
 function Homework({ client, studentId }: { client: Client; studentId: string }) {
   const [items, setItems] = useState<HomeworkItem[] | null>(null);
+  const [progress, setProgress] = useState<Record<string, HomeworkProgress>>({});
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
@@ -293,10 +295,25 @@ function Homework({ client, studentId }: { client: Client; studentId: string }) 
       .request<HomeworkItem[]>(`/api/v1/students/${studentId}/homework`)
       .then((d) => live && setItems(d))
       .catch((e: unknown) => live && setError(oops(e)));
+    client
+      .request<HomeworkProgress[]>(`/api/v1/students/${studentId}/homework-progress`)
+      .then((d) => live && setProgress(Object.fromEntries(d.map((p) => [p.homeworkId, p]))))
+      .catch(() => undefined);
     return () => {
       live = false;
     };
   }, [client, studentId]);
+  async function acknowledge(homeworkId: string) {
+    try {
+      const p = await client.request<HomeworkProgress>(
+        `/api/v1/students/${studentId}/homework/${homeworkId}/acknowledge`,
+        { method: 'POST' },
+      );
+      setProgress((cur) => ({ ...cur, [homeworkId]: p }));
+    } catch (e) {
+      setError(oops(e));
+    }
+  }
   return (
     <Card>
       <Heading>Homework</Heading>
@@ -307,6 +324,12 @@ function Homework({ client, studentId }: { client: Client; studentId: string }) 
         <View key={h.id} style={{ marginBottom: 8 }}>
           <Body strong>{homeworkLine(h, today())}</Body>
           {h.instructions && <Body muted>{h.instructions}</Body>}
+          {progressLine(progress[h.id]) && <Body>{progressLine(progress[h.id])}</Body>}
+          {progress[h.id]?.acknowledgedAt ? (
+            <Body muted>You have seen this.</Body>
+          ) : (
+            <Button label="I have seen this" onPress={() => void acknowledge(h.id)} />
+          )}
         </View>
       ))}
     </Card>

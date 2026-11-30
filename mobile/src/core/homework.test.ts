@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { homeworkLine } from './homework';
+import { homeworkLine, progressLine } from './homework';
 import type { HomeworkItem } from './types';
 
 const hw = (dueOn: string): HomeworkItem => ({
@@ -18,5 +18,18 @@ describe('homeworkLine', () => {
     expect(homeworkLine(hw('2026-11-24'), '2026-11-25')).toContain('due yesterday');
     expect(homeworkLine(hw('2026-11-28'), '2026-11-25')).toContain('due in 3 days');
     expect(homeworkLine(hw('2026-11-20'), '2026-11-25')).toContain('due 5 days ago');
+  });
+});
+
+describe('progressLine', () => {
+  it('says what the teacher recorded, with the comment', () => {
+    expect(progressLine(undefined)).toBeNull();
+    expect(progressLine({ homeworkId: 'h', status: null, feedback: null, acknowledgedAt: null })).toBeNull();
+    expect(progressLine({ homeworkId: 'h', status: 'SUBMITTED', feedback: null, acknowledgedAt: null })).toBe(
+      'Handed in',
+    );
+    expect(
+      progressLine({ homeworkId: 'h', status: 'LATE', feedback: 'By Friday please', acknowledgedAt: null }),
+    ).toBe('Handed in late. By Friday please');
   });
 });

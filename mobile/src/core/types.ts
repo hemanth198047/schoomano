@@ -113,6 +113,13 @@ export interface HomeworkItem {
   dueOn: string;
 }
 
+export interface HomeworkProgress {
+  homeworkId: string;
+  status: 'SUBMITTED' | 'LATE' | 'EXCUSED' | 'MISSING' | null;
+  feedback: string | null;
+  acknowledgedAt: string | null;
+}
+
 export interface BoardingEvent {
   studentId: string;
   trip: 'MORNING' | 'AFTERNOON';

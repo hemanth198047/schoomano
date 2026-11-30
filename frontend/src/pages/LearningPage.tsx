@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ApiError, apiRequest } from '../api/client';
-import type { AcademicStructure, Campus, Coverage, HomeworkItem, Me } from '../api/types';
+import type { AcademicStructure, Campus, Coverage, HomeworkItem, HomeworkSubmission, Me } from '../api/types';
 import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
@@ -177,6 +177,7 @@ function Homework({ me, cls }: { me: Me; cls: ClassChoice }) {
                   )}
                 </p>
                 {h.instructions && <p className="muted">{h.instructions}</p>}
+                {canTeach(me) && h.status === 'ACTIVE' && <Progress homework={h} />}
               </li>
             ))}
           </ul>
@@ -229,6 +230,88 @@ function Homework({ me, cls }: { me: Me; cls: ClassChoice }) {
         </>
       )}
     </section>
+  );
+}
+
+const PROGRESS: Record<NonNullable<HomeworkSubmission['status']>, string> = {
+  SUBMITTED: 'Handed in',
+  LATE: 'Handed in late',
+  EXCUSED: 'Excused',
+  MISSING: 'Not handed in',
+};
+
+/** Who handed in what, with a short comment. Parents see this on their phone and can say they have seen it. */
+function Progress({ homework }: { homework: HomeworkItem }) {
+  const session = useApiSession();
+  const [open, setOpen] = useState(false);
+  const [rows, reload] = useApiResource<HomeworkSubmission[]>(
+    open ? `/api/v1/homework/${homework.id}/submissions` : null,
+  );
+  const [comment, setComment] = useState<Record<string, string>>({});
+  const [error, setError] = useState<string | null>(null);
+
+  async function mark(studentId: string, status: string, current: HomeworkSubmission) {
+    setError(null);
+    try {
+      await apiRequest(session, `/api/v1/homework/${homework.id}/submissions/${studentId}`, {
+        method: 'PUT',
+        body: { status, feedback: (comment[studentId] ?? current.feedback ?? '').trim() || undefined },
+      });
+      reload();
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  return (
+    <div>
+      <Button variant="quiet" onClick={() => setOpen(!open)}>
+        {open ? `Hide who handed in ${homework.title}` : `Who handed in ${homework.title}`}
+      </Button>
+      {open && rows.status === 'loading' && <LoadingState label="Loading the class" />}
+      {open && rows.status === 'error' && <ErrorState error={rows.error} onRetry={reload} />}
+      {open && rows.status === 'ready' && (
+        <ul className="plain-list" aria-label={`Progress on ${homework.title}`}>
+          {rows.data.map((r) => (
+            <li key={r.studentId}>
+              <strong>{r.studentName}</strong>{' '}
+              <span className="muted">
+                {r.status ? PROGRESS[r.status] : 'Nothing recorded'}
+                {r.acknowledgedAt ? ', seen by a parent' : ''}
+              </span>{' '}
+              {(['SUBMITTED', 'LATE', 'EXCUSED', 'MISSING'] as const).map((st) => (
+                <Button
+                  key={st}
+                  variant="quiet"
+                  disabled={r.status === st}
+                  onClick={() => void mark(r.studentId, st, r)}
+                >
+                  {`${PROGRESS[st]}: ${r.studentName}`}
+                </Button>
+              ))}
+              <Field
+                label={`Comment for ${r.studentName}`}
+                hint="Optional, parents can read it. Saved with the next status you choose"
+              >
+                {(p) => (
+                  <input
+                    {...p}
+                    maxLength={500}
+                    value={comment[r.studentId] ?? r.feedback ?? ''}
+                    onChange={(e) => setComment({ ...comment, [r.studentId]: e.target.value })}
+                  />
+                )}
+              </Field>
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && (
+        <p className="notice" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }
 
