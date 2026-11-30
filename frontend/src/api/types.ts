@@ -834,6 +834,20 @@ export interface Activity {
   sessions: number;
 }
 
+export interface ActivityAchievement {
+  id: string;
+  activityId: string;
+  activityName: string;
+  studentId: string;
+  studentName: string;
+  title: string;
+  level: 'SCHOOL' | 'DISTRICT' | 'STATE' | 'NATIONAL' | 'INTERNATIONAL';
+  achievedOn: string;
+  note: string | null;
+  voided: boolean;
+  voidReason: string | null;
+}
+
 export interface ActivityMember {
   id: string;
   studentId: string;

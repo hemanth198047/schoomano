@@ -2,6 +2,7 @@ package com.schoomano;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -106,6 +107,60 @@ class ActivityApiIT extends ApiITSupport {
             .andExpect(jsonPath("$.status").value("CLOSED"));
         mvc.perform(post("/api/v1/activities/" + activity + "/close").header("Authorization", dev("dev-ac-e01"))).andExpect(status().isConflict());
         mvc.perform(json(post(members), "dev-ac-e01", "{\"studentId\":\"" + ANAYA + "\"}")).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("activity_closed"));
+    }
+
+    @Test
+    void leadersRecordAchievementsCampusEditsTheActivityAndWrongEntriesAreVoided() throws Exception {
+        staff("e01", "dev-ac-e01", "campus_admin");
+        staff("e02", "dev-ac-e02", "teacher");
+        String list = "/api/v1/academic-years/" + YEAR + "/activities";
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+        String activity = JsonPath.read(create(list, "dev-ac-e01", "{\"name\":\"IT Quiz Club\",\"kind\":\"CLUB\",\"capacity\":2,\"leadName\":\"Mr Rao\"}"), "$.id");
+        mvc.perform(json(post("/api/v1/activities/" + activity + "/members"), "dev-ac-e01", "{\"studentId\":\"" + ANAYA + "\"}")).andExpect(status().isCreated());
+
+        // Editing the activity: the campus office only; empty lead clears; limits stay sensible.
+        String edit = "/api/v1/activities/" + activity;
+        mvc.perform(json(patch(edit), "dev-ac-e02", "{\"capacity\":5}")).andExpect(status().isNotFound());
+        mvc.perform(json(patch(edit), "dev-meera", "{\"capacity\":5}")).andExpect(status().isNotFound());
+        mvc.perform(json(patch(edit), "dev-ac-e01", "{\"capacity\":0}")).andExpect(status().isBadRequest());
+        mvc.perform(json(patch(edit), "dev-ac-e01", "{\"capacity\":5,\"leadName\":\"Ms Iyer\"}")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.capacity").value(5)).andExpect(jsonPath("$.leadName").value("Ms Iyer")).andExpect(jsonPath("$.name").value("IT Quiz Club"));
+        mvc.perform(json(patch(edit), "dev-ac-e01", "{\"leadName\":\"\"}")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.capacity").value(5)).andExpect(jsonPath("$.leadName").doesNotExist());
+
+        // The leader records an achievement for a member; not for a stranger, not in the future, not by a guardian.
+        String ach = "/api/v1/activities/" + activity + "/achievements";
+        String good = "{\"studentId\":\"" + ANAYA + "\",\"title\":\"Winner, inter-school quiz\",\"level\":\"DISTRICT\",\"achievedOn\":\"" + today + "\"}";
+        mvc.perform(json(post(ach), "dev-meera", good)).andExpect(status().isNotFound());
+        mvc.perform(json(post(ach), "dev-other", good)).andExpect(status().isNotFound());
+        mvc.perform(json(post(ach), "dev-ac-e02", good.replace(ANAYA, YEAR2_ONLY))).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("invalid_achievement"));
+        mvc.perform(json(post(ach), "dev-ac-e02", good.replace(today.toString(), today.plusDays(2).toString()))).andExpect(status().isBadRequest());
+        mvc.perform(json(post(ach), "dev-ac-e02", good.replace("DISTRICT", "GALACTIC"))).andExpect(status().isBadRequest());
+        String id = JsonPath.read(mvc.perform(json(post(ach), "dev-ac-e02", good)).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.studentName").exists()).andExpect(jsonPath("$.level").value("DISTRICT")).andReturn().getResponse().getContentAsString(), "$.id");
+
+        // The guardian sees their child's achievement; the restricted guardian and other schools do not.
+        mvc.perform(as(get("/api/v1/students/" + ANAYA + "/achievements"), "dev-meera")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[?(@.id=='" + id + "')]").isNotEmpty());
+        mvc.perform(as(get("/api/v1/students/" + ANAYA + "/achievements"), "dev-karan")).andExpect(status().isNotFound());
+        mvc.perform(as(get("/api/v1/students/" + ANAYA + "/achievements"), "dev-other")).andExpect(status().isNotFound());
+        mvc.perform(as(get(ach), "dev-ac-e02")).andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(id));
+
+        // A wrong entry is voided by the office with a real reason, once; the child's list drops it, the staff list keeps it.
+        String voidUrl = "/api/v1/activity-achievements/" + id + "/void";
+        mvc.perform(json(post(voidUrl), "dev-ac-e02", "{\"reason\":\"Entered for the wrong event\"}")).andExpect(status().isNotFound());
+        mvc.perform(json(post(voidUrl), "dev-ac-e01", "{\"reason\":\"short\"}")).andExpect(status().isBadRequest());
+        mvc.perform(json(post(voidUrl), "dev-ac-e01", "{\"reason\":\"Entered for the wrong event\"}")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.voided").value(true));
+        mvc.perform(json(post(voidUrl), "dev-ac-e01", "{\"reason\":\"Entered for the wrong event\"}")).andExpect(status().isConflict());
+        mvc.perform(as(get("/api/v1/students/" + ANAYA + "/achievements"), "dev-meera")).andExpect(jsonPath("$[?(@.id=='" + id + "')]").isEmpty());
+        mvc.perform(as(get(ach), "dev-ac-e01")).andExpect(jsonPath("$[0].voided").value(true));
+
+        // A closed activity cannot be edited any more.
+        mvc.perform(json(post("/api/v1/activities/" + activity + "/close"), "dev-ac-e01", "{}")).andExpect(status().isOk());
+        mvc.perform(json(patch(edit), "dev-ac-e01", "{\"capacity\":9}")).andExpect(status().isConflict())
             .andExpect(jsonPath("$.code").value("activity_closed"));
     }
 }

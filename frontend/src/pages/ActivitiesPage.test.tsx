@@ -104,4 +104,65 @@ describe('ActivitiesPage', () => {
       ],
     });
   });
+  it('lets the office edit an activity, record an achievement and void a wrong one', async () => {
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.endsWith('/achievements') && init.method === 'POST') return { status: 201, body: {} };
+      if (url.endsWith('/achievements'))
+        return {
+          body: [
+            {
+              id: 'x1',
+              activityId: 'a1',
+              activityName: 'Chess Club',
+              studentId: 's1',
+              studentName: 'Anaya Rao',
+              title: 'District runner-up',
+              level: 'DISTRICT',
+              achievedOn: '2026-11-10',
+              note: null,
+              voided: false,
+              voidReason: null,
+            },
+          ],
+        };
+      if (url.endsWith('/void')) return { body: {} };
+      if (url.endsWith('/activities/a1') && init.method === 'PATCH') return { body: chess };
+      if (url.endsWith('/members'))
+        return { body: [{ id: 'm1', studentId: 's1', name: 'Anaya Rao', joinedOn: '2026-11-01' }] };
+      if (url.endsWith('/sessions')) return { body: [] };
+      if (url.endsWith('/activities')) return { body: [chess] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    renderWithApp(<ActivitiesPage me={person('campus_admin')} campuses={campuses} selectedCampusId="n" />);
+    await user.click(await screen.findByRole('button', { name: 'Open Chess Club' }));
+    expect(await screen.findByText(/District runner-up/, { selector: 'li' })).toBeInTheDocument();
+
+    const seats = screen.getByLabelText(/Seats in Chess Club/);
+    await user.clear(seats);
+    await user.type(seats, '20');
+    await user.click(screen.getByRole('button', { name: 'Save Chess Club' }));
+    expect(JSON.parse(String(calls.find((c) => c.init.method === 'PATCH')?.init.body))).toMatchObject({
+      capacity: 20,
+      leadName: 'Mr Rao',
+    });
+
+    await user.selectOptions(screen.getByLabelText(/Student \(Chess Club\)/), 's1');
+    await user.type(screen.getByLabelText('What was achieved'), 'Won the quiz');
+    await user.selectOptions(screen.getByLabelText('Level'), 'STATE');
+    await user.click(screen.getByRole('button', { name: 'Record achievement' }));
+    expect(
+      JSON.parse(
+        String(calls.find((c) => c.url.endsWith('/achievements') && c.init.method === 'POST')?.init.body),
+      ),
+    ).toMatchObject({ studentId: 's1', title: 'Won the quiz', level: 'STATE' });
+
+    await user.click(screen.getByRole('button', { name: 'Void District runner-up for Anaya Rao' }));
+    const confirm = screen.getByRole('button', { name: 'Confirm void' });
+    expect(confirm).toBeDisabled();
+    await user.type(screen.getByLabelText('Why is this being voided?'), 'Entered against the wrong child');
+    await user.click(confirm);
+    expect(calls.some((c) => c.url.endsWith('/activity-achievements/x1/void'))).toBe(true);
+  });
 });

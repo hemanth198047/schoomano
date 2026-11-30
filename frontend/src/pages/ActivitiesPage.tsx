@@ -15,6 +15,7 @@ import { Button } from '../components/Button';
 import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
+import { Achievements, EditActivity } from './ActivityExtras';
 
 const has = (me: Me, ...keys: string[]) => me.roles.some((r) => keys.includes(r.roleKey));
 export const canManageActivities = (me: Me) => has(me, 'campus_admin', 'group_admin');
@@ -347,6 +348,13 @@ function Detail({
           </Button>
         </div>
       )}
+      <Achievements
+        activity={activity}
+        members={members.status === 'ready' ? members.data : []}
+        canRecord={manage || attend}
+        canVoid={manage}
+      />
+      {manage && <EditActivity activity={activity} onSaved={onChanged} />}
       {manage && (
         <p>
           <Button variant="quiet" onClick={() => void run(`/api/v1/activities/${activity.id}/close`)}>

@@ -211,14 +211,13 @@ public class TripController {
     /**
      * Invoices the trip fee to every child on the list whose guardians' latest answer is "given". One invoice per child
      * per trip: the batch key makes a second request skip children already invoiced instead of billing them twice.
-     * Needs both the trip and the fee permission at the campus.
+     * Billing is a fee action, so it needs the fee permission at the campus (finance, group admin); the trip right is not required.
      */
     @PostMapping("/trips/{id}/invoices")
     public InvoiceTripResult invoiceFee(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody InvoiceTrip req) {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             UUID campusId = tripCampus(jdbc, id);
-            manage(jdbc, ctx, campusId);
-            authz.requireOrForbidden(jdbc, ctx, Permission.FEE_MANAGE, Resource.ordinary("invoice", null, access.campusPath(jdbc, ctx, campusId), null));
+            authz.requireOrNotFound(jdbc, ctx, Permission.FEE_MANAGE, Resource.ordinary("invoice", null, access.campusPath(jdbc, ctx, campusId), null));
             record Fee(String name, long cost, String status, LocalDate on, UUID yearId) { }
             Fee trip = jdbc.queryForObject("select name, cost_paise, status, trip_date, academic_year_id from trip where id = ?",
                 (rs, i) -> new Fee(rs.getString(1), rs.getLong(2), rs.getString(3), rs.getObject(4, LocalDate.class), rs.getObject(5, UUID.class)), id);

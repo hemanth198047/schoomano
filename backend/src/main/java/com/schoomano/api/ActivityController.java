@@ -25,6 +25,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -76,6 +77,18 @@ public class ActivityController {
 
     public record AttendanceView(UUID studentId, String name, boolean present) { }
 
+    /** Leave a field out to keep it. An empty lead name clears it. The seat limit can be raised, or lowered down to the current members. */
+    public record ActivityChange(@Min(1) @Max(500) Integer capacity, @Size(max = 80) String leadName) { }
+
+    public record AchievementCreate(@NotNull UUID studentId, @NotBlank @Size(min = 3, max = 120) String title,
+                                    @NotNull @Pattern(regexp = "SCHOOL|DISTRICT|STATE|NATIONAL|INTERNATIONAL") String level,
+                                    @NotNull LocalDate achievedOn, @Size(max = 300) String note) { }
+
+    public record AchievementVoid(@NotBlank @Size(min = 10, max = 300) String reason) { }
+
+    public record AchievementView(UUID id, UUID activityId, String activityName, UUID studentId, String studentName, String title,
+                                  String level, LocalDate achievedOn, String note, boolean voided, String voidReason) { }
+
     public record ChildActivity(UUID activityId, String name, String kind, String leadName, LocalDate joinedOn, int sessions, int attended) { }
 
     // ---- activities ------------------------------------------------------------------------------------------
@@ -105,6 +118,32 @@ public class ActivityController {
             AcademicAccess.Year year = access.loadYear(jdbc, ctx, yearId);
             read(jdbc, ctx, year.campusId());
             return jdbc.query(VIEW_SQL + " where a.academic_year_id = ? order by a.status, a.name", VIEW, yearId);
+        });
+    }
+
+    @PatchMapping("/activities/{id}")
+    public ActivityView change(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody ActivityChange req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            manage(jdbc, ctx, activityCampus(jdbc, id));
+            if (req.leadName() != null && !req.leadName().isBlank() && req.leadName().trim().length() < 2) {
+                throw ApiException.badRequest("invalid_lead", "The lead's name needs at least two letters.");
+            }
+            int n;
+            try {
+                n = jdbc.update("""
+                    update activity set capacity = coalesce(?, capacity),
+                           lead_name = case when ?::text is null then lead_name else nullif(btrim(?::text), '') end
+                     where id = ? and status = 'OPEN'
+                    """, req.capacity(), req.leadName(), req.leadName(), id);
+            } catch (DataIntegrityViolationException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "below_members", "The limit cannot be lower than the number of members.");
+            }
+            if (n == 0) {
+                throw new ApiException(HttpStatus.CONFLICT, "activity_closed", "A closed activity cannot be changed.");
+            }
+            audit.write(jdbc, ctx, "activity.changed", "activity", id.toString(), "SUCCESS", null,
+                Map.of("capacityChanged", req.capacity() != null, "leadChanged", req.leadName() != null));
+            return one(jdbc, id);
         });
     }
 
@@ -242,6 +281,80 @@ public class ActivityController {
                   from activity_attendance t join person p on p.tenant_id = t.tenant_id and p.id = t.student_person_id
                  where t.session_id = ? order by 2
                 """, (rs, i) -> new AttendanceView(rs.getObject(1, UUID.class), rs.getString(2), rs.getBoolean(3)), id);
+        });
+    }
+
+    // ---- achievements ----------------------------------------------------------------------------------------
+
+    private static final String ACHIEVEMENT_SQL = """
+        select x.id, x.activity_id, a.name, x.student_person_id, trim(coalesce(s.given_name, '') || ' ' || coalesce(s.family_name, '')),
+               x.title, x.level, x.achieved_on, x.note, x.voided_at is not null, x.void_reason
+          from activity_achievement x join activity a on a.tenant_id = x.tenant_id and a.id = x.activity_id
+          join person s on s.tenant_id = x.tenant_id and s.id = x.student_person_id
+        """;
+
+    private static final org.springframework.jdbc.core.RowMapper<AchievementView> ACHIEVEMENT = (rs, i) -> new AchievementView(
+        rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getObject(4, UUID.class), rs.getString(5),
+        rs.getString(6), rs.getString(7), rs.getObject(8, LocalDate.class), rs.getString(9), rs.getBoolean(10), rs.getString(11));
+
+    /** Whoever runs the activity's sessions (or manages activities) records what its members achieve. */
+    @PostMapping("/activities/{id}/achievements")
+    @ResponseStatus(HttpStatus.CREATED)
+    public AchievementView addAchievement(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody AchievementCreate req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID campusId = activityCampus(jdbc, id);
+            if (!authz.check(jdbc, ctx, Permission.ACTIVITY_MANAGE, Resource.ordinary("activity", null, access.campusPath(jdbc, ctx, campusId), null)).allowed()) {
+                attend(jdbc, ctx, campusId);
+            }
+            UUID created;
+            try {
+                created = jdbc.queryForObject("""
+                    insert into activity_achievement (tenant_id, activity_id, student_person_id, title, level, achieved_on, note, recorded_by)
+                    values (?, ?, ?, ?, ?, ?, ?, ?) returning id
+                    """, UUID.class, ctx.tenant().value(), id, req.studentId(), req.title().trim(), req.level(), req.achievedOn(),
+                    req.note() == null || req.note().isBlank() ? null : req.note().trim(), ctx.actor().personId());
+            } catch (DataIntegrityViolationException e) {
+                throw ApiException.badRequest("invalid_achievement",
+                    "The student must have been a member of this activity on that date, and the date cannot be in the future.");
+            }
+            audit.write(jdbc, ctx, "activity.achievement_recorded", "student", req.studentId().toString(), "SUCCESS", null,
+                Map.of("activityId", id.toString(), "level", req.level()));
+            return jdbc.queryForObject(ACHIEVEMENT_SQL + " where x.id = ?", ACHIEVEMENT, created);
+        });
+    }
+
+    @GetMapping("/activities/{id}/achievements")
+    public List<AchievementView> achievements(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            read(jdbc, ctx, activityCampus(jdbc, id));
+            return jdbc.query(ACHIEVEMENT_SQL + " where x.activity_id = ? order by x.achieved_on desc, x.recorded_at desc", ACHIEVEMENT, id);
+        });
+    }
+
+    @PostMapping("/activity-achievements/{id}/void")
+    public AchievementView voidAchievement(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody AchievementVoid req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID campusId = jdbc.query("select a.campus_id from activity_achievement x join activity a on a.id = x.activity_id where x.id = ?",
+                (rs, i) -> rs.getObject(1, UUID.class), id).stream().findFirst().orElseThrow(ApiException::notFound);
+            manage(jdbc, ctx, campusId);
+            int n = jdbc.update("update activity_achievement set voided_at = now(), voided_by = ?, void_reason = ? where id = ? and voided_at is null",
+                ctx.actor().personId(), req.reason().trim(), id);
+            if (n == 0) {
+                throw new ApiException(HttpStatus.CONFLICT, "already_voided", "This achievement was already voided.");
+            }
+            audit.write(jdbc, ctx, "activity.achievement_voided", "activity_achievement", id.toString(), "SUCCESS", null, Map.of());
+            return jdbc.queryForObject(ACHIEVEMENT_SQL + " where x.id = ?", ACHIEVEMENT, id);
+        });
+    }
+
+    /** A child's achievements, for the guardians and the staff who may see the child. Voided entries are left out. */
+    @GetMapping("/students/{studentId}/achievements")
+    public List<AchievementView> childAchievements(RequestContext ctx, @PathVariable UUID studentId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            ScopePath path = scopes.studentPath(jdbc, ctx.tenant(), studentId).orElseThrow(ApiException::notFound);
+            authz.requireOrNotFound(jdbc, ctx, Permission.ACTIVITY_READ, Resource.ordinary("activity", studentId, path, studentId));
+            return jdbc.query(ACHIEVEMENT_SQL + " where x.student_person_id = ? and x.voided_at is null order by x.achieved_on desc, x.recorded_at desc",
+                ACHIEVEMENT, studentId);
         });
     }
 

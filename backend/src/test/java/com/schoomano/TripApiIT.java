@@ -140,29 +140,29 @@ class TripApiIT extends ApiITSupport {
         String url = "/api/v1/trips/" + trip + "/invoices";
         String due = "{\"dueOn\":\"" + today + "\"}";
 
-        // Only the campus office with fee rights may; a teacher, the finance officer alone and a guardian are told nothing.
+        // Only those with fee rights may; a teacher, the campus office without fee rights and a guardian are told nothing.
         mvc.perform(json(post(url), "dev-tp-f02", due)).andExpect(status().isNotFound());
-        mvc.perform(json(post(url), "dev-tp-f03", due)).andExpect(status().isNotFound());
+        mvc.perform(json(post(url), "dev-tp-f01", due)).andExpect(status().isNotFound());
         mvc.perform(json(post(url), "dev-meera", due)).andExpect(status().isNotFound());
         mvc.perform(json(post(url), "dev-other", due)).andExpect(status().isNotFound());
-        mvc.perform(json(post(url), "dev-tp-f01", "{\"dueOn\":\"" + today.plusDays(1) + "\"}")).andExpect(status().isBadRequest())
+        mvc.perform(json(post(url), "dev-tp-f03", "{\"dueOn\":\"" + today.plusDays(1) + "\"}")).andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("due_after_trip"));
-        mvc.perform(json(post("/api/v1/trips/" + free + "/invoices"), "dev-tp-f01", due)).andExpect(status().isBadRequest())
+        mvc.perform(json(post("/api/v1/trips/" + free + "/invoices"), "dev-tp-f03", due)).andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("no_fee"));
-        mvc.perform(json(post("/api/v1/trips/" + cancelled + "/invoices"), "dev-tp-f01", due)).andExpect(status().isConflict())
+        mvc.perform(json(post("/api/v1/trips/" + cancelled + "/invoices"), "dev-tp-f03", due)).andExpect(status().isConflict())
             .andExpect(jsonPath("$.code").value("trip_cancelled"));
 
         try {
             // Without consent nobody is billed.
-            mvc.perform(json(post(url), "dev-tp-f01", due)).andExpect(status().isOk())
+            mvc.perform(json(post(url), "dev-tp-f03", due)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.invoiced").value(0)).andExpect(jsonPath("$.withoutConsent").value(1));
             assertEquals(0, ownerCount("select count(*) from invoice where batch_key = 'trip-" + trip + "'"));
 
             // With consent the child is billed the trip fee, once.
             mvc.perform(json(post("/api/v1/trips/" + trip + "/consent"), "dev-meera", "{\"studentId\":\"" + ANAYA + "\",\"decision\":\"GIVEN\"}")).andExpect(status().isOk());
-            mvc.perform(json(post(url), "dev-tp-f01", due)).andExpect(status().isOk())
+            mvc.perform(json(post(url), "dev-tp-f03", due)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.invoiced").value(1)).andExpect(jsonPath("$.withoutConsent").value(0)).andExpect(jsonPath("$.totalPaise").value(75000));
-            mvc.perform(json(post(url), "dev-tp-f01", due)).andExpect(status().isOk())
+            mvc.perform(json(post(url), "dev-tp-f03", due)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.invoiced").value(0)).andExpect(jsonPath("$.alreadyInvoiced").value(1));
             assertEquals(1, ownerCount("select count(*) from invoice where batch_key = 'trip-" + trip + "' and total_paise = 75000"));
             assertEquals(1, ownerCount("select count(*) from invoice_line l join invoice i on i.id = l.invoice_id where i.batch_key = 'trip-" + trip + "' and l.description = 'Trip: IT Fee Trip'"));

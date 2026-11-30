@@ -77,7 +77,7 @@ describe('TripsPage', () => {
     });
   });
 
-  it('lets the campus office invoice the trip fee and says who was left out', async () => {
+  it('lets the group admin invoice the trip fee and says who was left out', async () => {
     const calls = stubFetch((url, init) => {
       if (url.includes('/academic-structure')) return { body: structure };
       if (url.endsWith('/invoices') && init.method === 'POST')
@@ -87,7 +87,7 @@ describe('TripsPage', () => {
       return { status: 404, body: { code: 'not_found', detail: 'no' } };
     });
     const user = userEvent.setup();
-    renderWithApp(<TripsPage me={person('campus_admin')} campuses={campuses} selectedCampusId="n" />);
+    renderWithApp(<TripsPage me={person('group_admin')} campuses={campuses} selectedCampusId="n" />);
     await user.click(await screen.findByRole('button', { name: 'Open Museum visit' }));
     await user.click(await screen.findByRole('button', { name: 'Invoice the fee for Museum visit' }));
     expect(await screen.findByText(/Invoiced 2 children/)).toHaveTextContent(

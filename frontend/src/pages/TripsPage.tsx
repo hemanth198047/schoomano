@@ -303,7 +303,7 @@ function Detail({
             yearId={yearId}
             onInvite={(id) => run(`/api/v1/trips/${trip.id}/participants`, { studentIds: [id] })}
           />
-          {trip.costPaise > 0 && <InvoiceFee trip={trip} />}
+          {trip.costPaise > 0 && has(me, 'group_admin', 'finance_officer') && <InvoiceFee trip={trip} />}
           <p>
             {started && (
               <Button variant="quiet" onClick={() => void run(`/api/v1/trips/${trip.id}/complete`)}>
