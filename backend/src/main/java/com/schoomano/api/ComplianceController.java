@@ -67,10 +67,12 @@ public class ComplianceController {
 
     public record ItemCreate(@NotBlank @Size(min = 3, max = 160) String title,
                              @NotNull @Pattern(regexp = "FIRE_SAFETY|HEALTH_SAFETY|PRIVACY|SAFEGUARDING|FINANCE|STATUTORY|OTHER") String category,
-                             @NotBlank @Size(min = 2, max = 80) String ownerName, @Min(1) @Max(60) Integer repeatMonths, @NotNull LocalDate firstDueOn) { }
+                             @NotBlank @Size(min = 2, max = 80) String ownerName, @Min(1) @Max(60) Integer repeatMonths, @NotNull LocalDate firstDueOn, UUID ownerPersonId) { }
+
+    public record OwnerChange(@NotNull UUID personId) { }
 
     public record ItemView(UUID id, String title, String category, String ownerName, Integer repeatMonths, LocalDate nextDueOn, String status,
-                           String standing, LocalDate lastDoneOn, String lastReference, int evidenceCount) { }
+                           String standing, LocalDate lastDoneOn, String lastReference, int evidenceCount, UUID ownerPersonId, String ownerLinkedName) { }
 
     public record EvidenceCreate(@NotNull LocalDate doneOn, @Size(min = 2, max = 200) String reference, @Size(max = 1000) String note, LocalDate validUntil) { }
 
@@ -86,13 +88,16 @@ public class ComplianceController {
             require(jdbc, ctx, Permission.COMPLIANCE_MANAGE, campusId);
             try {
                 UUID id = jdbc.queryForObject("""
-                    insert into compliance_item (tenant_id, campus_id, title, category, owner_name, repeat_months, next_due_on, created_by)
-                    values (?, ?, ?, ?, ?, ?, ?, ?) returning id
+                    insert into compliance_item (tenant_id, campus_id, title, category, owner_name, repeat_months, next_due_on, created_by, owner_person_id)
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
                     """, UUID.class, ctx.tenant().value(), campusId, req.title().trim(), req.category(), req.ownerName().trim(),
-                    req.repeatMonths(), req.firstDueOn(), ctx.actor().personId());
+                    req.repeatMonths(), req.firstDueOn(), ctx.actor().personId(), req.ownerPersonId());
                 audit.write(jdbc, ctx, "compliance.item_added", "compliance_item", id.toString(), "SUCCESS", null, Map.of("category", req.category()));
                 return items(jdbc, "i.id = ?", id).get(0);
             } catch (DataIntegrityViolationException e) {
+                if (String.valueOf(e.getMostSpecificCause().getMessage()).contains("only staff")) {
+                    throw new ApiException(HttpStatus.CONFLICT, "not_staff", "Only a member of staff can own a compliance item.");
+                }
                 throw new ApiException(HttpStatus.CONFLICT, "duplicate_item", "This campus already has an item with that title.");
             }
         });
@@ -103,6 +108,37 @@ public class ComplianceController {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             require(jdbc, ctx, Permission.COMPLIANCE_READ, campusId);
             return items(jdbc, "i.campus_id = ?", campusId);
+        });
+    }
+
+    /** Staff who could own an item at this campus. */
+    @GetMapping("/campuses/{campusId}/compliance-owners")
+    public List<Map<String, Object>> owners(RequestContext ctx, @PathVariable UUID campusId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            require(jdbc, ctx, Permission.COMPLIANCE_MANAGE, campusId);
+            return jdbc.queryForList("""
+                select p.id as "personId", trim(p.given_name || ' ' || coalesce(p.family_name, '')) as name
+                  from person p
+                 where exists (select 1 from role_grant g where g.person_id = p.id and (g.valid_to is null or g.valid_to > now())
+                                and (g.scope_level <> 'CAMPUS' or g.scope_id = ?))
+                   and not exists (select 1 from student_enrollment e where e.student_person_id = p.id)
+                 order by name limit 100
+                """, campusId);
+        });
+    }
+
+    /** Names the member of staff who owns an active item, so reminders reach them. */
+    @PostMapping("/compliance-items/{id}/owner")
+    public ItemView setOwner(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody OwnerChange req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            require(jdbc, ctx, Permission.COMPLIANCE_MANAGE, itemCampus(jdbc, id));
+            try {
+                jdbc.update("update compliance_item set owner_person_id = ? where id = ?", req.personId(), id);
+            } catch (DataIntegrityViolationException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "not_staff", "Only a member of staff can own an active compliance item.");
+            }
+            audit.write(jdbc, ctx, "compliance.owner_set", "compliance_item", id.toString(), "SUCCESS", null, Map.of("personId", req.personId().toString()));
+            return items(jdbc, "i.id = ?", id).get(0);
         });
     }
 
@@ -317,7 +353,8 @@ public class ComplianceController {
             select i.id, i.title, i.category, i.owner_name, i.repeat_months, i.next_due_on, i.status,
                    (select max(e.done_on) from compliance_evidence e where e.item_id = i.id),
                    (select e.reference from compliance_evidence e where e.item_id = i.id order by e.done_on desc, e.recorded_at desc limit 1),
-                   (select count(*) from compliance_evidence e where e.item_id = i.id)
+                   (select count(*) from compliance_evidence e where e.item_id = i.id),
+                   i.owner_person_id, (select trim(p.given_name || ' ' || coalesce(p.family_name, '')) from person p where p.id = i.owner_person_id)
               from compliance_item i
              where """ + " " + where + " order by i.status, i.next_due_on nulls last, i.title", (rs, n) -> {
             LocalDate due = rs.getObject(6, LocalDate.class);
@@ -325,7 +362,7 @@ public class ComplianceController {
             String standing = "RETIRED".equals(status) ? "RETIRED" : due == null ? "DONE" : due.isBefore(today) ? "OVERDUE"
                 : !due.isAfter(today.plusDays(SOON_DAYS)) ? "DUE_SOON" : "CURRENT";
             return new ItemView(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4), (Integer) rs.getObject(5), due, status,
-                standing, rs.getObject(8, LocalDate.class), rs.getString(9), rs.getInt(10));
+                standing, rs.getObject(8, LocalDate.class), rs.getString(9), rs.getInt(10), rs.getObject(11, UUID.class), rs.getString(12));
         }, arg);
     }
 }

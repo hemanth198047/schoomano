@@ -63,9 +63,9 @@ public class ComplianceReminder {
     private int remind(JdbcTemplate jdbc, int soonDays, int escalateAfterDays) {
         LocalDate today = jdbc.queryForObject("select (now() at time zone 'Asia/Kolkata')::date", LocalDate.class);
         List<Object[]> items = jdbc.query("""
-            select id, campus_id, title, next_due_on from compliance_item
+            select id, campus_id, title, next_due_on, owner_person_id from compliance_item
              where status = 'ACTIVE' and next_due_on is not null and next_due_on <= ? order by next_due_on
-            """, (rs, i) -> new Object[] {rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getObject(4, LocalDate.class)},
+            """, (rs, i) -> new Object[] {rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getObject(4, LocalDate.class), rs.getObject(5, UUID.class)},
             today.plusDays(soonDays));
         int sent = 0;
         for (Object[] it : items) {
@@ -73,6 +73,7 @@ public class ComplianceReminder {
             UUID campus = (UUID) it[1];
             String title = (String) it[2];
             LocalDate due = (LocalDate) it[3];
+            UUID owner = (UUID) it[4];
             long late = today.toEpochDay() - due.toEpochDay();
             String stage = late > escalateAfterDays ? "ESCALATED" : late > 0 ? "OVERDUE" : "DUE_SOON";
             Boolean mine = jdbc.queryForObject("select compliance_reminder_claim(?, ?, ?, ?)", Boolean.class, id, due, stage, repeatDays);
@@ -84,6 +85,9 @@ public class ComplianceReminder {
                  where role_key in ('principal', 'campus_admin') and scope_level = 'CAMPUS' and scope_id = ?
                    and (valid_to is null or valid_to > now())
                 """, UUID.class, campus));
+            if (owner != null && !to.contains(owner)) {
+                to.add(owner);
+            }
             if ("ESCALATED".equals(stage)) {
                 for (UUID g : jdbc.queryForList("select distinct person_id from role_grant where role_key = 'group_admin' and (valid_to is null or valid_to > now())", UUID.class)) {
                     if (!to.contains(g)) {

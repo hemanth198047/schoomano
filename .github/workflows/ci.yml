@@ -77,6 +77,7 @@ jobs:
           $P -f backend/db/tests/lesson_plan_test.sql
           $P -f backend/db/tests/lesson_log_test.sql
           $P -f backend/db/tests/compliance_reminder_test.sql
+          $P -f backend/db/tests/compliance_owner_test.sql
           $P -f backend/db/tests/student_support_test.sql
           $P -f backend/db/tests/support_concern_test.sql
           $P -f backend/db/tests/support_plan_goal_test.sql

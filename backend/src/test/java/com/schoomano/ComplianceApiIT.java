@@ -176,4 +176,37 @@ class ComplianceApiIT extends ApiITSupport {
         mvc.perform(multipart(files).file(new MockMultipartFile("file", "sixth.pdf", "application/pdf", pdf)).header("Authorization", dev("dev-cp-g03")))
             .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("too_many_files"));
     }
+
+    @Test
+    void anItemCanBeOwnedByALinkedMemberOfStaffAndNobodyElse() throws Exception {
+        staff("e15", "dev-cp-h15", "campus_admin");
+        staff("e16", "dev-cp-h16", "teacher");
+        String office = "13000000-0000-4000-8000-000000000e15";
+        String teacher = "13000000-0000-4000-8000-000000000e16";
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+        String items = "/api/v1/campuses/" + CAMPUS + "/compliance-items";
+        String body = "{\"title\":\"IT Owned item\",\"category\":\"OTHER\",\"ownerName\":\"Estates head\",\"firstDueOn\":\"" + today.plusDays(60) + "\"";
+
+        // A pupil cannot own an item; a member of staff can, and is named in the register.
+        mvc.perform(json(post(items), "dev-cp-h15", body + ",\"ownerPersonId\":\"" + ANAYA + "\"}")).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("not_staff"));
+        String id = JsonPath.read(create(items, "dev-cp-h15", body + ",\"ownerPersonId\":\"" + teacher + "\"}"), "$.id");
+        mvc.perform(as(get(items), "dev-cp-h15")).andExpect(jsonPath("$[?(@.id=='" + id + "')].ownerLinkedName").value("dev-cp-h16 Staff"));
+
+        // The pick-list is for managers only and holds staff, not pupils.
+        mvc.perform(as(get("/api/v1/campuses/" + CAMPUS + "/compliance-owners"), "dev-cp-h16")).andExpect(status().isNotFound());
+        mvc.perform(as(get("/api/v1/campuses/" + CAMPUS + "/compliance-owners"), "dev-cp-h15")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[?(@.personId=='" + teacher + "')]").isNotEmpty())
+            .andExpect(jsonPath("$[?(@.personId=='" + ANAYA + "')]").isEmpty());
+
+        // Changing the owner: managers only, staff only, audited.
+        String owner = "/api/v1/compliance-items/" + id + "/owner";
+        mvc.perform(json(post(owner), "dev-cp-h16", "{\"personId\":\"" + office + "\"}")).andExpect(status().isNotFound());
+        mvc.perform(json(post(owner), "dev-cp-h15", "{\"personId\":\"" + ANAYA + "\"}")).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("not_staff"));
+        mvc.perform(json(post(owner), "dev-cp-h15", "{\"personId\":\"" + office + "\"}")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.ownerPersonId").value(office));
+        assertEquals(1, ownerCount("select count(*) from audit_event where action = 'compliance.owner_set' and resource_id = '" + id + "'"));
+        ownerUpdate("update compliance_item set status = 'RETIRED' where id = '" + id + "'");
+    }
 }

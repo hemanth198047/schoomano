@@ -183,6 +183,7 @@ function Body({ me, campusId }: { me: Me; campusId: string }) {
                     <StatusBadge tone={STANDING[i.standing].tone}>{STANDING[i.standing].label}</StatusBadge>{' '}
                     <span className="muted">
                       {CATEGORY[i.category]}, owner {i.ownerName}
+                      {i.ownerLinkedName ? ` (${i.ownerLinkedName} gets the reminders)` : ''}
                       {i.nextDueOn ? `, due ${formatDay(i.nextDueOn)}` : ''}
                       {i.lastDoneOn ? `, last done ${formatDay(i.lastDoneOn)}` : ', never done'}
                       {i.lastReference ? ` (${i.lastReference})` : ''}
@@ -191,6 +192,9 @@ function Body({ me, campusId }: { me: Me; campusId: string }) {
                       {openId === i.id ? `Hide ${i.title}` : `Open ${i.title}`}
                     </Button>
                   </p>
+                  {openId === i.id && canManageCompliance(me) && i.status === 'ACTIVE' && (
+                    <OwnerLink campusId={campusId} item={i} onChanged={reload} />
+                  )}
                   {openId === i.id && <Detail me={me} item={i} onChanged={reload} />}
                 </li>
               ))}
@@ -438,5 +442,59 @@ function AddForm({ campusId, onSaved }: { campusId: string; onSaved: () => void 
         </Button>
       </p>
     </section>
+  );
+}
+
+/** Links the item to a member of staff so reminders reach them, not just the campus leaders. */
+function OwnerLink({
+  campusId,
+  item,
+  onChanged,
+}: {
+  campusId: string;
+  item: ComplianceItem;
+  onChanged: () => void;
+}) {
+  const session = useApiSession();
+  const [staff] = useApiResource<{ personId: string; name: string }[]>(
+    `/api/v1/campuses/${campusId}/compliance-owners`,
+  );
+  const [pick, setPick] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  if (staff.status !== 'ready') return null;
+
+  async function link() {
+    setError(null);
+    try {
+      await apiRequest(session, `/api/v1/compliance-items/${item.id}/owner`, {
+        method: 'POST',
+        body: { personId: pick },
+      });
+      setPick('');
+      onChanged();
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  return (
+    <div className="form form--inline">
+      <Field label="Link the owner" hint="Staff only. They are reminded before and after the due date.">
+        {(p) => (
+          <select {...p} value={pick} onChange={(e) => setPick(e.target.value)}>
+            <option value="">Choose a member of staff</option>
+            {staff.data.map((s) => (
+              <option key={s.personId} value={s.personId}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        )}
+      </Field>
+      <Button disabled={!pick} onClick={() => void link()}>
+        Link owner
+      </Button>
+      {error && <p role="alert">{error}</p>}
+    </div>
   );
 }

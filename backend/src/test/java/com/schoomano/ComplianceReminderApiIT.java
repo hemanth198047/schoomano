@@ -42,13 +42,17 @@ class ComplianceReminderApiIT extends ApiITSupport {
     void remindsBeforeAndAfterTheDueDateAndEscalatesOnce() throws Exception {
         staff("d91", "dev-cr-d91", "principal");
         staff("d92", "dev-cr-d92", "campus_admin");
+        staff("d93", "dev-cr-d93", "teacher");
         String principal = "13000000-0000-4000-8000-000000000d91";
         String admin = "13000000-0000-4000-8000-000000000d92";
+        String owner = "13000000-0000-4000-8000-000000000d93";
         try {
             item("IT Rem Soon", 10);
             item("IT Rem Late", -3);
             item("IT Rem Long", -20);
             item("IT Rem Far", 90);
+            item("IT Rem Owned", 5);
+            ownerUpdate("update compliance_item set owner_person_id = '" + owner + "' where title = 'IT Rem Owned'");
 
             reminder.runOnce(30, 14);
             reminder.runOnce(30, 14);
@@ -63,6 +67,10 @@ class ComplianceReminderApiIT extends ApiITSupport {
             // Missed for more than two weeks: the group's administrator is told as well, once.
             assertEquals(1, told(principal, "Compliance overdue for over 14 days: IT Rem Long"));
             assertEquals(1, told(ASHA, "Compliance overdue for over 14 days: IT Rem Long"));
+            // A linked owner is reminded as well as the campus leaders, and a teacher not linked is not.
+            assertEquals(1, told(owner, "Compliance due soon: IT Rem Owned"));
+            assertEquals(1, told(principal, "Compliance due soon: IT Rem Owned"));
+            assertEquals(0, told(owner, "Compliance due soon: IT Rem Soon"));
             // Far off: nobody is told.
             assertEquals(0, ownerCount("select count(*) from notice where title like '%IT Rem Far'"));
 

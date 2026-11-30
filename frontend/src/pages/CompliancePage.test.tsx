@@ -28,8 +28,12 @@ const fire = {
   lastDoneOn: null,
   lastReference: null,
   evidenceCount: 0,
+  ownerPersonId: null,
+  ownerLinkedName: null,
 };
 const server = (url: string, init: { method?: string }) => {
+  if (url.endsWith('/compliance-owners')) return { body: [{ personId: 'u1', name: 'Estates Lead' }] };
+  if (url.endsWith('/owner') && init.method === 'POST') return { body: fire };
   if (url.endsWith('/compliance-pack')) return { body: {} };
   if (url.endsWith('/compliance/overview'))
     return {
@@ -166,5 +170,18 @@ describe('CompliancePage', () => {
     await vi.waitFor(() =>
       expect(calls.some((c) => c.url.endsWith('/evidence/e1/files') && c.init.method === 'POST')).toBe(true),
     );
+  });
+
+  it('lets the office link a member of staff as the owner of an item', async () => {
+    const calls = stubFetch(server);
+    const user = userEvent.setup();
+    renderWithApp(<CompliancePage me={person('campus_admin')} campuses={campuses} selectedCampusId="n" />);
+    await user.click(await screen.findByRole('button', { name: 'Open Fire certificate' }));
+    const link = await screen.findByRole('button', { name: 'Link owner' });
+    expect(link).toBeDisabled();
+    await user.selectOptions(screen.getByLabelText(/Link the owner/), 'u1');
+    await user.click(link);
+    const post = calls.find((c) => c.url.endsWith('/owner'))!;
+    expect(JSON.parse(String(post.init.body))).toEqual({ personId: 'u1' });
   });
 });

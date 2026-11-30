@@ -3978,6 +3978,28 @@ paths:
       responses:
         '200': { description: The file }
         '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/campuses/{campusId}/compliance-owners:
+    get:
+      tags: [Compliance]
+      summary: Staff who could own a compliance item at this campus (COMPLIANCE_MANAGE). Never pupils
+      parameters:
+        - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Staff, content: { application/json: { schema: { type: array, items: { type: object, properties: { personId: { type: string, format: uuid }, name: { type: string } } } } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/compliance-items/{id}/owner:
+    post:
+      tags: [Compliance]
+      summary: Link a member of staff as the owner of an active item (COMPLIANCE_MANAGE). They are reminded before and after the due date. The typed owner name is kept as it was
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [personId], properties: { personId: { type: string, format: uuid } } } } }
+      responses:
+        '200': { description: The item }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: Not a member of staff, or the item is retired (not_staff), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/compliance-items/{id}/retire:
     post:
       tags: [Compliance]

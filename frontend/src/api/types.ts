@@ -1035,6 +1035,8 @@ export interface ComplianceItem {
   lastDoneOn: string | null;
   lastReference: string | null;
   evidenceCount: number;
+  ownerPersonId: string | null;
+  ownerLinkedName: string | null;
 }
 
 export interface ComplianceEvidence {
