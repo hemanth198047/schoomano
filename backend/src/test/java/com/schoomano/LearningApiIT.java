@@ -238,7 +238,7 @@ class LearningApiIT extends ApiITSupport {
             // Today's timetable shows the period, nothing logged yet.
             mvc.perform(as(get(base + "/slots?date=" + today), "dev-ravi")).andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(1))).andExpect(jsonPath("$[0].subjectName").value("Science"))
-                .andExpect(noValue("$[0].logged"));
+                .andExpect(jsonPath("$[0].logged").doesNotExist());
             mvc.perform(as(get(base + "/slots?date=" + today), "dev-meera")).andExpect(status().isNotFound());
 
             // Logging: guardians cannot; a teacher can; saving again corrects the same entry.
