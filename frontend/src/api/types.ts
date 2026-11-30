@@ -660,6 +660,18 @@ export interface SupportCaseDetail {
   summary: SupportCaseSummary;
   closedReason: string | null;
   notes: { id: string; body: string; author: string; at: string }[];
+  goals: SupportGoal[];
+}
+
+export interface SupportGoal {
+  id: string;
+  goal: string;
+  targetOn: string | null;
+  status: 'OPEN' | 'MET' | 'DROPPED';
+  outcomeNote: string | null;
+  overdue: boolean;
+  by: string;
+  at: string;
 }
 
 export type SafeguardingStatus = 'REPORTED' | 'TRIAGED' | 'UNDER_REVIEW' | 'ESCALATED' | 'CLOSED';

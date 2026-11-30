@@ -7,6 +7,7 @@ import type {
   StudentListItem,
   SupportCaseDetail,
   SupportCaseSummary,
+  SupportGoal,
   SupportStatus,
 } from '../api/types';
 import { useApiSession } from '../app/session';
@@ -301,7 +302,7 @@ function CaseView({ id, onChanged }: { id: string; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   if (detail.status === 'loading') return <LoadingState label="Opening case" />;
   if (detail.status === 'error') return <ErrorState error={detail.error} onRetry={reload} />;
-  const { summary, notes, closedReason } = detail.data;
+  const { summary, notes, closedReason, goals } = detail.data;
   const closed = summary.status === 'CLOSED';
 
   async function run(fn: () => Promise<unknown>) {
@@ -340,6 +341,7 @@ function CaseView({ id, onChanged }: { id: string; onChanged: () => void }) {
           </li>
         ))}
       </ol>
+      <Goals caseId={id} goals={goals} closed={closed} onChanged={reload} />
       {closed && closedReason && <p className="notice">Closed: {closedReason}</p>}
       {error && (
         <p className="notice" role="alert">
@@ -403,5 +405,134 @@ function CaseView({ id, onChanged }: { id: string; onChanged: () => void }) {
         </>
       )}
     </div>
+  );
+}
+
+const GOAL_LABEL = { OPEN: 'Open', MET: 'Met', DROPPED: 'Dropped' } as const;
+
+/** The plan: what the case is trying to achieve. A goal is never edited; it ends once as met or dropped. */
+function Goals({
+  caseId,
+  goals,
+  closed,
+  onChanged,
+}: {
+  caseId: string;
+  goals: SupportGoal[];
+  closed: boolean;
+  onChanged: () => void;
+}) {
+  const session = useApiSession();
+  const [text, setText] = useState('');
+  const [target, setTarget] = useState('');
+  const [ending, setEnding] = useState<string | null>(null);
+  const [note, setNote] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  async function send(path: string, body: unknown) {
+    setError(null);
+    try {
+      await apiRequest(session, path, { method: 'POST', body });
+      setText('');
+      setTarget('');
+      setEnding(null);
+      setNote('');
+      onChanged();
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  return (
+    <>
+      <h3>Plan</h3>
+      {goals.length === 0 ? (
+        <p className="muted">No goals yet.</p>
+      ) : (
+        <ul className="plain-list" aria-label="Goals">
+          {goals.map((g) => (
+            <li key={g.id}>
+              <p>
+                {g.goal}{' '}
+                <StatusBadge tone={g.status === 'OPEN' ? 'info' : g.status === 'MET' ? 'success' : 'neutral'}>
+                  {GOAL_LABEL[g.status]}
+                </StatusBadge>{' '}
+                {g.targetOn && <span className="muted">by {g.targetOn}</span>}{' '}
+                {g.overdue && <StatusBadge tone="warning">Past its date</StatusBadge>}
+              </p>
+              {g.outcomeNote && <p className="muted">{g.outcomeNote}</p>}
+              {g.status === 'OPEN' && !closed && (
+                <>
+                  {ending === g.id ? (
+                    <>
+                      <Field label="How did it end?" hint="Required (5 characters or more) to drop a goal.">
+                        {(p) => (
+                          <input
+                            {...p}
+                            value={note}
+                            maxLength={500}
+                            onChange={(e) => setNote(e.target.value)}
+                          />
+                        )}
+                      </Field>
+                      <p className="form__actions">
+                        <Button
+                          onClick={() =>
+                            void send(`/api/v1/support-goals/${g.id}/end`, {
+                              status: 'MET',
+                              note: note.trim() || undefined,
+                            })
+                          }
+                        >
+                          Mark as met
+                        </Button>{' '}
+                        <Button
+                          disabled={note.trim().length < 5}
+                          onClick={() =>
+                            void send(`/api/v1/support-goals/${g.id}/end`, {
+                              status: 'DROPPED',
+                              note: note.trim(),
+                            })
+                          }
+                        >
+                          Drop this goal
+                        </Button>{' '}
+                        <Button variant="quiet" onClick={() => setEnding(null)}>
+                          Cancel
+                        </Button>
+                      </p>
+                    </>
+                  ) : (
+                    <Button variant="quiet" onClick={() => setEnding(g.id)}>{`End goal: ${g.goal}`}</Button>
+                  )}
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {!closed && (
+        <div className="form form--inline">
+          <Field label="New goal" hint="5 to 300 characters. It cannot be edited later.">
+            {(p) => <input {...p} value={text} maxLength={300} onChange={(e) => setText(e.target.value)} />}
+          </Field>
+          <Field label="Aim to reach it by" hint="Optional">
+            {(p) => <input {...p} type="date" value={target} onChange={(e) => setTarget(e.target.value)} />}
+          </Field>
+          <Button
+            disabled={text.trim().length < 5}
+            onClick={() =>
+              void send(`/api/v1/support-cases/${caseId}/goals`, {
+                goal: text.trim(),
+                targetOn: target || undefined,
+              })
+            }
+          >
+            Add goal
+          </Button>
+        </div>
+      )}
+    </>
   );
 }

@@ -117,4 +117,40 @@ class StudentSupportApiIT extends ApiITSupport {
         assertEquals(1, ownerCount("select count(*) from audit_event where action = 'support_concern.taken' and resource_id = '" + first + "'"));
         assertEquals(1, ownerCount("select count(*) from audit_event where action = 'support_concern.declined' and resource_id = '" + second + "'"));
     }
+
+    @Test
+    void aSupportPlanHasGoalsThatEndOnceAndFreezeWhenTheCaseCloses() throws Exception {
+        String vivaan = "13000000-0000-4000-8000-000000000021";
+        String caseId = JsonPath.read(mvc.perform(json(post("/api/v1/students/" + vivaan + "/support-cases"), "dev-asha",
+            "{\"category\":\"LEARNING\",\"title\":\"Reading catch-up plan\"}")).andExpect(status().isCreated())
+            .andReturn().getResponse().getContentAsString(), "$.id");
+        String goals = "/api/v1/support-cases/" + caseId + "/goals";
+        String goal = "{\"goal\":\"Read a short paragraph aloud unaided\",\"targetOn\":\"2999-01-01\"}";
+
+        // Only those who may write cases add goals; the target must be sane.
+        mvc.perform(json(post(goals), "dev-ravi", goal)).andExpect(status().isNotFound());
+        mvc.perform(json(post(goals), "dev-asha", "{\"goal\":\"abc\"}")).andExpect(status().isBadRequest());
+        mvc.perform(json(post(goals), "dev-asha", goal)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("invalid_goal"));
+        String id = JsonPath.read(mvc.perform(json(post(goals), "dev-asha", "{\"goal\":\"Read a short paragraph aloud unaided\"}"))
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.goals", hasSize(1))).andExpect(jsonPath("$.goals[0].status").value("OPEN"))
+            .andReturn().getResponse().getContentAsString(), "$.goals[0].id");
+        mvc.perform(as(get("/api/v1/support-cases/" + caseId), "dev-asha")).andExpect(jsonPath("$.goals", hasSize(1)));
+        mvc.perform(as(get("/api/v1/support-cases/" + caseId), "dev-ravi")).andExpect(status().isNotFound());
+
+        // A goal ends once; dropping needs a reason.
+        String end = "/api/v1/support-goals/" + id + "/end";
+        mvc.perform(json(post(end), "dev-ravi", "{\"status\":\"MET\"}")).andExpect(status().isNotFound());
+        mvc.perform(json(post(end), "dev-asha", "{\"status\":\"DROPPED\"}")).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("note_required"));
+        mvc.perform(json(post(end), "dev-asha", "{\"status\":\"MET\",\"note\":\"Read at assembly\"}")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.goals[0].status").value("MET")).andExpect(jsonPath("$.goals[0].outcomeNote").value("Read at assembly"));
+        mvc.perform(json(post(end), "dev-asha", "{\"status\":\"MET\"}")).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("goal_ended"));
+
+        // Once the case is closed, no new goals.
+        mvc.perform(json(post("/api/v1/support-cases/" + caseId + "/status"), "dev-asha", "{\"status\":\"CLOSED\",\"reason\":\"Caught up well\"}"))
+            .andExpect(status().isOk());
+        mvc.perform(json(post(goals), "dev-asha", "{\"goal\":\"Another aim for later\"}")).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("case_closed"));
+        assertEquals(2, ownerCount("select count(*) from audit_event where action in ('support_goal.added','support_goal.ended') and resource_id = '" + caseId + "'"));
+    }
 }

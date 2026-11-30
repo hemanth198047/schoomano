@@ -56,8 +56,24 @@ describe('StudentSupportPage', () => {
 
   it('opens a case, adds a note, and will not close without a reason', async () => {
     let status = 'OPEN';
+    let goals: unknown[] = [];
     const calls = stubFetch((url, init) => {
       if (url.includes('/academic-structure')) return { body: structure };
+      if (url.endsWith('/goals') && init.method === 'POST') {
+        goals = [
+          {
+            id: 'g1',
+            goal: 'Read aloud unaided',
+            targetOn: null,
+            status: 'OPEN',
+            outcomeNote: null,
+            overdue: false,
+            by: 'Asha',
+            at: '2026-11-02T09:00:00Z',
+          },
+        ];
+        return { body: {} };
+      }
       if (url.endsWith('/notes') && init.method === 'POST') return { body: {} };
       if (url.endsWith('/status') && init.method === 'POST') {
         status = 'CLOSED';
@@ -68,6 +84,7 @@ describe('StudentSupportPage', () => {
           body: {
             summary: summary(status),
             closedReason: status === 'CLOSED' ? 'Settled well' : null,
+            goals,
             notes: [
               {
                 id: 'n1',
@@ -87,6 +104,14 @@ describe('StudentSupportPage', () => {
     await userEvent.click(await screen.findByRole('button', { name: "Open Anaya Rao's case" }));
     expect(await screen.findByText('Parent asked for a check-in')).toBeInTheDocument();
     expect(await axeViolations(container)).toEqual([]);
+    expect(screen.getByText('No goals yet.')).toBeInTheDocument();
+    const addGoal = screen.getByRole('button', { name: 'Add goal' });
+    expect(addGoal).toBeDisabled();
+    await userEvent.type(screen.getByLabelText(/New goal/), 'Read aloud unaided');
+    await userEvent.click(addGoal);
+    expect(await screen.findByRole('button', { name: 'End goal: Read aloud unaided' })).toBeInTheDocument();
+    const goalPost = calls.find((c) => c.url.endsWith('/goals'))!;
+    expect(JSON.parse(String(goalPost.init.body))).toEqual({ goal: 'Read aloud unaided' });
     await userEvent.type(screen.getByLabelText(/Add a note/), 'Called home');
     await userEvent.click(screen.getByRole('button', { name: 'Add note' }));
     expect(calls.some((c) => c.url.endsWith('/notes') && c.init.method === 'POST')).toBe(true);

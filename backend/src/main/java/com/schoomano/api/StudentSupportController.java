@@ -63,7 +63,13 @@ public class StudentSupportController {
 
     public record NoteView(UUID id, String body, String author, OffsetDateTime at) { }
 
-    public record CaseDetail(CaseSummary summary, String closedReason, List<NoteView> notes) { }
+    public record GoalView(UUID id, String goal, LocalDate targetOn, String status, String outcomeNote, boolean overdue, String by, OffsetDateTime at) { }
+
+    public record GoalCreate(@NotBlank @Size(min = 5, max = 300) String goal, LocalDate targetOn) { }
+
+    public record GoalEnd(@NotBlank @Pattern(regexp = "^(MET|DROPPED)$") String status, @Size(max = 500) String note) { }
+
+    public record CaseDetail(CaseSummary summary, String closedReason, List<NoteView> notes, List<GoalView> goals) { }
 
     public record NoteCreate(@NotBlank @Size(min = 2, max = 4000) String body) { }
 
@@ -240,13 +246,7 @@ public class StudentSupportController {
             requireStudent(jdbc, ctx, s.studentId(), false);
             audit.write(jdbc, ctx, "support_case.viewed", "student_support_case", id.toString(), "SUCCESS", null,
                 Map.of("studentId", s.studentId().toString()));
-            String reason = jdbc.queryForObject("select closed_reason from student_support_case where id = ?", String.class, id);
-            List<NoteView> notes = jdbc.query("""
-                select n.id, n.body, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), n.created_at
-                  from support_case_note n left join person p on p.id = n.author_person_id
-                 where n.case_id = ? order by n.created_at, n.id
-                """, (rs, i) -> new NoteView(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getObject(4, OffsetDateTime.class)), id);
-            return new CaseDetail(s, reason, notes);
+            return fullDetail(jdbc, id);
         });
     }
 
@@ -290,6 +290,57 @@ public class StudentSupportController {
         });
     }
 
+    /** Adds a goal to the child's plan. A goal is never edited; it ends once, as met or dropped. */
+    @PostMapping("/support-cases/{id}/goals")
+    @ResponseStatus(HttpStatus.CREATED)
+    public CaseDetail addGoal(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody GoalCreate req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            CaseSummary s = summary(jdbc, id);
+            requireStudent(jdbc, ctx, s.studentId(), true);
+            if ("CLOSED".equals(s.status())) {
+                throw new ApiException(HttpStatus.CONFLICT, "case_closed", "This case is closed and takes no more goals.");
+            }
+            try {
+                jdbc.update("insert into support_plan_goal (tenant_id, case_id, goal, target_on, created_by) values (?, ?, ?, ?, ?)",
+                    ctx.tenant().value(), id, req.goal().trim(), req.targetOn(), ctx.actor().personId());
+            } catch (DataIntegrityViolationException e) {
+                throw ApiException.badRequest("invalid_goal", "The target date must be within the next two years, and a case has at most 10 open goals.");
+            }
+            audit.write(jdbc, ctx, "support_goal.added", "student_support_case", id.toString(), "SUCCESS", null, Map.of());
+            return fullDetail(jdbc, id);
+        });
+    }
+
+    @PostMapping("/support-goals/{goalId}/end")
+    public CaseDetail endGoal(RequestContext ctx, @PathVariable UUID goalId, @Valid @RequestBody GoalEnd req) {
+        String note = req.note() == null || req.note().isBlank() ? null : req.note().trim();
+        if ("DROPPED".equals(req.status()) && (note == null || note.length() < 5)) {
+            throw ApiException.badRequest("note_required", "Say why the goal is being dropped (at least 5 characters).");
+        }
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            List<UUID> found = jdbc.queryForList("select case_id from support_plan_goal where id = ?", UUID.class, goalId);
+            if (found.isEmpty()) {
+                throw ApiException.notFound();
+            }
+            UUID caseId = found.get(0);
+            CaseSummary s = summary(jdbc, caseId);
+            requireStudent(jdbc, ctx, s.studentId(), true);
+            try {
+                int n = jdbc.update("""
+                    update support_plan_goal set status = ?, outcome_note = ?, concluded_by = ?, concluded_at = clock_timestamp()
+                     where id = ? and status = 'OPEN'
+                    """, req.status(), note, ctx.actor().personId(), goalId);
+                if (n == 0) {
+                    throw new ApiException(HttpStatus.CONFLICT, "goal_ended", "This goal has already ended.");
+                }
+            } catch (DataIntegrityViolationException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "case_closed", "A closed case keeps its goals as they were.");
+            }
+            audit.write(jdbc, ctx, "support_goal.ended", "student_support_case", caseId.toString(), "SUCCESS", null, Map.of("status", req.status()));
+            return fullDetail(jdbc, caseId);
+        });
+    }
+
     // ---- helpers --------------------------------------------------------------------------------------------
 
     private static final String SUMMARY_SQL = """
@@ -305,6 +356,23 @@ public class StudentSupportController {
 
     private CaseSummary summary(JdbcTemplate jdbc, UUID id) {
         return jdbc.query(SUMMARY_SQL + " where c.id = ?", (rs, i) -> map(rs), id).stream().findFirst().orElseThrow(ApiException::notFound);
+    }
+
+    private CaseDetail fullDetail(JdbcTemplate jdbc, UUID id) {
+        String reason = jdbc.queryForObject("select closed_reason from student_support_case where id = ?", String.class, id);
+        List<NoteView> notes = jdbc.query("""
+            select n.id, n.body, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), n.created_at
+              from support_case_note n left join person p on p.id = n.author_person_id
+             where n.case_id = ? order by n.created_at, n.id
+            """, (rs, i) -> new NoteView(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getObject(4, OffsetDateTime.class)), id);
+        List<GoalView> goals = jdbc.query("""
+            select g.id, g.goal, g.target_on, g.status, g.outcome_note, (g.status = 'OPEN' and g.target_on is not null and g.target_on < current_date),
+                   trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), g.created_at
+              from support_plan_goal g left join person p on p.id = g.created_by
+             where g.case_id = ? order by g.created_at, g.id
+            """, (rs, i) -> new GoalView(rs.getObject(1, UUID.class), rs.getString(2), rs.getObject(3, LocalDate.class), rs.getString(4), rs.getString(5),
+                rs.getBoolean(6), rs.getString(7), rs.getObject(8, OffsetDateTime.class)), id);
+        return new CaseDetail(summary(jdbc, id), reason, notes, goals);
     }
 
     private UUID addNote(JdbcTemplate jdbc, RequestContext ctx, UUID caseId, String body) {

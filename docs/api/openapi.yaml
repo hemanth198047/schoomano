@@ -2601,6 +2601,48 @@ paths:
                         author: { type: string }
                         at: { type: string, format: date-time }
         '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/support-cases/{id}/goals:
+    post:
+      tags: [Student support]
+      summary: Add a goal to the child's support plan (STUDENT_SUPPORT_WRITE). Goals are never edited. At most 10 open per case; the target date, if given, is within two years
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [goal]
+              properties:
+                goal: { type: string, minLength: 5, maxLength: 300 }
+                targetOn: { type: string, format: date }
+      responses:
+        '201': { description: The case with its notes and goals }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: Case closed (case_closed), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/support-goals/{goalId}/end:
+    post:
+      tags: [Student support]
+      summary: End a goal as met or dropped (STUDENT_SUPPORT_WRITE). Dropping needs a reason of at least 5 characters. A goal ends once
+      parameters:
+        - { name: goalId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [MET, DROPPED] }
+                note: { type: string, maxLength: 500 }
+      responses:
+        '200': { description: The case with its notes and goals }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: Already ended (goal_ended) or case closed (case_closed), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/support-cases/{id}/notes:
     post:
       tags: [Student support]
