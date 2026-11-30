@@ -299,7 +299,7 @@ class StudentSupportApiIT extends ApiITSupport {
         mvc.perform(as(post(accept), "dev-ravi")).andExpect(status().isNotFound());
         mvc.perform(as(post(accept), "dev-sp-c2")).andExpect(status().isOk()).andExpect(jsonPath("$.referrals[0].status").value("ACCEPTED"))
             .andExpect(jsonPath("$.referrals[0].acceptedAt").isNotEmpty());
-        assertEquals(1, ownerCount("select count(*) from notice n join notice_delivery d on d.notice_id = n.id where n.kind = 'SUPPORT' and n.title = 'A referral was accepted' and d.recipient_person_id = '13000000-0000-4000-8000-000000000001'"));
+        assertEquals(1, ownerCount("select count(*) from notice n join notice_delivery d on d.notice_id = n.id where n.kind = 'SUPPORT' and n.title = 'A referral was accepted' and d.recipient_person_id = '13000000-0000-4000-8000-000000000001' and d.channel = 'IN_APP'"));
         mvc.perform(as(post(accept), "dev-sp-c2")).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("referral_answered"));
         mvc.perform(json(post("/api/v1/support-referrals/" + first + "/decline"), "dev-sp-c2", "{\"note\":\"Changed my mind\"}")).andExpect(status().isConflict());
 
@@ -315,7 +315,7 @@ class StudentSupportApiIT extends ApiITSupport {
         mvc.perform(json(post(decline), "dev-asha", "{\"note\":\"Not my area\"}")).andExpect(status().isForbidden());
         mvc.perform(json(post(decline), "dev-sp-c2", "{\"note\":\"Not my area\"}")).andExpect(status().isOk())
             .andExpect(jsonPath("$.referrals[1].status").value("DECLINED")).andExpect(jsonPath("$.referrals[1].outcomeNote").value("Not my area"));
-        assertEquals(1, ownerCount("select count(*) from notice n join notice_delivery d on d.notice_id = n.id where n.kind = 'SUPPORT' and n.title = 'A referral was declined' and d.recipient_person_id = '13000000-0000-4000-8000-000000000001'"));
+        assertEquals(1, ownerCount("select count(*) from notice n join notice_delivery d on d.notice_id = n.id where n.kind = 'SUPPORT' and n.title = 'A referral was declined' and d.recipient_person_id = '13000000-0000-4000-8000-000000000001' and d.channel = 'IN_APP'"));
         mvc.perform(as(get("/api/v1/academic-years/" + year2 + "/support-referrals?mine=true&status=ACTIVE"), "dev-sp-c2")).andExpect(jsonPath("$", hasSize(1)));
 
         // The counsellor ends the accepted one; an agency referral has no counsellor to answer it.
