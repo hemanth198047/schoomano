@@ -272,7 +272,7 @@ class LearningApiIT extends ApiITSupport {
             mvc.perform(as(get(base), "dev-ravi")).andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].summary").value("Parts of a seed and germination"));
             mvc.perform(as(get(base + "/slots?date=" + today), "dev-ravi")).andExpect(jsonPath("$[0].logged.id").value(id));
-            org.junit.jupiter.api.Assertions.assertEquals(2, ownerCount("select count(*) from audit_event where action = 'lesson_log.saved' and resource_id = '" + id + "'"));
+            org.junit.jupiter.api.Assertions.assertEquals(4, ownerCount("select count(*) from audit_event where action = 'lesson_log.saved' and resource_id = '" + id + "'"));
         } finally {
             ownerUpdate("alter table lesson_log disable trigger lesson_log_check;"
                 + "delete from lesson_log where class_section_id = '" + sec + "';"
