@@ -5,6 +5,7 @@ import com.schoomano.domain.access.Resource;
 import com.schoomano.domain.documents.UploadRules;
 import com.schoomano.domain.tenancy.ScopePath;
 import com.schoomano.platform.ApiException;
+import com.schoomano.platform.UploadedFile;
 import com.schoomano.platform.AuditWriter;
 import com.schoomano.platform.Authorizer;
 import com.schoomano.platform.RequestContext;
@@ -13,7 +14,6 @@ import com.schoomano.platform.TenantTx;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
-import java.io.IOException;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -84,11 +84,11 @@ public class StudentDocumentController {
         if (note != null && note.length() > 300) {
             throw ApiException.badRequest("note_too_long", "The note can be at most 300 characters.");
         }
-        byte[] bytes = read(file);
-        String type = UploadRules.typeOf(bytes).orElseThrow(() ->
-            ApiException.badRequest("unsupported_file", "Only PDF, PNG and JPEG files can be added."));
-        String name = UploadRules.cleanName(file.getOriginalFilename(), type);
-        String hash = UploadRules.sha256(bytes);
+        UploadedFile up = UploadedFile.accept(file);
+        byte[] bytes = up.bytes();
+        String type = up.contentType();
+        String name = up.fileName();
+        String hash = up.sha256();
         return tenantTx.run(ctx.tenant(), jdbc -> {
             require(jdbc, ctx, studentId);
             UUID id = jdbc.queryForObject("""
@@ -158,19 +158,5 @@ public class StudentDocumentController {
     private static DocumentView view(java.sql.ResultSet rs) throws java.sql.SQLException {
         return new DocumentView(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4), rs.getInt(5), rs.getString(6),
             rs.getObject(7, UUID.class), rs.getObject(8, OffsetDateTime.class));
-    }
-
-    private static byte[] read(MultipartFile file) {
-        if (file == null || file.isEmpty()) {
-            throw ApiException.badRequest("empty_file", "Choose a file to add.");
-        }
-        if (file.getSize() > UploadRules.MAX_BYTES) {
-            throw ApiException.badRequest("file_too_large", "Files up to 5 MB can be added.");
-        }
-        try {
-            return file.getBytes();
-        } catch (IOException e) {
-            throw ApiException.badRequest("unreadable_file", "The file could not be read.");
-        }
     }
 }

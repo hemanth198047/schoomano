@@ -1,6 +1,13 @@
 import { useState } from 'react';
 import { ApiError, apiBlob, apiRequest } from '../api/client';
-import type { Campus, ComplianceCampusStanding, ComplianceEvidence, ComplianceItem, Me } from '../api/types';
+import type {
+  Campus,
+  ComplianceCampusStanding,
+  ComplianceEvidence,
+  ComplianceEvidenceFile,
+  ComplianceItem,
+  Me,
+} from '../api/types';
 import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
@@ -222,6 +229,37 @@ function Detail({ me, item, onChanged }: { me: Me; item: ComplianceItem; onChang
       setError(message(e));
     }
   }
+  async function attach(evidenceId: string, file: File) {
+    setError(null);
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      await apiRequest(session, `/api/v1/compliance-items/${item.id}/evidence/${evidenceId}/files`, {
+        method: 'POST',
+        form,
+      });
+      reload();
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+  async function open(evidenceId: string, f: ComplianceEvidenceFile) {
+    setError(null);
+    try {
+      const blob = await apiBlob(
+        session,
+        `/api/v1/compliance-items/${item.id}/evidence/${evidenceId}/files/${f.id}`,
+      );
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = f.fileName;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(message(e));
+    }
+  }
   async function retire() {
     setError(null);
     try {
@@ -247,6 +285,30 @@ function Detail({ me, item, onChanged }: { me: Me; item: ComplianceItem; onChang
                 {e.reference ? `, ${e.reference}` : ''}
                 {e.validUntil ? `, valid until ${formatDay(e.validUntil)}` : ''}
                 {e.note ? `, ${e.note}` : ''} <span className="muted">recorded by {e.recordedBy}</span>
+                {e.files.map((f) => (
+                  <Button key={f.id} variant="quiet" onClick={() => void open(e.id, f)}>
+                    {`Download ${f.fileName}`}
+                  </Button>
+                ))}
+                {active && e.files.length < 5 && (
+                  <Field
+                    label={`Attach a file to the evidence of ${formatDay(e.doneOn)}`}
+                    hint="PDF, PNG or JPEG, up to 5 MB"
+                  >
+                    {(p) => (
+                      <input
+                        {...p}
+                        type="file"
+                        accept="application/pdf,image/png,image/jpeg"
+                        onChange={(ev) => {
+                          const file = ev.target.files?.[0];
+                          ev.target.value = '';
+                          if (file) void attach(e.id, file);
+                        }}
+                      />
+                    )}
+                  </Field>
+                )}
               </li>
             ))}
           </ul>

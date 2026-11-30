@@ -15,6 +15,8 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import com.schoomano.platform.CsvCells;
+import com.schoomano.platform.UploadedFile;
+import com.schoomano.domain.documents.UploadRules;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -34,8 +36,10 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 /**
  * M24 compliance register. A campus lists its obligations with an owner and a next due date; evidence is recorded
@@ -70,7 +74,10 @@ public class ComplianceController {
 
     public record EvidenceCreate(@NotNull LocalDate doneOn, @Size(min = 2, max = 200) String reference, @Size(max = 1000) String note, LocalDate validUntil) { }
 
-    public record EvidenceView(UUID id, LocalDate doneOn, String reference, String note, LocalDate validUntil, String recordedBy, OffsetDateTime recordedAt) { }
+    public record EvidenceView(UUID id, LocalDate doneOn, String reference, String note, LocalDate validUntil, String recordedBy, OffsetDateTime recordedAt,
+                           List<FileView> files) { }
+
+    public record FileView(UUID id, String fileName, String contentType, int sizeBytes) { }
 
     @PostMapping("/campuses/{campusId}/compliance-items")
     @ResponseStatus(HttpStatus.CREATED)
@@ -145,13 +152,73 @@ public class ComplianceController {
     public List<EvidenceView> evidence(RequestContext ctx, @PathVariable UUID id) {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             require(jdbc, ctx, Permission.COMPLIANCE_READ, itemCampus(jdbc, id));
+            Map<UUID, List<FileView>> files = new java.util.HashMap<>();
+            jdbc.query("""
+                select f.evidence_id, f.id, f.file_name, f.content_type, f.size_bytes
+                  from compliance_evidence_file f join compliance_evidence e on e.tenant_id = f.tenant_id and e.id = f.evidence_id
+                 where e.item_id = ? order by f.uploaded_at, f.id
+                """, (org.springframework.jdbc.core.RowCallbackHandler) rs -> {
+                    files.computeIfAbsent(rs.getObject(1, UUID.class), k -> new ArrayList<>())
+                        .add(new FileView(rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4), rs.getInt(5)));
+                }, id);
             return jdbc.query("""
                 select e.id, e.done_on, e.reference, e.note, e.valid_until,
                        trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), e.recorded_at
                   from compliance_evidence e join person p on p.tenant_id = e.tenant_id and p.id = e.recorded_by
                  where e.item_id = ? order by e.done_on desc, e.recorded_at desc
                 """, (rs, i) -> new EvidenceView(rs.getObject(1, UUID.class), rs.getObject(2, LocalDate.class), rs.getString(3), rs.getString(4),
-                    rs.getObject(5, LocalDate.class), rs.getString(6), rs.getObject(7, OffsetDateTime.class)), id);
+                    rs.getObject(5, LocalDate.class), rs.getString(6), rs.getObject(7, OffsetDateTime.class),
+                    files.getOrDefault(rs.getObject(1, UUID.class), List.of())), id);
+        });
+    }
+
+    /** Keeps a PDF, PNG or JPEG (at most 5 MB, five per item of evidence) with an item of evidence. Files are permanent. */
+    @PostMapping("/compliance-items/{id}/evidence/{evidenceId}/files")
+    @ResponseStatus(HttpStatus.CREATED)
+    public FileView attach(RequestContext ctx, @PathVariable UUID id, @PathVariable UUID evidenceId, @RequestPart("file") MultipartFile file) {
+        UploadedFile up = UploadedFile.accept(file);
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            require(jdbc, ctx, Permission.COMPLIANCE_EVIDENCE, itemCampus(jdbc, id));
+            if (jdbc.queryForObject("select count(*) from compliance_evidence where id = ? and item_id = ?", Integer.class, evidenceId, id) == 0) {
+                throw ApiException.notFound();
+            }
+            UUID fileId;
+            try {
+                fileId = jdbc.queryForObject("""
+                    insert into compliance_evidence_file (tenant_id, evidence_id, file_name, content_type, size_bytes, sha256, content, uploaded_by)
+                    values (?, ?, ?, ?, ?, ?, ?, ?) returning id
+                    """, UUID.class, ctx.tenant().value(), evidenceId, up.fileName(), up.contentType(), up.bytes().length, up.sha256(), up.bytes(),
+                    ctx.actor().personId());
+            } catch (DataIntegrityViolationException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "too_many_files", "An item of evidence can have at most 5 files.");
+            }
+            audit.write(jdbc, ctx, "compliance.file_added", "compliance_item", id.toString(), "SUCCESS", null,
+                Map.of("evidenceId", evidenceId.toString(), "fileId", fileId.toString(), "contentType", up.contentType(), "bytes", up.bytes().length));
+            return new FileView(fileId, up.fileName(), up.contentType(), up.bytes().length);
+        });
+    }
+
+    /** Downloads a kept file. Always as an attachment, and every download is recorded. */
+    @GetMapping("/compliance-items/{id}/evidence/{evidenceId}/files/{fileId}")
+    public ResponseEntity<byte[]> download(RequestContext ctx, @PathVariable UUID id, @PathVariable UUID evidenceId, @PathVariable UUID fileId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            require(jdbc, ctx, Permission.COMPLIANCE_READ, itemCampus(jdbc, id));
+            List<Map<String, Object>> rows = jdbc.queryForList("""
+                select f.file_name, f.content_type, f.content from compliance_evidence_file f
+                  join compliance_evidence e on e.tenant_id = f.tenant_id and e.id = f.evidence_id
+                 where f.id = ? and f.evidence_id = ? and e.item_id = ?
+                """, fileId, evidenceId, id);
+            if (rows.isEmpty()) {
+                throw ApiException.notFound();
+            }
+            Map<String, Object> r = rows.get(0);
+            audit.write(jdbc, ctx, "compliance.file_read", "compliance_item", id.toString(), "SUCCESS", null, Map.of("fileId", fileId.toString()));
+            return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, UploadRules.contentDisposition((String) r.get("file_name")))
+                .header("X-Content-Type-Options", "nosniff")
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .contentType(MediaType.parseMediaType((String) r.get("content_type")))
+                .body((byte[]) r.get("content"));
         });
     }
 
@@ -185,17 +252,19 @@ public class ComplianceController {
             require(jdbc, ctx, Permission.COMPLIANCE_READ, campusId);
             String campusName = jdbc.queryForObject("select name from campus where id = ?", String.class, campusId);
             StringBuilder csv = new StringBuilder(CsvCells.line(List.of("category", "item", "owner", "repeats_every_months", "next_due_on", "standing",
-                "done_on", "reference", "note", "valid_until", "recorded_by", "recorded_at")));
+                "done_on", "reference", "note", "valid_until", "recorded_by", "recorded_at", "files")));
             int rows = 0;
             for (ItemView item : items(jdbc, "i.campus_id = ?", campusId)) {
                 List<List<String>> evidence = jdbc.query("""
                     select e.done_on, e.reference, e.note, e.valid_until,
-                           trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), e.recorded_at
+                           trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), e.recorded_at,
+                           (select string_agg(f.file_name, '; ' order by f.uploaded_at, f.id) from compliance_evidence_file f where f.tenant_id = e.tenant_id and f.evidence_id = e.id)
                       from compliance_evidence e join person p on p.tenant_id = e.tenant_id and p.id = e.recorded_by
                      where e.item_id = ? order by e.done_on desc, e.recorded_at desc
                     """, (rs, i) -> List.of(str(rs.getObject(1, LocalDate.class)), nz(rs.getString(2)), nz(rs.getString(3)), str(rs.getObject(4, LocalDate.class)),
-                        nz(rs.getString(5)), rs.getObject(6, OffsetDateTime.class).atZoneSameInstant(IST).toOffsetDateTime().toString()), item.id());
-                List<List<String>> lines = evidence.isEmpty() ? List.of(List.of("", "", "", "", "", "")) : evidence;
+                        nz(rs.getString(5)), rs.getObject(6, OffsetDateTime.class).atZoneSameInstant(IST).toOffsetDateTime().toString(),
+                        nz(rs.getString(7))), item.id());
+                List<List<String>> lines = evidence.isEmpty() ? List.of(List.of("", "", "", "", "", "", "")) : evidence;
                 for (List<String> e : lines) {
                     List<String> row = new ArrayList<>(List.of(CATEGORY_LABEL.getOrDefault(item.category(), item.category()), item.title(), item.ownerName(),
                         item.repeatMonths() == null ? "" : item.repeatMonths().toString(), str(item.nextDueOn()), item.standing()));

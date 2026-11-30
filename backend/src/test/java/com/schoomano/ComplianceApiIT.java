@@ -2,6 +2,7 @@ package com.schoomano;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -9,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 /** B23: the campus compliance register: obligations, owners, evidence that moves the due date. */
@@ -132,5 +134,46 @@ class ComplianceApiIT extends ApiITSupport {
             .andExpect(jsonPath("$[?(@.campusId=='" + CAMPUS + "')]").isNotEmpty());
         mvc.perform(as(get("/api/v1/compliance/overview"), "dev-cp-g02")).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
         mvc.perform(as(get("/api/v1/compliance/overview"), "dev-meera")).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void evidenceKeepsCheckedFilesThatOnlyTheRightPeopleOpen() throws Exception {
+        staff("f13", "dev-cp-g03", "campus_admin");
+        staff("f14", "dev-cp-g04", "teacher");
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+        String items = "/api/v1/campuses/" + CAMPUS + "/compliance-items";
+        String item = JsonPath.read(create(items, "dev-cp-g03", "{\"title\":\"IT Files licence\",\"category\":\"STATUTORY\",\"ownerName\":\"Office\",\"firstDueOn\":\"" + today + "\"}"), "$.id");
+        String evidenceUrl = "/api/v1/compliance-items/" + item + "/evidence";
+        mvc.perform(json(post(evidenceUrl), "dev-cp-g03", "{\"doneOn\":\"" + today + "\",\"reference\":\"LIC-1\"}")).andExpect(status().isCreated());
+        String evidence = JsonPath.read(mvc.perform(as(get(evidenceUrl), "dev-cp-g03")).andExpect(status().isOk()).andReturn().getResponse().getContentAsString(), "$[0].id");
+        String files = evidenceUrl + "/" + evidence + "/files";
+        byte[] pdf = "%PDF-1.4 licence scan".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+
+        // Only those who may record evidence attach files; the type comes from the bytes, not the name.
+        mvc.perform(multipart(files).file(new MockMultipartFile("file", "licence.pdf", "application/pdf", pdf)).header("Authorization", dev("dev-cp-g04"))).andExpect(status().isNotFound());
+        mvc.perform(multipart(files).file(new MockMultipartFile("file", "licence.pdf", "application/pdf", pdf)).header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());
+        mvc.perform(multipart(files).file(new MockMultipartFile("file", "licence.pdf", "application/pdf", "<html>x</html>".getBytes(java.nio.charset.StandardCharsets.UTF_8))).header("Authorization", dev("dev-cp-g03")))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("unsupported_file"));
+        mvc.perform(multipart(files).file(new MockMultipartFile("file", "empty.pdf", "application/pdf", new byte[0])).header("Authorization", dev("dev-cp-g03")))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("empty_file"));
+        String fileId = JsonPath.read(mvc.perform(multipart(files).file(new MockMultipartFile("file", "../licence scan.pdf", "application/pdf", pdf)).header("Authorization", dev("dev-cp-g03")))
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.fileName").value("licence scan.pdf")).andReturn().getResponse().getContentAsString(), "$.id");
+        mvc.perform(as(get(evidenceUrl), "dev-cp-g03")).andExpect(jsonPath("$[0].files[0].fileName").value("licence scan.pdf"));
+
+        // Downloads: the right people only, always an attachment, and recorded.
+        mvc.perform(as(get(files + "/" + fileId), "dev-cp-g04")).andExpect(status().isNotFound());
+        mvc.perform(as(get(files + "/" + fileId), "dev-meera")).andExpect(status().isNotFound());
+        mvc.perform(as(get(files + "/13000000-0000-4000-8000-0000000000ff"), "dev-cp-g03")).andExpect(status().isNotFound());
+        var res = mvc.perform(as(get(files + "/" + fileId), "dev-cp-g03")).andExpect(status().isOk()).andReturn().getResponse();
+        org.junit.jupiter.api.Assertions.assertArrayEquals(pdf, res.getContentAsByteArray());
+        org.junit.jupiter.api.Assertions.assertTrue(res.getHeader("Content-Disposition").startsWith("attachment"));
+        assertEquals(1, ownerCount("select count(*) from audit_event where action = 'compliance.file_read' and resource_id = '" + item + "'"));
+
+        // Five files at most per item of evidence.
+        for (int n = 0; n < 4; n++) {
+            mvc.perform(multipart(files).file(new MockMultipartFile("file", "more" + n + ".pdf", "application/pdf", pdf)).header("Authorization", dev("dev-cp-g03"))).andExpect(status().isCreated());
+        }
+        mvc.perform(multipart(files).file(new MockMultipartFile("file", "sixth.pdf", "application/pdf", pdf)).header("Authorization", dev("dev-cp-g03")))
+            .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("too_many_files"));
     }
 }

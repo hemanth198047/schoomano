@@ -138,4 +138,33 @@ describe('CompliancePage', () => {
     await screen.findByText('Register');
     expect(screen.queryByRole('heading', { name: 'All campuses' })).not.toBeInTheDocument();
   });
+  it('attaches a file to evidence and downloads one that is kept', async () => {
+    Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:f'), revokeObjectURL: vi.fn() });
+    const evidence = {
+      id: 'e1',
+      doneOn: '2026-11-01',
+      reference: 'FS-1',
+      note: null,
+      validUntil: null,
+      recordedBy: 'Asha',
+      recordedAt: '2026-11-01T04:00:00Z',
+      files: [{ id: 'f1', fileName: 'certificate.pdf', contentType: 'application/pdf', sizeBytes: 10 }],
+    };
+    const calls = stubFetch((url, init) => {
+      if (url.endsWith('/evidence/e1/files') && init.method === 'POST') return { status: 201, body: {} };
+      if (url.endsWith('/evidence/e1/files/f1')) return { body: {} };
+      if (url.endsWith('/evidence')) return { body: [evidence] };
+      return server(url, init);
+    });
+    const user = userEvent.setup();
+    renderWithApp(<CompliancePage me={person('campus_admin')} campuses={campuses} selectedCampusId="n" />);
+    await user.click(await screen.findByRole('button', { name: /^Open / }));
+    await user.click(await screen.findByRole('button', { name: 'Download certificate.pdf' }));
+    await vi.waitFor(() => expect(calls.some((c) => c.url.endsWith('/evidence/e1/files/f1'))).toBe(true));
+    const input = screen.getByLabelText(/Attach a file to the evidence of/);
+    await user.upload(input, new File(['%PDF-1.4'], 'new.pdf', { type: 'application/pdf' }));
+    await vi.waitFor(() =>
+      expect(calls.some((c) => c.url.endsWith('/evidence/e1/files') && c.init.method === 'POST')).toBe(true),
+    );
+  });
 });

@@ -3644,6 +3644,32 @@ paths:
       responses:
         '200': { description: CSV file, content: { text/csv: { schema: { type: string } } } }
         '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/compliance-items/{id}/evidence/{evidenceId}/files:
+    post:
+      tags: [Compliance]
+      summary: Keep a PDF, PNG or JPEG (at most 5 MB, five per item of evidence) with an item of evidence (COMPLIANCE_EVIDENCE). The type is read from the bytes. Files are permanent. Audited
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: evidenceId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { multipart/form-data: { schema: { type: object, required: [file], properties: { file: { type: string, format: binary } } } } }
+      responses:
+        '201': { description: Kept }
+        '400': { description: empty_file, file_too_large, unreadable_file or unsupported_file, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: too_many_files, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/compliance-items/{id}/evidence/{evidenceId}/files/{fileId}:
+    get:
+      tags: [Compliance]
+      summary: Download a kept file as an attachment (COMPLIANCE_READ). Every download is recorded
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: evidenceId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: fileId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: The file }
+        '404': { $ref: '#/components/responses/Problem' }
   /api/v1/compliance-items/{id}/retire:
     post:
       tags: [Compliance]

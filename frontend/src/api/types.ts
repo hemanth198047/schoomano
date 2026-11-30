@@ -962,6 +962,14 @@ export interface ComplianceEvidence {
   validUntil: string | null;
   recordedBy: string;
   recordedAt: string;
+  files: ComplianceEvidenceFile[];
+}
+
+export interface ComplianceEvidenceFile {
+  id: string;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
 }
 
 export interface AnalyticsOverview {
