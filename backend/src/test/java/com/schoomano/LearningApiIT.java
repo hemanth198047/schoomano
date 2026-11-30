@@ -21,6 +21,14 @@ class LearningApiIT extends ApiITSupport {
         return b.header("Authorization", dev(who)).contentType(MediaType.APPLICATION_JSON).content(body);
     }
 
+    /** Passes when the path finds nothing, or only nulls (the server may leave a missing value out or send null). */
+    private static org.springframework.test.web.servlet.ResultMatcher noValue(String path) {
+        return result -> {
+            Object found = JsonPath.read(result.getResponse().getContentAsString(), path);
+            org.junit.jupiter.api.Assertions.assertTrue(found instanceof java.util.List<?> l && l.stream().allMatch(java.util.Objects::isNull), path + " had " + found);
+        };
+    }
+
     private static MockHttpServletRequestBuilder as(MockHttpServletRequestBuilder b, String who) {
         return b.header("Authorization", dev(who));
     }
@@ -140,7 +148,7 @@ class LearningApiIT extends ApiITSupport {
 
         // The class roster starts empty of marks; guardians cannot see or write it.
         mvc.perform(as(get(subs), "dev-ravi")).andExpect(status().isOk())
-            .andExpect(jsonPath("$[?(@.studentId=='" + anaya + "')].status", org.hamcrest.Matchers.contains(org.hamcrest.Matchers.nullValue())));
+            .andExpect(jsonPath("$[?(@.studentId=='" + anaya + "')]", hasSize(1))).andExpect(noValue("$[?(@.studentId=='" + anaya + "')].status"));
         mvc.perform(as(get(subs), "dev-meera")).andExpect(status().isNotFound());
         mvc.perform(json(put(subs + "/" + anaya), "dev-meera", "{\"status\":\"SUBMITTED\"}")).andExpect(status().isNotFound());
 
@@ -157,7 +165,7 @@ class LearningApiIT extends ApiITSupport {
         String progress = "/api/v1/students/" + anaya + "/homework-progress";
         mvc.perform(as(get(progress), "dev-meera")).andExpect(status().isOk())
             .andExpect(jsonPath("$[?(@.homeworkId=='" + hw + "')].status").value("LATE"))
-            .andExpect(jsonPath("$[?(@.homeworkId=='" + hw + "')].acknowledgedAt", org.hamcrest.Matchers.contains(org.hamcrest.Matchers.nullValue())));
+            .andExpect(noValue("$[?(@.homeworkId=='" + hw + "')].acknowledgedAt"));
         mvc.perform(as(get(progress), "dev-karan")).andExpect(status().isNotFound());
         String ack = "/api/v1/students/" + anaya + "/homework/" + hw + "/acknowledge";
         mvc.perform(as(post(ack), "dev-karan")).andExpect(status().isNotFound());
