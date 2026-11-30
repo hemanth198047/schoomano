@@ -237,6 +237,7 @@ describe('StudentSupportPage', () => {
             by: 'Asha',
             at: '2026-11-03T09:00:00Z',
             concludedAt: null,
+            acceptedAt: null,
           },
         ];
         return { body: {} };
@@ -274,6 +275,62 @@ describe('StudentSupportPage', () => {
     });
   });
 
+  it('lets the named counsellor accept a referral, or decline it with a reason', async () => {
+    let status = 'OPEN';
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.endsWith('/counsellors')) return { body: [] };
+      if (url.endsWith('/accept') && init.method === 'POST') {
+        status = 'ACCEPTED';
+        return { body: {} };
+      }
+      if (url.endsWith('/decline') && init.method === 'POST') return { body: {} };
+      if (url.includes('/support-referrals?mine=true')) return { body: [] };
+      if (url.includes('/support-concerns')) return { body: [] };
+      if (url.includes('/support-cases/c1'))
+        return {
+          body: {
+            summary: summary('OPEN'),
+            closedReason: null,
+            goals: [],
+            notes: [],
+            files: [],
+            referrals: [
+              {
+                id: 'r1',
+                kind: 'COUNSELLOR',
+                counsellorId: 'p1',
+                target: 'Chitra Counsellor',
+                reason: 'Withdrawn since the holidays',
+                status,
+                outcomeNote: null,
+                by: 'Asha',
+                at: '2026-11-03T09:00:00Z',
+                concludedAt: null,
+                acceptedAt: status === 'ACCEPTED' ? '2026-11-04T09:00:00Z' : null,
+              },
+            ],
+          },
+        };
+      if (url.includes('/support-cases')) return { body: [summary('OPEN')] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    renderWithApp(<StudentSupportPage me={counsellor} campuses={campuses} selectedCampusId="n" />);
+    await user.click(await screen.findByRole('button', { name: "Open Anaya Rao's case" }));
+    await user.click(await screen.findByRole('button', { name: 'Decline this referral' }));
+    const confirm = screen.getByRole('button', { name: 'Confirm decline' });
+    expect(confirm).toBeDisabled();
+    await user.type(screen.getByLabelText(/Why are you declining/), 'Not my campus');
+    await user.click(confirm);
+    const decline = calls.find((c) => c.url.endsWith('/decline'))!;
+    expect(JSON.parse(String(decline.init.body))).toEqual({ note: 'Not my campus' });
+    await user.click(await screen.findByRole('button', { name: 'Accept this referral' }));
+    expect(calls.some((c) => c.url.endsWith('/accept'))).toBe(true);
+    expect(await screen.findByText('Accepted')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Accept this referral' })).not.toBeInTheDocument();
+  });
+
   it('needs a reason of at least five characters to withdraw a referral', async () => {
     const calls = stubFetch((url, init) => {
       if (url.includes('/academic-structure')) return { body: structure };
@@ -300,6 +357,7 @@ describe('StudentSupportPage', () => {
                 by: 'Asha',
                 at: '2026-11-03T09:00:00Z',
                 concludedAt: null,
+                acceptedAt: null,
               },
             ],
           },

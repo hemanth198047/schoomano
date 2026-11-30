@@ -101,6 +101,7 @@ export function StudentSupportPage({
                 <Cases
                   key={structure.data.year.id}
                   yearId={structure.data.year.id}
+                  personId={me.personId}
                   counsellor={isCounsellor(me)}
                 />
               )}
@@ -112,7 +113,7 @@ export function StudentSupportPage({
   );
 }
 
-function Cases({ yearId, counsellor }: { yearId: string; counsellor: boolean }) {
+function Cases({ yearId, personId, counsellor }: { yearId: string; personId: string; counsellor: boolean }) {
   const [status, setStatus] = useState('');
   const [list, reload] = useApiResource<SupportCaseSummary[]>(
     `/api/v1/academic-years/${yearId}/support-cases${status ? `?status=${status}` : ''}`,
@@ -175,7 +176,9 @@ function Cases({ yearId, counsellor }: { yearId: string; counsellor: boolean }) 
                         : `Open ${c.studentName}'s case`}
                     </Button>
                   </p>
-                  {openId === c.id && <CaseView key={c.id} id={c.id} yearId={yearId} onChanged={reload} />}
+                  {openId === c.id && (
+                    <CaseView key={c.id} id={c.id} yearId={yearId} personId={personId} onChanged={reload} />
+                  )}
                 </li>
               ))}
             </ul>
@@ -301,7 +304,17 @@ function NewCase({ yearId, onCreated }: { yearId: string; onCreated: (id: string
   );
 }
 
-function CaseView({ id, yearId, onChanged }: { id: string; yearId: string; onChanged: () => void }) {
+function CaseView({
+  id,
+  yearId,
+  personId,
+  onChanged,
+}: {
+  id: string;
+  yearId: string;
+  personId: string;
+  onChanged: () => void;
+}) {
   const session = useApiSession();
   const [detail, reload] = useApiResource<SupportCaseDetail>(`/api/v1/support-cases/${id}`);
   const [note, setNote] = useState('');
@@ -351,7 +364,14 @@ function CaseView({ id, yearId, onChanged }: { id: string; yearId: string; onCha
         ))}
       </ol>
       <Goals caseId={id} goals={goals} closed={closed} onChanged={reload} />
-      <Referrals caseId={id} yearId={yearId} referrals={referrals} closed={closed} onChanged={reload} />
+      <Referrals
+        caseId={id}
+        yearId={yearId}
+        personId={personId}
+        referrals={referrals}
+        closed={closed}
+        onChanged={reload}
+      />
       <CaseFiles caseId={id} files={files} closed={closed} onChanged={reload} />
       {closed && closedReason && <p className="notice">Closed: {closedReason}</p>}
       {error && (

@@ -2841,7 +2841,7 @@ paths:
   /api/v1/support-referrals/{referralId}/end:
     post:
       tags: [Student support]
-      summary: End a referral as completed or withdrawn (STUDENT_SUPPORT_WRITE). Withdrawing needs a note of at least 5 characters. A referral ends once, and may be ended after the case closes
+      summary: End a referral, open or accepted, as completed or withdrawn (STUDENT_SUPPORT_WRITE). Withdrawing needs a note of at least 5 characters. A referral ends once, and may be ended after the case closes
       parameters:
         - { name: referralId, in: path, required: true, schema: { type: string, format: uuid } }
       requestBody:
@@ -2859,6 +2859,38 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { description: Already ended (referral_ended), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/support-referrals/{referralId}/accept:
+    post:
+      tags: [Student support]
+      summary: The named counsellor accepts an open referral (STUDENT_SUPPORT_WRITE). Anyone else, including an administrator, gets 403. The person who referred is sent a SUPPORT notice
+      parameters:
+        - { name: referralId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: The case with its notes, goals and referrals }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: Already answered (referral_answered), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/support-referrals/{referralId}/decline:
+    post:
+      tags: [Student support]
+      summary: The named counsellor declines an open referral, with a note of 5 to 500 characters (STUDENT_SUPPORT_WRITE). A referral that was accepted cannot be declined; the person who referred is sent a SUPPORT notice
+      parameters:
+        - { name: referralId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              properties:
+                note: { type: string, minLength: 5, maxLength: 500 }
+      responses:
+        '200': { description: The case with its notes, goals and referrals }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: Already answered (referral_answered), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/academic-years/{yearId}/counsellors:
     get:
       tags: [Student support]
@@ -2874,7 +2906,7 @@ paths:
       summary: Referrals across a year's cases, open first (STUDENT_SUPPORT_READ). With mine=true, only those addressed to the person asking, which is a counsellor's queue. Opening the list is audited
       parameters:
         - { name: yearId, in: path, required: true, schema: { type: string, format: uuid } }
-        - { name: status, in: query, required: false, schema: { type: string, enum: [OPEN, COMPLETED, WITHDRAWN] } }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [OPEN, ACCEPTED, COMPLETED, WITHDRAWN, DECLINED, ACTIVE] } }
         - { name: mine, in: query, required: false, schema: { type: boolean, default: false } }
       responses:
         '200': { description: Referrals with the child's name, case title, target, reason and status }

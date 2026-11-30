@@ -269,4 +269,60 @@ class StudentSupportApiIT extends ApiITSupport {
             .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("case_closed"));
         mvc.perform(as(get(files + "/" + fileId), "dev-asha")).andExpect(status().isOk());
     }
+
+    @Test
+    void theCounsellorAcceptsOrDeclinesAReferralAndEveryoneConcernedIsTold() throws Exception {
+        ownerUpdate("""
+            insert into person (id, tenant_id, school_ref, given_name, family_name) values ('13000000-0000-4000-8000-000000000f41', '10000000-0000-4000-8000-000000000001', 'STF-IT-f41', 'Esha', 'Counsellor')
+              on conflict (id) do nothing;
+            insert into identity (tenant_id, person_id, issuer, subject, email)
+              values ('10000000-0000-4000-8000-000000000001', '13000000-0000-4000-8000-000000000f41', 'dev', 'dev-sp-c2', 'dev-sp-c2@example.invalid') on conflict do nothing;
+            insert into role_grant (tenant_id, person_id, role_key, scope_level, scope_id, reason)
+              select '10000000-0000-4000-8000-000000000001', '13000000-0000-4000-8000-000000000f41', 'counsellor', 'CAMPUS', '12000000-0000-4000-8000-000000000002', 'it'
+               where not exists (select 1 from role_grant where person_id = '13000000-0000-4000-8000-000000000f41');
+            """);
+        String c2 = "13000000-0000-4000-8000-000000000f41";
+        String year2 = "15000000-0000-4000-8000-000000000002";
+        String caseId = JsonPath.read(mvc.perform(json(post("/api/v1/students/13000000-0000-4000-8000-000000000021/support-cases"), "dev-asha",
+            "{\"category\":\"WELLBEING\",\"title\":\"Counsellor answers\"}")).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+        String refer = "/api/v1/support-cases/" + caseId + "/referrals";
+        String body = "{\"kind\":\"COUNSELLOR\",\"counsellorId\":\"" + c2 + "\",\"reason\":\"Withdrawn and tearful in class\"}";
+
+        // Referring tells the counsellor, without naming the child.
+        String first = JsonPath.read(mvc.perform(json(post(refer), "dev-asha", body)).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.referrals[0].id");
+        assertEquals(1, ownerCount("select count(*) from notice n join notice_delivery d on d.notice_id = n.id where n.kind = 'SUPPORT' and n.title = 'A child has been referred to you' and d.recipient_person_id = '" + c2 + "' and d.channel = 'IN_APP'"));
+        assertEquals(0, ownerCount("select count(*) from notice where kind = 'SUPPORT' and body like '%Vivaan%'"));
+
+        // Only the counsellor named answers: not the person who referred, not a teacher.
+        String accept = "/api/v1/support-referrals/" + first + "/accept";
+        mvc.perform(as(post(accept), "dev-asha")).andExpect(status().isForbidden());
+        mvc.perform(as(post(accept), "dev-ravi")).andExpect(status().isNotFound());
+        mvc.perform(as(post(accept), "dev-sp-c2")).andExpect(status().isOk()).andExpect(jsonPath("$.referrals[0].status").value("ACCEPTED"))
+            .andExpect(jsonPath("$.referrals[0].acceptedAt").isNotEmpty());
+        assertEquals(1, ownerCount("select count(*) from notice n join notice_delivery d on d.notice_id = n.id where n.kind = 'SUPPORT' and n.title = 'A referral was accepted' and d.recipient_person_id = '13000000-0000-4000-8000-000000000001'"));
+        mvc.perform(as(post(accept), "dev-sp-c2")).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("referral_answered"));
+        mvc.perform(json(post("/api/v1/support-referrals/" + first + "/decline"), "dev-sp-c2", "{\"note\":\"Changed my mind\"}")).andExpect(status().isConflict());
+
+        // An accepted referral stays in the counsellor's queue until it is ended.
+        mvc.perform(as(get("/api/v1/academic-years/" + year2 + "/support-referrals?mine=true&status=ACTIVE"), "dev-sp-c2")).andExpect(status().isOk())
+            .andExpect(jsonPath("$", hasSize(1))).andExpect(jsonPath("$[0].status").value("ACCEPTED"));
+
+        // Declining needs a reason; the person who referred is told.
+        String second = JsonPath.read(mvc.perform(json(post(refer), "dev-asha", body.replace("tearful", "very tearful"))).andExpect(status().isCreated())
+            .andReturn().getResponse().getContentAsString(), "$.referrals[1].id");
+        String decline = "/api/v1/support-referrals/" + second + "/decline";
+        mvc.perform(json(post(decline), "dev-sp-c2", "{\"note\":\"no\"}")).andExpect(status().isBadRequest());
+        mvc.perform(json(post(decline), "dev-asha", "{\"note\":\"Not my area\"}")).andExpect(status().isForbidden());
+        mvc.perform(json(post(decline), "dev-sp-c2", "{\"note\":\"Not my area\"}")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.referrals[1].status").value("DECLINED")).andExpect(jsonPath("$.referrals[1].outcomeNote").value("Not my area"));
+        assertEquals(1, ownerCount("select count(*) from notice n join notice_delivery d on d.notice_id = n.id where n.kind = 'SUPPORT' and n.title = 'A referral was declined' and d.recipient_person_id = '13000000-0000-4000-8000-000000000001'"));
+        mvc.perform(as(get("/api/v1/academic-years/" + year2 + "/support-referrals?mine=true&status=ACTIVE"), "dev-sp-c2")).andExpect(jsonPath("$", hasSize(1)));
+
+        // The counsellor ends the accepted one; an agency referral has no counsellor to answer it.
+        mvc.perform(json(post("/api/v1/support-referrals/" + first + "/end"), "dev-sp-c2", "{\"status\":\"COMPLETED\",\"note\":\"Four sessions held\"}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.referrals[0].status").value("COMPLETED"));
+        String agency = JsonPath.read(mvc.perform(json(post(refer), "dev-asha", "{\"kind\":\"EXTERNAL\",\"agency\":\"Clinic\",\"reason\":\"Needs an assessment we cannot give\"}"))
+            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.referrals[2].id");
+        mvc.perform(as(post("/api/v1/support-referrals/" + agency + "/accept"), "dev-sp-c2")).andExpect(status().isForbidden());
+    }
 }

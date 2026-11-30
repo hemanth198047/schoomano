@@ -81,7 +81,9 @@ public class StudentSupportController {
     public record GoalEnd(@NotBlank @Pattern(regexp = "^(MET|DROPPED)$") String status, @Size(max = 500) String note) { }
 
     public record ReferralView(UUID id, String kind, UUID counsellorId, String target, String reason, String status, String outcomeNote,
-                               String by, OffsetDateTime at, OffsetDateTime concludedAt) { }
+                               String by, OffsetDateTime at, OffsetDateTime concludedAt, OffsetDateTime acceptedAt) { }
+
+    public record ReferralDecline(@NotBlank @Size(min = 5, max = 500) String note) { }
 
     public record ReferralCreate(@NotNull @Pattern(regexp = "^(COUNSELLOR|EXTERNAL)$") String kind, UUID counsellorId,
                                  @Size(max = 120) String agency, @NotBlank @Size(min = 10, max = 1000) String reason) { }
@@ -401,6 +403,10 @@ public class StudentSupportController {
             }
             audit.write(jdbc, ctx, "support_referral.raised", "student_support_case", id.toString(), "SUCCESS", null,
                 Map.of("referralId", referralId.toString(), "kind", req.kind()));
+            if (counsellor) {
+                tell(jdbc, studentCampus(jdbc, s.studentId()), "A child has been referred to you",
+                    "A support case has been referred to you. Open Student support to see it and to accept or decline it.", List.of(req.counsellorId()));
+            }
             return fullDetail(jdbc, id);
         });
     }
@@ -422,7 +428,7 @@ public class StudentSupportController {
             requireStudent(jdbc, ctx, s.studentId(), true);
             if (jdbc.update("""
                 update support_case_referral set status = ?, outcome_note = ?, concluded_by = ?, concluded_at = clock_timestamp()
-                 where id = ? and status = 'OPEN'
+                 where id = ? and status in ('OPEN', 'ACCEPTED')
                 """, req.status(), note, ctx.actor().personId(), referralId) == 0) {
                 throw new ApiException(HttpStatus.CONFLICT, "referral_ended", "This referral has already ended.");
             }
@@ -430,6 +436,73 @@ public class StudentSupportController {
                 Map.of("referralId", referralId.toString(), "status", req.status()));
             return fullDetail(jdbc, caseId);
         });
+    }
+
+    /** The counsellor a referral names takes it on. It stays active until it is ended. The person who made it is told. */
+    @PostMapping("/support-referrals/{referralId}/accept")
+    public CaseDetail acceptReferral(RequestContext ctx, @PathVariable UUID referralId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Map<String, Object> r = namedReferral(jdbc, ctx, referralId);
+            if (jdbc.update("""
+                update support_case_referral set status = 'ACCEPTED', accepted_by = ?, accepted_at = clock_timestamp()
+                 where id = ? and status = 'OPEN'
+                """, ctx.actor().personId(), referralId) == 0) {
+                throw new ApiException(HttpStatus.CONFLICT, "referral_answered", "This referral has already been answered or ended.");
+            }
+            UUID caseId = (UUID) r.get("case_id");
+            audit.write(jdbc, ctx, "support_referral.accepted", "student_support_case", caseId.toString(), "SUCCESS", null, Map.of("referralId", referralId.toString()));
+            tell(jdbc, studentCampus(jdbc, summary(jdbc, caseId).studentId()), "A referral was accepted",
+                "The counsellor has accepted a referral you made.", List.of((UUID) r.get("created_by")));
+            return fullDetail(jdbc, caseId);
+        });
+    }
+
+    /** The counsellor a referral names turns it down, saying why. Only before accepting. The person who made it is told. */
+    @PostMapping("/support-referrals/{referralId}/decline")
+    public CaseDetail declineReferral(RequestContext ctx, @PathVariable UUID referralId, @Valid @RequestBody ReferralDecline req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Map<String, Object> r = namedReferral(jdbc, ctx, referralId);
+            if (jdbc.update("""
+                update support_case_referral set status = 'DECLINED', outcome_note = ?, concluded_by = ?, concluded_at = clock_timestamp()
+                 where id = ? and status = 'OPEN'
+                """, req.note().trim(), ctx.actor().personId(), referralId) == 0) {
+                throw new ApiException(HttpStatus.CONFLICT, "referral_answered", "This referral has already been answered or ended.");
+            }
+            UUID caseId = (UUID) r.get("case_id");
+            audit.write(jdbc, ctx, "support_referral.declined", "student_support_case", caseId.toString(), "SUCCESS", req.note().trim(), Map.of("referralId", referralId.toString()));
+            tell(jdbc, studentCampus(jdbc, summary(jdbc, caseId).studentId()), "A referral was declined",
+                "The counsellor has declined a referral you made. Open Student support to read why.", List.of((UUID) r.get("created_by")));
+            return fullDetail(jdbc, caseId);
+        });
+    }
+
+    /** The referral, if the person asking may work on its case and is the counsellor it names. */
+    private Map<String, Object> namedReferral(JdbcTemplate jdbc, RequestContext ctx, UUID referralId) {
+        List<Map<String, Object>> found = jdbc.queryForList(
+            "select case_id, kind, counsellor_person_id, created_by from support_case_referral where id = ?", referralId);
+        if (found.isEmpty()) {
+            throw ApiException.notFound();
+        }
+        Map<String, Object> r = found.get(0);
+        requireStudent(jdbc, ctx, summary(jdbc, (UUID) r.get("case_id")).studentId(), true);
+        if (!ctx.actor().personId().equals(r.get("counsellor_person_id"))) {
+            throw ApiException.forbidden("Only the counsellor this referral names can answer it.");
+        }
+        return r;
+    }
+
+    private static UUID studentCampus(JdbcTemplate jdbc, UUID studentId) {
+        return jdbc.queryForList("select campus_id from student_enrollment where student_person_id = ? limit 1", UUID.class, studentId)
+            .stream().findFirst().orElse(null);
+    }
+
+    /** A short staff notice. It never names the child. */
+    private static void tell(JdbcTemplate jdbc, UUID campus, String title, String body, List<UUID> people) {
+        if (campus == null || people.isEmpty()) {
+            return;
+        }
+        String literal = "{" + String.join(",", people.stream().map(UUID::toString).toList()) + "}";
+        jdbc.queryForObject("select notice_tell_staff('SUPPORT', ?, ?, ?, ?::uuid[], null)", Integer.class, campus, title, body, literal);
     }
 
     /** The school's counsellors for this campus, for the referral picker. */
@@ -455,8 +528,8 @@ public class StudentSupportController {
     @GetMapping("/academic-years/{yearId}/support-referrals")
     public List<ReferralQueueItem> referrals(RequestContext ctx, @PathVariable UUID yearId, @RequestParam(required = false) String status,
                                              @RequestParam(defaultValue = "false") boolean mine) {
-        if (status != null && !status.matches("OPEN|COMPLETED|WITHDRAWN")) {
-            throw ApiException.badRequest("invalid_status", "Status must be OPEN, COMPLETED or WITHDRAWN.");
+        if (status != null && !status.matches("OPEN|ACCEPTED|COMPLETED|WITHDRAWN|DECLINED|ACTIVE")) {
+            throw ApiException.badRequest("invalid_status", "Status must be OPEN, ACCEPTED, COMPLETED, WITHDRAWN, DECLINED or ACTIVE (not yet ended).");
         }
         return tenantTx.run(ctx.tenant(), jdbc -> {
             AcademicAccess.Year year = access.loadYear(jdbc, ctx, yearId);
@@ -471,12 +544,12 @@ public class StudentSupportController {
                   join person sp on sp.id = c.student_person_id
                   left join person cp on cp.id = r.counsellor_person_id
                  where exists (select 1 from student_enrollment e where e.student_person_id = c.student_person_id and e.academic_year_id = ?)
-                   and (?::text is null or r.status = ?)
+                   and (?::text is null or r.status = ? or (? = 'ACTIVE' and r.status in ('OPEN', 'ACCEPTED')))
                    and (?::boolean = false or r.counsellor_person_id = ?)
                  order by r.status <> 'OPEN', r.created_at, r.id
                 """, (rs, i) -> new ReferralQueueItem(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getObject(3, UUID.class),
                     rs.getString(4), rs.getString(5), rs.getString(6), rs.getString(7), rs.getString(8), rs.getString(9),
-                    rs.getObject(10, OffsetDateTime.class)), yearId, status, status, mine, ctx.actor().personId());
+                    rs.getObject(10, OffsetDateTime.class)), yearId, status, status, status, mine, ctx.actor().personId());
         });
     }
 
@@ -564,13 +637,14 @@ public class StudentSupportController {
                 rs.getBoolean(6), rs.getString(7), rs.getObject(8, OffsetDateTime.class)), id);
         List<ReferralView> referrals = jdbc.query("""
             select r.id, r.kind, r.counsellor_person_id, coalesce(trim(cp.given_name || ' ' || coalesce(cp.family_name, '')), r.agency), r.reason, r.status,
-                   r.outcome_note, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), r.created_at, r.concluded_at
+                   r.outcome_note, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), r.created_at, r.concluded_at, r.accepted_at
               from support_case_referral r
               left join person cp on cp.id = r.counsellor_person_id
               left join person p on p.id = r.created_by
              where r.case_id = ? order by r.created_at, r.id
             """, (rs, i) -> new ReferralView(rs.getObject(1, UUID.class), rs.getString(2), rs.getObject(3, UUID.class), rs.getString(4), rs.getString(5),
-                rs.getString(6), rs.getString(7), rs.getString(8), rs.getObject(9, OffsetDateTime.class), rs.getObject(10, OffsetDateTime.class)), id);
+                rs.getString(6), rs.getString(7), rs.getString(8), rs.getObject(9, OffsetDateTime.class), rs.getObject(10, OffsetDateTime.class),
+                rs.getObject(11, OffsetDateTime.class)), id);
         List<CaseFileView> files = jdbc.query("""
             select f.id, f.file_name, f.content_type, f.size_bytes, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), f.uploaded_at
               from support_case_file f left join person p on p.id = f.uploaded_by

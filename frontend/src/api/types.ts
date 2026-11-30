@@ -369,7 +369,15 @@ export interface AttendanceConflict {
 
 export interface InboxItem {
   id: string;
-  kind: 'ANNOUNCEMENT' | 'ATTENDANCE' | 'SUBSTITUTION' | 'APPROVAL' | 'VISITOR' | 'SECURITY' | 'OPERATIONS';
+  kind:
+    | 'ANNOUNCEMENT'
+    | 'ATTENDANCE'
+    | 'SUBSTITUTION'
+    | 'APPROVAL'
+    | 'VISITOR'
+    | 'SECURITY'
+    | 'OPERATIONS'
+    | 'SUPPORT';
   title: string;
   body: string;
   receivedAt: string;
@@ -748,12 +756,15 @@ export interface SupportReferral {
   counsellorId: string | null;
   target: string;
   reason: string;
-  status: 'OPEN' | 'COMPLETED' | 'WITHDRAWN';
+  status: ReferralStatus;
   outcomeNote: string | null;
   by: string;
   at: string;
   concludedAt: string | null;
+  acceptedAt: string | null;
 }
+
+export type ReferralStatus = 'OPEN' | 'ACCEPTED' | 'COMPLETED' | 'WITHDRAWN' | 'DECLINED';
 
 export interface SupportCounsellor {
   id: string;
@@ -769,7 +780,7 @@ export interface SupportReferralQueueItem {
   kind: 'COUNSELLOR' | 'EXTERNAL';
   target: string;
   reason: string;
-  status: 'OPEN' | 'COMPLETED' | 'WITHDRAWN';
+  status: ReferralStatus;
   at: string;
 }
 

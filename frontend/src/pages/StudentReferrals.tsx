@@ -1,6 +1,11 @@
 import { useState } from 'react';
 import { ApiError, apiRequest } from '../api/client';
-import type { SupportCounsellor, SupportReferral, SupportReferralQueueItem } from '../api/types';
+import type {
+  ReferralStatus,
+  SupportCounsellor,
+  SupportReferral,
+  SupportReferralQueueItem,
+} from '../api/types';
 import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
@@ -8,7 +13,13 @@ import { Field } from '../components/Field';
 import { StatusBadge } from '../components/StatusBadge';
 
 const message = (e: unknown) => (e instanceof ApiError ? e.detail : 'Something went wrong. Try again.');
-const STATUS_LABEL = { OPEN: 'Open', COMPLETED: 'Completed', WITHDRAWN: 'Withdrawn' } as const;
+const STATUS_LABEL: Record<ReferralStatus, string> = {
+  OPEN: 'Waiting for the counsellor',
+  ACCEPTED: 'Accepted',
+  COMPLETED: 'Completed',
+  WITHDRAWN: 'Withdrawn',
+  DECLINED: 'Declined',
+};
 
 /** What is waiting for a counsellor: referrals addressed to the person signed in, oldest first. */
 export function MyReferrals({
@@ -19,7 +30,7 @@ export function MyReferrals({
   onOpenCase: (caseId: string) => void;
 }) {
   const [list] = useApiResource<SupportReferralQueueItem[]>(
-    `/api/v1/academic-years/${yearId}/support-referrals?mine=true&status=OPEN`,
+    `/api/v1/academic-years/${yearId}/support-referrals?mine=true&status=ACTIVE`,
   );
   if (list.status !== 'ready') return null;
   return (
@@ -34,6 +45,9 @@ export function MyReferrals({
               <p>
                 <strong>{r.studentName}</strong>: {r.caseTitle}{' '}
                 <span className="muted">{r.at.slice(0, 10)}</span>{' '}
+                <StatusBadge tone={r.status === 'OPEN' ? 'warning' : 'info'}>
+                  {STATUS_LABEL[r.status]}
+                </StatusBadge>{' '}
                 <Button variant="quiet" onClick={() => onOpenCase(r.caseId)}>
                   {`Open ${r.studentName}'s referral`}
                 </Button>
@@ -51,12 +65,14 @@ export function MyReferrals({
 export function Referrals({
   caseId,
   yearId,
+  personId,
   referrals,
   closed,
   onChanged,
 }: {
   caseId: string;
   yearId: string;
+  personId: string;
   referrals: SupportReferral[];
   closed: boolean;
   onChanged: () => void;
@@ -68,6 +84,7 @@ export function Referrals({
   const [agency, setAgency] = useState('');
   const [reason, setReason] = useState('');
   const [ending, setEnding] = useState<string | null>(null);
+  const [declining, setDeclining] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
 
@@ -107,7 +124,62 @@ export function Referrals({
               </p>
               <p>{r.reason}</p>
               {r.outcomeNote && <p className="muted">{r.outcomeNote}</p>}
-              {r.status === 'OPEN' &&
+              {r.status === 'OPEN' && r.counsellorId === personId && (
+                <>
+                  {declining === r.id ? (
+                    <>
+                      <Field
+                        label="Why are you declining?"
+                        hint="At least 5 characters. The person who referred is told."
+                      >
+                        {(p) => (
+                          <input
+                            {...p}
+                            value={note}
+                            maxLength={500}
+                            onChange={(e) => setNote(e.target.value)}
+                          />
+                        )}
+                      </Field>
+                      <p className="form__actions">
+                        <Button
+                          disabled={note.trim().length < 5}
+                          onClick={() =>
+                            void send(
+                              `/api/v1/support-referrals/${r.id}/decline`,
+                              { note: note.trim() },
+                              () => {
+                                setDeclining(null);
+                                setNote('');
+                              },
+                            )
+                          }
+                        >
+                          Confirm decline
+                        </Button>{' '}
+                        <Button variant="quiet" onClick={() => setDeclining(null)}>
+                          Cancel
+                        </Button>
+                      </p>
+                    </>
+                  ) : (
+                    <p className="form__actions">
+                      <Button
+                        variant="primary"
+                        onClick={() =>
+                          void send(`/api/v1/support-referrals/${r.id}/accept`, undefined, () => undefined)
+                        }
+                      >
+                        Accept this referral
+                      </Button>{' '}
+                      <Button variant="quiet" onClick={() => setDeclining(r.id)}>
+                        Decline this referral
+                      </Button>
+                    </p>
+                  )}
+                </>
+              )}
+              {(r.status === 'OPEN' || r.status === 'ACCEPTED') &&
                 (ending === r.id ? (
                   <>
                     <Field
