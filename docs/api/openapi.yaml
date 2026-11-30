@@ -2478,6 +2478,47 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/lesson-plans/{id}/files:
+    post:
+      tags: [Learning]
+      summary: Attach a PDF, PNG or JPEG of up to 5 MB to a plan. Only the teacher who wrote it (others get 403). The type is read from the bytes, the file passes the malware check (file_rejected if refused), and a plan has at most 5 files
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        '201': { description: The plan, with its files }
+        '400': { description: empty_file, file_too_large, unreadable_file, unsupported_file or file_rejected, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: too_many_files, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/lesson-plans/{id}/files/{fileId}:
+    get:
+      tags: [Learning]
+      summary: Download a plan's file (LEARNING_READ for the unit's grade). Always an attachment; every download is audited
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: fileId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: The file bytes, content: { application/pdf: { schema: { type: string, format: binary } }, image/png: { schema: { type: string, format: binary } }, image/jpeg: { schema: { type: string, format: binary } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [Learning]
+      summary: Take a file off a plan. The author, or whoever has CURRICULUM_MANAGE
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: fileId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: The plan, with its remaining files }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
   /api/v1/lesson-plans/{id}:
     put:
       tags: [Learning]

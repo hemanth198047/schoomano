@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { ApiError, apiRequest } from '../api/client';
-import type { LessonPlan, Me } from '../api/types';
+import { ApiError, apiBlob, apiRequest } from '../api/client';
+import type { LessonPlan, LessonPlanFile, Me } from '../api/types';
 import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
@@ -68,6 +68,43 @@ export function LessonPlans({ me, unitId, canWrite }: { me: Me; unitId: string; 
     }
   }
 
+  async function attach(plan: LessonPlan, file: File) {
+    setError(null);
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      await apiRequest(session, `/api/v1/lesson-plans/${plan.id}/files`, { method: 'POST', form });
+      reload();
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  async function download(plan: LessonPlan, f: LessonPlanFile) {
+    setError(null);
+    try {
+      const blob = await apiBlob(session, `/api/v1/lesson-plans/${plan.id}/files/${f.id}`);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = f.fileName;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  async function removeFile(plan: LessonPlan, f: LessonPlanFile) {
+    setError(null);
+    try {
+      await apiRequest(session, `/api/v1/lesson-plans/${plan.id}/files/${f.id}`, { method: 'DELETE' });
+      reload();
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
   const set = (k: keyof Draft) => (e: { target: { value: string } }) =>
     setDraft((d) => ({ ...d, [k]: e.target.value }));
 
@@ -92,6 +129,38 @@ export function LessonPlans({ me, unitId, canWrite }: { me: Me; unitId: string; 
                 <p>{p.objectives}</p>
                 {p.activities && <p>Activities: {p.activities}</p>}
                 {p.resources && <p>Resources: {p.resources}</p>}
+                {p.files.length > 0 && (
+                  <ul className="plain-list" aria-label={`Files on ${p.title}`}>
+                    {p.files.map((f) => (
+                      <li key={f.id}>
+                        <Button variant="quiet" onClick={() => void download(p, f)}>
+                          {`Download ${f.fileName}`}
+                        </Button>
+                        {p.authorId === me.personId && (
+                          <Button variant="quiet" onClick={() => void removeFile(p, f)}>
+                            {`Remove file ${f.fileName}`}
+                          </Button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {p.authorId === me.personId && p.files.length < 5 && (
+                  <Field label={`Attach a file to ${p.title}`} hint="PDF, PNG or JPEG, up to 5 MB">
+                    {(f) => (
+                      <input
+                        {...f}
+                        type="file"
+                        accept="application/pdf,image/png,image/jpeg"
+                        onChange={(ev) => {
+                          const file = ev.target.files?.[0];
+                          ev.target.value = '';
+                          if (file) void attach(p, file);
+                        }}
+                      />
+                    )}
+                  </Field>
+                )}
                 {p.authorId === me.personId && (
                   <p className="form__actions">
                     <Button

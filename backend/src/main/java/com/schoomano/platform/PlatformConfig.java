@@ -1,6 +1,7 @@
 package com.schoomano.platform;
 
 import java.time.Clock;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -11,5 +12,12 @@ public class PlatformConfig {
     @Bean
     Clock clock() {
         return Clock.systemUTC();
+    }
+
+    /** Lets every file through. A deployment with a real scanner defines its own FileScanner bean and this one steps aside. */
+    @Bean
+    @ConditionalOnMissingBean(FileScanner.class)
+    FileScanner passThroughFileScanner() {
+        return (bytes, contentType) -> java.util.Optional.empty();
     }
 }

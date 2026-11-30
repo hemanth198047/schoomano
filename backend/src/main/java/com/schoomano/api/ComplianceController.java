@@ -58,7 +58,10 @@ public class ComplianceController {
     private final AuditWriter audit;
     private final AcademicAccess access;
 
-    public ComplianceController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access) {
+    private final com.schoomano.platform.FileScanner scanner;
+
+    public ComplianceController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, com.schoomano.platform.FileScanner scanner) {
+        this.scanner = scanner;
         this.tenantTx = tenantTx;
         this.authz = authz;
         this.audit = audit;
@@ -212,7 +215,7 @@ public class ComplianceController {
     @PostMapping("/compliance-items/{id}/evidence/{evidenceId}/files")
     @ResponseStatus(HttpStatus.CREATED)
     public FileView attach(RequestContext ctx, @PathVariable UUID id, @PathVariable UUID evidenceId, @RequestPart("file") MultipartFile file) {
-        UploadedFile up = UploadedFile.accept(file);
+        UploadedFile up = UploadedFile.accept(file, scanner);
         return tenantTx.run(ctx.tenant(), jdbc -> {
             require(jdbc, ctx, Permission.COMPLIANCE_EVIDENCE, itemCampus(jdbc, id));
             if (jdbc.queryForObject("select count(*) from compliance_evidence where id = ? and item_id = ?", Integer.class, evidenceId, id) == 0) {

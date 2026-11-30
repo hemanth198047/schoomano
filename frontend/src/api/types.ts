@@ -625,6 +625,16 @@ export interface LessonPlan {
   authorId: string;
   author: string;
   updatedAt: string;
+  files: LessonPlanFile[];
+}
+
+export interface LessonPlanFile {
+  id: string;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  by: string;
+  at: string;
 }
 
 export interface LessonLogEntry {

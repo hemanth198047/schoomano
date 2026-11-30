@@ -51,7 +51,10 @@ public class StudentDocumentController {
     private final ScopeDirectory scopes;
     private final AuditWriter audit;
 
-    public StudentDocumentController(TenantTx tenantTx, Authorizer authz, ScopeDirectory scopes, AuditWriter audit) {
+    private final com.schoomano.platform.FileScanner scanner;
+
+    public StudentDocumentController(TenantTx tenantTx, Authorizer authz, ScopeDirectory scopes, AuditWriter audit, com.schoomano.platform.FileScanner scanner) {
+        this.scanner = scanner;
         this.tenantTx = tenantTx;
         this.authz = authz;
         this.scopes = scopes;
@@ -84,7 +87,7 @@ public class StudentDocumentController {
         if (note != null && note.length() > 300) {
             throw ApiException.badRequest("note_too_long", "The note can be at most 300 characters.");
         }
-        UploadedFile up = UploadedFile.accept(file);
+        UploadedFile up = UploadedFile.accept(file, scanner);
         byte[] bytes = up.bytes();
         String type = up.contentType();
         String name = up.fileName();

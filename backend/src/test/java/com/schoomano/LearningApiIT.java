@@ -3,6 +3,7 @@ package com.schoomano;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -12,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 /** B13: syllabus, coverage and homework. Works on Grade 5 A (CBSE) with Anaya's guardian (Meera) as the reader. */
@@ -215,6 +217,67 @@ class LearningApiIT extends ApiITSupport {
                 + "delete from curriculum_unit where title = 'IT Plan unit';");
         }
     }
+
+    @Test
+    void authorsAttachFilesToLessonPlansAndColleaguesDownloadThem() throws Exception {
+        String grade = ownerString("select g.id from grade_level g join programme p on p.id = g.programme_id where p.code = 'CBSE-K12' and g.code = 'G6'");
+        String eng = ownerString("select s.id from subject s join programme p on p.id = s.programme_id where p.code = 'CBSE-K12' and s.code = 'ENG'");
+        try {
+            String unitId = unit("/api/v1/grade-levels/" + grade + "/curriculum", eng, "IT Plan file unit");
+            String id = JsonPath.read(mvc.perform(json(post("/api/v1/curriculum-units/" + unitId + "/lesson-plans"), "dev-ravi",
+                "{\"title\":\"Reading aloud\",\"objectives\":\"Read a paragraph with expression\",\"periods\":2}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.files", hasSize(0))).andReturn().getResponse().getContentAsString(), "$.id");
+            String files = "/api/v1/lesson-plans/" + id + "/files";
+            byte[] pdf = "%PDF-1.4 worksheet".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+
+            // Only the author attaches; guardians see nothing; the file must be a real PDF, PNG or JPEG.
+            mvc.perform(multipart(files).file(new MockMultipartFile("file", "sheet.pdf", "application/pdf", pdf)).header("Authorization", dev("dev-sunita")))
+                .andExpect(status().isForbidden());
+            mvc.perform(multipart(files).file(new MockMultipartFile("file", "sheet.pdf", "application/pdf", pdf)).header("Authorization", dev("dev-meera")))
+                .andExpect(status().isNotFound());
+            mvc.perform(multipart(files).file(new MockMultipartFile("file", "sheet.pdf", "application/pdf", "<html>x</html>".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                .header("Authorization", dev("dev-ravi"))).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("unsupported_file"));
+            mvc.perform(multipart(files).file(new MockMultipartFile("file", "empty.pdf", "application/pdf", new byte[0])).header("Authorization", dev("dev-ravi")))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("empty_file"));
+            String fileId = JsonPath.read(mvc.perform(multipart(files).file(new MockMultipartFile("file", "../sheet", "application/pdf", pdf)).header("Authorization", dev("dev-ravi")))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.files", hasSize(1))).andExpect(jsonPath("$.files[0].fileName").value("sheet.pdf"))
+                .andExpect(jsonPath("$.files[0].contentType").value("application/pdf")).andReturn().getResponse().getContentAsString(), "$.files[0].id");
+
+            // A colleague sees the file in the list and downloads it as an attachment; a guardian cannot.
+            mvc.perform(as(get("/api/v1/curriculum-units/" + unitId + "/lesson-plans"), "dev-sunita")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].files", hasSize(1)));
+            byte[] got = mvc.perform(as(get(files + "/" + fileId), "dev-sunita")).andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Content-Disposition", org.hamcrest.Matchers.startsWith("attachment")))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("X-Content-Type-Options", "nosniff"))
+                .andReturn().getResponse().getContentAsByteArray();
+            org.junit.jupiter.api.Assertions.assertArrayEquals(pdf, got);
+            mvc.perform(as(get(files + "/" + fileId), "dev-meera")).andExpect(status().isNotFound());
+            mvc.perform(as(get(files + "/" + UUID_NONE), "dev-sunita")).andExpect(status().isNotFound());
+            org.junit.jupiter.api.Assertions.assertEquals(1, ownerCount("select count(*) from audit_event where action = 'lesson_plan.file_read' and resource_id = '" + id + "'"));
+
+            // At most five files a plan.
+            for (int i = 2; i <= 5; i++) {
+                mvc.perform(multipart(files).file(new MockMultipartFile("file", "sheet" + i + ".pdf", "application/pdf", pdf)).header("Authorization", dev("dev-ravi")))
+                    .andExpect(status().isCreated());
+            }
+            mvc.perform(multipart(files).file(new MockMultipartFile("file", "sheet6.pdf", "application/pdf", pdf)).header("Authorization", dev("dev-ravi")))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("too_many_files"));
+
+            // A colleague cannot take a file off; the author can, once.
+            mvc.perform(as(delete(files + "/" + fileId), "dev-sunita")).andExpect(status().isForbidden());
+            mvc.perform(as(delete(files + "/" + fileId), "dev-ravi")).andExpect(status().isOk()).andExpect(jsonPath("$.files", hasSize(4)));
+            mvc.perform(as(delete(files + "/" + fileId), "dev-ravi")).andExpect(status().isNotFound());
+
+            // Removing the plan removes what was attached to it.
+            mvc.perform(as(delete("/api/v1/lesson-plans/" + id), "dev-ravi")).andExpect(status().isNoContent());
+            org.junit.jupiter.api.Assertions.assertEquals(0, ownerCount("select count(*) from lesson_plan_file where plan_id = '" + id + "'"));
+        } finally {
+            ownerUpdate("delete from lesson_plan where unit_id in (select id from curriculum_unit where title = 'IT Plan file unit');"
+                + "delete from curriculum_unit where title = 'IT Plan file unit';");
+        }
+    }
+
+    private static final String UUID_NONE = "00000000-0000-4000-8000-000000000999";
 
     @Test
     void teachersLogWhatWasTaughtAgainstTheTimetable() throws Exception {

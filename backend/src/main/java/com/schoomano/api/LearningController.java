@@ -3,12 +3,15 @@ package com.schoomano.api;
 import com.schoomano.domain.access.Permission;
 import com.schoomano.domain.access.Resource;
 import com.schoomano.domain.tenancy.ScopePath;
+import com.schoomano.domain.documents.UploadRules;
 import com.schoomano.platform.ApiException;
 import com.schoomano.platform.AuditWriter;
 import com.schoomano.platform.Authorizer;
+import com.schoomano.platform.FileScanner;
 import com.schoomano.platform.RequestContext;
 import com.schoomano.platform.ScopeDirectory;
 import com.schoomano.platform.TenantTx;
+import com.schoomano.platform.UploadedFile;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Max;
@@ -22,7 +25,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -33,8 +39,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 /**
  * B13 curriculum and learning (M07, M08). Administrators keep the syllabus of each grade and subject; teachers mark
@@ -51,7 +59,10 @@ public class LearningController {
     private final AcademicAccess access;
     private final ScopeDirectory scopes;
 
-    public LearningController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, ScopeDirectory scopes) {
+    private final FileScanner scanner;
+
+    public LearningController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, ScopeDirectory scopes, FileScanner scanner) {
+        this.scanner = scanner;
         this.tenantTx = tenantTx;
         this.authz = authz;
         this.audit = audit;
@@ -247,8 +258,10 @@ public class LearningController {
                            @Size(max = 3000) String activities, @Size(max = 1000) String resources,
                            @NotNull @Min(1) @Max(20) Integer periods) { }
 
+    public record PlanFile(UUID id, String fileName, String contentType, int sizeBytes, String by, OffsetDateTime at) { }
+
     public record Plan(UUID id, UUID unitId, String title, String objectives, String activities, String resources, int periods,
-                       UUID authorId, String author, OffsetDateTime updatedAt) { }
+                       UUID authorId, String author, OffsetDateTime updatedAt, List<PlanFile> files) { }
 
     private static final String PLAN_SQL = """
         select l.id, l.unit_id, l.title, l.objectives, l.activities, l.resources, l.periods, l.author_id,
@@ -258,7 +271,25 @@ public class LearningController {
 
     private static Plan plan(java.sql.ResultSet rs) throws java.sql.SQLException {
         return new Plan(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4), rs.getString(5),
-            rs.getString(6), rs.getInt(7), rs.getObject(8, UUID.class), rs.getString(9), rs.getObject(10, OffsetDateTime.class));
+            rs.getString(6), rs.getInt(7), rs.getObject(8, UUID.class), rs.getString(9), rs.getObject(10, OffsetDateTime.class), List.of());
+    }
+
+    /** The same plans with the names of their attached files (never the bytes). */
+    private static List<Plan> withFiles(JdbcTemplate jdbc, List<Plan> plans) {
+        if (plans.isEmpty()) {
+            return plans;
+        }
+        Map<UUID, List<PlanFile>> byPlan = new java.util.HashMap<>();
+        jdbc.query("""
+            select f.plan_id, f.id, f.file_name, f.content_type, f.size_bytes, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), f.uploaded_at
+              from lesson_plan_file f left join person p on p.id = f.uploaded_by
+             where f.plan_id = any (?::uuid[]) order by f.uploaded_at, f.id
+            """, rs -> {
+                byPlan.computeIfAbsent(rs.getObject(1, UUID.class), k -> new java.util.ArrayList<>())
+                    .add(new PlanFile(rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4), rs.getInt(5), rs.getString(6), rs.getObject(7, OffsetDateTime.class)));
+            }, "{" + String.join(",", plans.stream().map(p -> p.id().toString()).toList()) + "}");
+        return plans.stream().map(p -> new Plan(p.id(), p.unitId(), p.title(), p.objectives(), p.activities(), p.resources(), p.periods(),
+            p.authorId(), p.author(), p.updatedAt(), byPlan.getOrDefault(p.id(), List.of()))).toList();
     }
 
     /** Colleagues in the campus can read each other's plans for a unit. */
@@ -266,7 +297,7 @@ public class LearningController {
     public List<Plan> plans(RequestContext ctx, @PathVariable UUID unitId) {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             requireGrade(jdbc, ctx, unitGrade(jdbc, unitId), Permission.LEARNING_READ, false);
-            return jdbc.query(PLAN_SQL + " where l.unit_id = ? order by l.created_at", (rs, i) -> plan(rs), unitId);
+            return withFiles(jdbc, jdbc.query(PLAN_SQL + " where l.unit_id = ? order by l.created_at", (rs, i) -> plan(rs), unitId));
         });
     }
 
@@ -286,7 +317,7 @@ public class LearningController {
                 throw ApiException.badRequest("invalid_plan", "A unit has at most 20 lesson plans.");
             }
             audit.write(jdbc, ctx, "lesson_plan.added", "lesson_plan", id.toString(), "SUCCESS", null, Map.of("unitId", unitId.toString()));
-            return jdbc.query(PLAN_SQL + " where l.id = ?", (rs, i) -> plan(rs), id).get(0);
+            return withFiles(jdbc, jdbc.query(PLAN_SQL + " where l.id = ?", (rs, i) -> plan(rs), id)).get(0);
         });
     }
 
@@ -302,7 +333,7 @@ public class LearningController {
             jdbc.update("update lesson_plan set title = ?, objectives = ?, activities = ?, resources = ?, periods = ? where id = ?",
                 req.title().trim(), req.objectives().trim(), blank(req.activities()), blank(req.resources()), req.periods(), id);
             audit.write(jdbc, ctx, "lesson_plan.changed", "lesson_plan", id.toString(), "SUCCESS", null, Map.of());
-            return jdbc.query(PLAN_SQL + " where l.id = ?", (rs, i) -> plan(rs), id).get(0);
+            return withFiles(jdbc, jdbc.query(PLAN_SQL + " where l.id = ?", (rs, i) -> plan(rs), id)).get(0);
         });
     }
 
@@ -321,6 +352,74 @@ public class LearningController {
             jdbc.update("delete from lesson_plan where id = ?", id);
             audit.write(jdbc, ctx, "lesson_plan.removed", "lesson_plan", id.toString(), "SUCCESS", null, Map.of());
             return null;
+        });
+    }
+
+    /** Attaches a worksheet, slides or photo to a plan. Only the plan's author; the file is checked and scanned before it is kept. */
+    @PostMapping("/lesson-plans/{id}/files")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Plan attachToPlan(RequestContext ctx, @PathVariable UUID id, @RequestPart("file") MultipartFile file) {
+        UploadedFile up = UploadedFile.accept(file, scanner);
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Plan p = jdbc.query(PLAN_SQL + " where l.id = ?", (rs, i) -> plan(rs), id).stream().findFirst().orElseThrow(ApiException::notFound);
+            requireGrade(jdbc, ctx, unitGrade(jdbc, p.unitId()), Permission.LEARNING_WRITE, true);
+            if (!p.authorId().equals(ctx.actor().personId())) {
+                throw ApiException.forbidden("Only the teacher who wrote a plan can attach files to it.");
+            }
+            UUID fileId;
+            try {
+                fileId = jdbc.queryForObject("""
+                    insert into lesson_plan_file (tenant_id, plan_id, file_name, content_type, size_bytes, sha256, content, uploaded_by)
+                    values (?, ?, ?, ?, ?, ?, ?, ?) returning id
+                    """, UUID.class, ctx.tenant().value(), id, up.fileName(), up.contentType(), up.bytes().length, up.sha256(), up.bytes(),
+                    ctx.actor().personId());
+            } catch (DataIntegrityViolationException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "too_many_files", "A lesson plan can have at most 5 files.");
+            }
+            audit.write(jdbc, ctx, "lesson_plan.file_added", "lesson_plan", id.toString(), "SUCCESS", null,
+                Map.of("fileId", fileId.toString(), "contentType", up.contentType(), "bytes", up.bytes().length));
+            return withFiles(jdbc, jdbc.query(PLAN_SQL + " where l.id = ?", (rs, i) -> plan(rs), id)).get(0);
+        });
+    }
+
+    /** Colleagues who can read the plan can download its files. Always as an attachment, and every download is recorded. */
+    @GetMapping("/lesson-plans/{id}/files/{fileId}")
+    public ResponseEntity<byte[]> planFile(RequestContext ctx, @PathVariable UUID id, @PathVariable UUID fileId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Plan p = jdbc.query(PLAN_SQL + " where l.id = ?", (rs, i) -> plan(rs), id).stream().findFirst().orElseThrow(ApiException::notFound);
+            requireGrade(jdbc, ctx, unitGrade(jdbc, p.unitId()), Permission.LEARNING_READ, false);
+            List<Map<String, Object>> rows = jdbc.queryForList(
+                "select file_name, content_type, content from lesson_plan_file where id = ? and plan_id = ?", fileId, id);
+            if (rows.isEmpty()) {
+                throw ApiException.notFound();
+            }
+            Map<String, Object> r = rows.get(0);
+            audit.write(jdbc, ctx, "lesson_plan.file_read", "lesson_plan", id.toString(), "SUCCESS", null, Map.of("fileId", fileId.toString()));
+            return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, UploadRules.contentDisposition((String) r.get("file_name")))
+                .header("X-Content-Type-Options", "nosniff")
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .contentType(MediaType.parseMediaType((String) r.get("content_type")))
+                .body((byte[]) r.get("content"));
+        });
+    }
+
+    /** The author, or whoever manages the syllabus, can take a file off a plan. */
+    @DeleteMapping("/lesson-plans/{id}/files/{fileId}")
+    public Plan removePlanFile(RequestContext ctx, @PathVariable UUID id, @PathVariable UUID fileId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Plan p = jdbc.query(PLAN_SQL + " where l.id = ?", (rs, i) -> plan(rs), id).stream().findFirst().orElseThrow(ApiException::notFound);
+            UUID grade = unitGrade(jdbc, p.unitId());
+            if (p.authorId().equals(ctx.actor().personId())) {
+                requireGrade(jdbc, ctx, grade, Permission.LEARNING_WRITE, true);
+            } else {
+                requireGrade(jdbc, ctx, grade, Permission.CURRICULUM_MANAGE, true);
+            }
+            if (jdbc.update("delete from lesson_plan_file where id = ? and plan_id = ?", fileId, id) == 0) {
+                throw ApiException.notFound();
+            }
+            audit.write(jdbc, ctx, "lesson_plan.file_removed", "lesson_plan", id.toString(), "SUCCESS", null, Map.of("fileId", fileId.toString()));
+            return withFiles(jdbc, jdbc.query(PLAN_SQL + " where l.id = ?", (rs, i) -> plan(rs), id)).get(0);
         });
     }
 

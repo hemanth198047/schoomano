@@ -1,6 +1,6 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Campus, Me } from '../api/types';
 import { axeViolations, renderWithApp, stubFetch } from '../test/render';
 import { LearningPage, canEditSyllabus, canTeach } from './LearningPage';
@@ -225,6 +225,7 @@ describe('LearningPage', () => {
         authorId: 'other',
         author: 'Sunita',
         updatedAt: '2026-11-20T09:00:00Z',
+        files: [],
       },
     ];
     const calls = stubFetch((url, init) => {
@@ -244,6 +245,7 @@ describe('LearningPage', () => {
             authorId: teacher.personId,
             author: 'Ravi',
             updatedAt: '2026-11-30T09:00:00Z',
+            files: [],
           },
         ];
         return { body: {} };
@@ -273,6 +275,74 @@ describe('LearningPage', () => {
       objectives: 'Grow a bean',
       periods: 2,
     });
+  });
+
+  it('lets the author attach and remove plan files, and lets a colleague only download them', async () => {
+    Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:f'), revokeObjectURL: vi.fn() });
+    const file = {
+      id: 'f1',
+      fileName: 'worksheet.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: 10,
+      by: 'Ravi',
+      at: '2026-11-30T09:00:00Z',
+    };
+    const plan = (id: string, authorId: string, files: unknown[]) => ({
+      id,
+      unitId: 'u1',
+      title: id === 'l1' ? 'Colleague plan' : 'My plan',
+      objectives: 'Name the parts of a seed',
+      activities: null,
+      resources: null,
+      periods: 1,
+      authorId,
+      author: 'Someone',
+      updatedAt: '2026-11-20T09:00:00Z',
+      files,
+    });
+    let mine: unknown[] = [file];
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.endsWith('/homework')) return { body: [] };
+      if (url.endsWith('/lesson-plans/l2/files') && init.method === 'POST') return { status: 201, body: {} };
+      if (url.endsWith('/lesson-plans/l2/files/f1') && init.method === 'DELETE') {
+        mine = [];
+        return { body: {} };
+      }
+      if (url.includes('/lesson-plans/l') && url.includes('/files/f1')) return { body: {} };
+      if (url.endsWith('/lesson-plans'))
+        return { body: [plan('l1', 'other', [file]), plan('l2', teacher.personId, mine)] };
+      if (url.includes('/coverage?')) return { body: coverage(false) };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    renderWithApp(<LearningPage me={teacher} campuses={campuses} selectedCampusId="n" />);
+    await user.selectOptions(await screen.findByLabelText('Class'), 's5a');
+    await user.selectOptions((await screen.findAllByLabelText('Subject'))[1]!, 'sci');
+    await user.click(await screen.findByRole('button', { name: 'Lesson plans for Plants and seeds' }));
+    expect(await screen.findByText('Colleague plan')).toBeInTheDocument();
+    // A colleague's plan: download only, no remove, no attach.
+    expect(screen.queryByLabelText('Attach a file to Colleague plan')).not.toBeInTheDocument();
+    const theirs = within(screen.getByRole('list', { name: 'Files on Colleague plan' }));
+    expect(theirs.queryByRole('button', { name: /Remove file/ })).not.toBeInTheDocument();
+    await user.click(theirs.getByRole('button', { name: 'Download worksheet.pdf' }));
+    await vi.waitFor(() => expect(calls.some((c) => c.url.endsWith('/lesson-plans/l1/files/f1'))).toBe(true));
+    // Your own plan: attach and remove.
+    await user.upload(
+      screen.getByLabelText('Attach a file to My plan'),
+      new File(['%PDF-1.4'], 'new.pdf', { type: 'application/pdf' }),
+    );
+    await vi.waitFor(() =>
+      expect(calls.some((c) => c.url.endsWith('/lesson-plans/l2/files') && c.init.method === 'POST')).toBe(
+        true,
+      ),
+    );
+    await user.click(screen.getByRole('button', { name: 'Remove file worksheet.pdf' }));
+    await vi.waitFor(() =>
+      expect(
+        calls.some((c) => c.url.endsWith('/lesson-plans/l2/files/f1') && c.init.method === 'DELETE'),
+      ).toBe(true),
+    );
   });
 
   it("shows the day's timetable and lets a teacher log what was taught", async () => {
