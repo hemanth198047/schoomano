@@ -37,6 +37,7 @@ const ROLES: [string, string, boolean][] = [
   ['front_desk', 'Front desk', true],
   ['nurse', 'Nurse', true],
   ['safeguarding_lead', 'Safeguarding lead', true],
+  ['counsellor', 'Counsellor', true],
 ];
 const roleText = (k: string) => ROLES.find(([key]) => key === k)?.[1] ?? k.replaceAll('_', ' ');
 const message = (e: unknown) => (e instanceof ApiError ? e.detail : 'Something went wrong. Try again.');

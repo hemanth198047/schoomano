@@ -83,6 +83,7 @@ jobs:
           $P -f backend/db/tests/student_support_test.sql
           $P -f backend/db/tests/support_concern_test.sql
           $P -f backend/db/tests/support_plan_goal_test.sql
+          $P -f backend/db/tests/support_referral_test.sql
           $P -f backend/db/tests/safeguarding_test.sql
           $P -f backend/db/tests/safeguarding_referral_test.sql
           $P -f backend/db/tests/safeguarding_case_team_test.sql

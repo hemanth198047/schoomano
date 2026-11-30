@@ -23,6 +23,7 @@ const roleText: Record<string, string> = {
   front_desk: 'Front desk',
   nurse: 'Nurse',
   safeguarding_lead: 'Safeguarding lead',
+  counsellor: 'Counsellor',
 };
 
 export function TodayPage({ me }: { me: Me }) {

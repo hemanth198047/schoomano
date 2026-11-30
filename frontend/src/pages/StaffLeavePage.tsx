@@ -30,6 +30,7 @@ export const canRequestLeave = (me: Me) =>
     'finance_officer',
     'nurse',
     'safeguarding_lead',
+    'counsellor',
     'transport_attendant',
     'front_desk',
   );

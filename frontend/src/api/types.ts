@@ -719,6 +719,38 @@ export interface SupportCaseDetail {
   closedReason: string | null;
   notes: { id: string; body: string; author: string; at: string }[];
   goals: SupportGoal[];
+  referrals: SupportReferral[];
+}
+
+export interface SupportReferral {
+  id: string;
+  kind: 'COUNSELLOR' | 'EXTERNAL';
+  counsellorId: string | null;
+  target: string;
+  reason: string;
+  status: 'OPEN' | 'COMPLETED' | 'WITHDRAWN';
+  outcomeNote: string | null;
+  by: string;
+  at: string;
+  concludedAt: string | null;
+}
+
+export interface SupportCounsellor {
+  id: string;
+  name: string;
+}
+
+export interface SupportReferralQueueItem {
+  id: string;
+  caseId: string;
+  studentId: string;
+  studentName: string;
+  caseTitle: string;
+  kind: 'COUNSELLOR' | 'EXTERNAL';
+  target: string;
+  reason: string;
+  status: 'OPEN' | 'COMPLETED' | 'WITHDRAWN';
+  at: string;
 }
 
 export interface SupportGoal {

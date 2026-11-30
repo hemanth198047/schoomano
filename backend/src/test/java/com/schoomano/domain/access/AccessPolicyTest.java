@@ -271,4 +271,31 @@ class AccessPolicyTest {
                     List.of(), List.of(), List.of(), Optional.empty()));
         }
     }
+
+    @Nested
+    class CounsellorRole {
+        private final Actor counsellor = staff(UUID.fromString("13000000-0000-4000-8000-000000000f40"), "counsellor", NORTH);
+
+        @Test
+        void readsAndWritesSupportCasesOnTheirOwnCampus() {
+            var supportCase = Resource.ordinary("support_case", null, northPath(), ANAYA);
+            assertTrue(policy.decide(counsellor, Permission.STUDENT_SUPPORT_READ, supportCase, NOW).allowed());
+            assertTrue(policy.decide(counsellor, Permission.STUDENT_SUPPORT_WRITE, supportCase, NOW).allowed());
+        }
+
+        @Test
+        void cannotReachSupportCasesOnAnotherCampus() {
+            var supportCase = Resource.ordinary("support_case", null, southPath(), ANAYA);
+            assertFalse(policy.decide(counsellor, Permission.STUDENT_SUPPORT_READ, supportCase, NOW).allowed());
+        }
+
+        @Test
+        void holdsNothingBeyondSupportWork() {
+            var record = Resource.ordinary("student", ANAYA, northPath(), ANAYA);
+            assertFalse(policy.decide(counsellor, Permission.FEE_READ, record, NOW).allowed());
+            assertFalse(policy.decide(counsellor, Permission.HEALTH_RECORD_READ, record, NOW).allowed());
+            assertFalse(policy.decide(counsellor, Permission.SAFEGUARDING_CASE_READ, record, NOW).allowed());
+            assertFalse(policy.decide(counsellor, Permission.ATTENDANCE_READ, record, NOW).allowed());
+        }
+    }
 }

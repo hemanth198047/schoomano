@@ -18,10 +18,13 @@ import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
 import { ConcernInbox, RaiseConcern } from './StudentConcerns';
+import { MyReferrals, Referrals } from './StudentReferrals';
 
-/** Only the principal and administrators hold student-support access; the server decides, this just hides the screen. */
+/** Only the principal, administrators and counsellors hold student-support access; the server decides, this just hides the screen. */
 export const canSeeStudentSupport = (me: Me) =>
-  me.roles.some((r) => ['principal', 'campus_admin', 'group_admin'].includes(r.roleKey));
+  me.roles.some((r) => ['principal', 'campus_admin', 'group_admin', 'counsellor'].includes(r.roleKey));
+
+const isCounsellor = (me: Me) => me.roles.some((r) => r.roleKey === 'counsellor');
 
 /** Teachers may tell the school about a worry, but cannot read any case. */
 const canRaiseConcern = (me: Me) => me.roles.some((r) => r.roleKey === 'teacher');
@@ -94,7 +97,11 @@ export function StudentSupportPage({
             <>
               {canRaiseConcern(me) && <RaiseConcern yearId={structure.data.year.id} />}
               {canSeeStudentSupport(me) && (
-                <Cases key={structure.data.year.id} yearId={structure.data.year.id} />
+                <Cases
+                  key={structure.data.year.id}
+                  yearId={structure.data.year.id}
+                  counsellor={isCounsellor(me)}
+                />
               )}
             </>
           )}
@@ -104,7 +111,7 @@ export function StudentSupportPage({
   );
 }
 
-function Cases({ yearId }: { yearId: string }) {
+function Cases({ yearId, counsellor }: { yearId: string; counsellor: boolean }) {
   const [status, setStatus] = useState('');
   const [list, reload] = useApiResource<SupportCaseSummary[]>(
     `/api/v1/academic-years/${yearId}/support-cases${status ? `?status=${status}` : ''}`,
@@ -112,6 +119,7 @@ function Cases({ yearId }: { yearId: string }) {
   const [openId, setOpenId] = useState<string | null>(null);
   return (
     <>
+      {counsellor && <MyReferrals yearId={yearId} onOpenCase={setOpenId} />}
       <ConcernInbox
         yearId={yearId}
         onTaken={(id) => {
@@ -166,7 +174,7 @@ function Cases({ yearId }: { yearId: string }) {
                         : `Open ${c.studentName}'s case`}
                     </Button>
                   </p>
-                  {openId === c.id && <CaseView key={c.id} id={c.id} onChanged={reload} />}
+                  {openId === c.id && <CaseView key={c.id} id={c.id} yearId={yearId} onChanged={reload} />}
                 </li>
               ))}
             </ul>
@@ -292,7 +300,7 @@ function NewCase({ yearId, onCreated }: { yearId: string; onCreated: (id: string
   );
 }
 
-function CaseView({ id, onChanged }: { id: string; onChanged: () => void }) {
+function CaseView({ id, yearId, onChanged }: { id: string; yearId: string; onChanged: () => void }) {
   const session = useApiSession();
   const [detail, reload] = useApiResource<SupportCaseDetail>(`/api/v1/support-cases/${id}`);
   const [note, setNote] = useState('');
@@ -302,7 +310,7 @@ function CaseView({ id, onChanged }: { id: string; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   if (detail.status === 'loading') return <LoadingState label="Opening case" />;
   if (detail.status === 'error') return <ErrorState error={detail.error} onRetry={reload} />;
-  const { summary, notes, closedReason, goals } = detail.data;
+  const { summary, notes, closedReason, goals, referrals } = detail.data;
   const closed = summary.status === 'CLOSED';
 
   async function run(fn: () => Promise<unknown>) {
@@ -342,6 +350,7 @@ function CaseView({ id, onChanged }: { id: string; onChanged: () => void }) {
         ))}
       </ol>
       <Goals caseId={id} goals={goals} closed={closed} onChanged={reload} />
+      <Referrals caseId={id} yearId={yearId} referrals={referrals} closed={closed} onChanged={reload} />
       {closed && closedReason && <p className="notice">Closed: {closedReason}</p>}
       {error && (
         <p className="notice" role="alert">

@@ -69,7 +69,20 @@ public class StudentSupportController {
 
     public record GoalEnd(@NotBlank @Pattern(regexp = "^(MET|DROPPED)$") String status, @Size(max = 500) String note) { }
 
-    public record CaseDetail(CaseSummary summary, String closedReason, List<NoteView> notes, List<GoalView> goals) { }
+    public record ReferralView(UUID id, String kind, UUID counsellorId, String target, String reason, String status, String outcomeNote,
+                               String by, OffsetDateTime at, OffsetDateTime concludedAt) { }
+
+    public record ReferralCreate(@NotNull @Pattern(regexp = "^(COUNSELLOR|EXTERNAL)$") String kind, UUID counsellorId,
+                                 @Size(max = 120) String agency, @NotBlank @Size(min = 10, max = 1000) String reason) { }
+
+    public record ReferralEnd(@NotBlank @Pattern(regexp = "^(COMPLETED|WITHDRAWN)$") String status, @Size(max = 500) String note) { }
+
+    public record CounsellorView(UUID id, String name) { }
+
+    public record ReferralQueueItem(UUID id, UUID caseId, UUID studentId, String studentName, String caseTitle, String kind, String target,
+                                    String reason, String status, OffsetDateTime at) { }
+
+    public record CaseDetail(CaseSummary summary, String closedReason, List<NoteView> notes, List<GoalView> goals, List<ReferralView> referrals) { }
 
     public record NoteCreate(@NotBlank @Size(min = 2, max = 4000) String body) { }
 
@@ -341,6 +354,118 @@ public class StudentSupportController {
         });
     }
 
+    // ---- referrals from a case ----------------------------------------------------------------------------------
+
+    /** Refers the child on, to a school counsellor or to an outside agency. A referral is kept as written and ends once. */
+    @PostMapping("/support-cases/{id}/referrals")
+    @ResponseStatus(HttpStatus.CREATED)
+    public CaseDetail refer(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody ReferralCreate req) {
+        boolean counsellor = "COUNSELLOR".equals(req.kind());
+        String agency = req.agency() == null || req.agency().isBlank() ? null : req.agency().trim();
+        if (counsellor && (req.counsellorId() == null || agency != null)) {
+            throw ApiException.badRequest("invalid_referral", "Pick the counsellor, and leave the agency empty.");
+        }
+        if (!counsellor && (agency == null || agency.length() < 2 || req.counsellorId() != null)) {
+            throw ApiException.badRequest("invalid_referral", "Name the agency (at least 2 characters), and leave the counsellor empty.");
+        }
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            CaseSummary s = summary(jdbc, id);
+            requireStudent(jdbc, ctx, s.studentId(), true);
+            if ("CLOSED".equals(s.status())) {
+                throw new ApiException(HttpStatus.CONFLICT, "case_closed", "This case is closed and takes no more referrals.");
+            }
+            UUID referralId;
+            try {
+                referralId = jdbc.queryForObject("""
+                    insert into support_case_referral (tenant_id, case_id, kind, counsellor_person_id, agency, reason, created_by)
+                    values (?, ?, ?, ?, ?, ?, ?) returning id
+                    """, UUID.class, ctx.tenant().value(), id, req.kind(), counsellor ? req.counsellorId() : null, agency, req.reason().trim(),
+                    ctx.actor().personId());
+            } catch (DataIntegrityViolationException e) {
+                throw ApiException.badRequest("invalid_referral",
+                    "The person must currently be a school counsellor, and a case has at most 5 open referrals.");
+            }
+            audit.write(jdbc, ctx, "support_referral.raised", "student_support_case", id.toString(), "SUCCESS", null,
+                Map.of("referralId", referralId.toString(), "kind", req.kind()));
+            return fullDetail(jdbc, id);
+        });
+    }
+
+    /** Ends a referral once: completed (an outcome note is optional) or withdrawn (say why). Still possible after the case closes. */
+    @PostMapping("/support-referrals/{referralId}/end")
+    public CaseDetail endReferral(RequestContext ctx, @PathVariable UUID referralId, @Valid @RequestBody ReferralEnd req) {
+        String note = req.note() == null || req.note().isBlank() ? null : req.note().trim();
+        if ("WITHDRAWN".equals(req.status()) && (note == null || note.length() < 5)) {
+            throw ApiException.badRequest("note_required", "Say why the referral is being withdrawn (at least 5 characters).");
+        }
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            List<UUID> found = jdbc.queryForList("select case_id from support_case_referral where id = ?", UUID.class, referralId);
+            if (found.isEmpty()) {
+                throw ApiException.notFound();
+            }
+            UUID caseId = found.get(0);
+            CaseSummary s = summary(jdbc, caseId);
+            requireStudent(jdbc, ctx, s.studentId(), true);
+            if (jdbc.update("""
+                update support_case_referral set status = ?, outcome_note = ?, concluded_by = ?, concluded_at = clock_timestamp()
+                 where id = ? and status = 'OPEN'
+                """, req.status(), note, ctx.actor().personId(), referralId) == 0) {
+                throw new ApiException(HttpStatus.CONFLICT, "referral_ended", "This referral has already ended.");
+            }
+            audit.write(jdbc, ctx, "support_referral.ended", "student_support_case", caseId.toString(), "SUCCESS", null,
+                Map.of("referralId", referralId.toString(), "status", req.status()));
+            return fullDetail(jdbc, caseId);
+        });
+    }
+
+    /** The school's counsellors for this campus, for the referral picker. */
+    @GetMapping("/academic-years/{yearId}/counsellors")
+    public List<CounsellorView> counsellors(RequestContext ctx, @PathVariable UUID yearId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            AcademicAccess.Year year = access.loadYear(jdbc, ctx, yearId);
+            ScopePath campus = access.campusPath(jdbc, ctx, year.campusId());
+            authz.requireOrNotFound(jdbc, ctx, Permission.STUDENT_SUPPORT_READ, Resource.ordinary("support_case", null, campus, null));
+            return jdbc.query("""
+                select p.id, trim(p.given_name || ' ' || coalesce(p.family_name, ''))
+                  from person p
+                 where p.status = 'ACTIVE' and exists (
+                         select 1 from role_grant g
+                          where g.person_id = p.id and g.role_key = 'counsellor' and g.valid_from <= now() and (g.valid_to is null or g.valid_to > now())
+                            and (g.scope_level = 'GROUP' or (g.scope_level = 'CAMPUS' and g.scope_id = ?)))
+                 order by 2, 1
+                """, (rs, i) -> new CounsellorView(rs.getObject(1, UUID.class), rs.getString(2)), year.campusId());
+        });
+    }
+
+    /** Referrals across a year's cases, open ones first. With mine=true, only those addressed to the person asking (the counsellor's queue). */
+    @GetMapping("/academic-years/{yearId}/support-referrals")
+    public List<ReferralQueueItem> referrals(RequestContext ctx, @PathVariable UUID yearId, @RequestParam(required = false) String status,
+                                             @RequestParam(defaultValue = "false") boolean mine) {
+        if (status != null && !status.matches("OPEN|COMPLETED|WITHDRAWN")) {
+            throw ApiException.badRequest("invalid_status", "Status must be OPEN, COMPLETED or WITHDRAWN.");
+        }
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            AcademicAccess.Year year = access.loadYear(jdbc, ctx, yearId);
+            ScopePath campus = access.campusPath(jdbc, ctx, year.campusId());
+            authz.requireOrNotFound(jdbc, ctx, Permission.STUDENT_SUPPORT_READ, Resource.ordinary("support_case", null, campus, null));
+            audit.write(jdbc, ctx, "support_referral.listed", "academic_year", yearId.toString(), "SUCCESS", null, Map.of());
+            return jdbc.query("""
+                select r.id, r.case_id, c.student_person_id, trim(sp.given_name || ' ' || coalesce(sp.family_name, '')), c.title, r.kind,
+                       coalesce(trim(cp.given_name || ' ' || coalesce(cp.family_name, '')), r.agency), r.reason, r.status, r.created_at
+                  from support_case_referral r
+                  join student_support_case c on c.id = r.case_id
+                  join person sp on sp.id = c.student_person_id
+                  left join person cp on cp.id = r.counsellor_person_id
+                 where exists (select 1 from student_enrollment e where e.student_person_id = c.student_person_id and e.academic_year_id = ?)
+                   and (?::text is null or r.status = ?)
+                   and (?::boolean = false or r.counsellor_person_id = ?)
+                 order by r.status <> 'OPEN', r.created_at, r.id
+                """, (rs, i) -> new ReferralQueueItem(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getObject(3, UUID.class),
+                    rs.getString(4), rs.getString(5), rs.getString(6), rs.getString(7), rs.getString(8), rs.getString(9),
+                    rs.getObject(10, OffsetDateTime.class)), yearId, status, status, mine, ctx.actor().personId());
+        });
+    }
+
     // ---- helpers --------------------------------------------------------------------------------------------
 
     private static final String SUMMARY_SQL = """
@@ -372,7 +497,16 @@ public class StudentSupportController {
              where g.case_id = ? order by g.created_at, g.id
             """, (rs, i) -> new GoalView(rs.getObject(1, UUID.class), rs.getString(2), rs.getObject(3, LocalDate.class), rs.getString(4), rs.getString(5),
                 rs.getBoolean(6), rs.getString(7), rs.getObject(8, OffsetDateTime.class)), id);
-        return new CaseDetail(summary(jdbc, id), reason, notes, goals);
+        List<ReferralView> referrals = jdbc.query("""
+            select r.id, r.kind, r.counsellor_person_id, coalesce(trim(cp.given_name || ' ' || coalesce(cp.family_name, '')), r.agency), r.reason, r.status,
+                   r.outcome_note, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), r.created_at, r.concluded_at
+              from support_case_referral r
+              left join person cp on cp.id = r.counsellor_person_id
+              left join person p on p.id = r.created_by
+             where r.case_id = ? order by r.created_at, r.id
+            """, (rs, i) -> new ReferralView(rs.getObject(1, UUID.class), rs.getString(2), rs.getObject(3, UUID.class), rs.getString(4), rs.getString(5),
+                rs.getString(6), rs.getString(7), rs.getString(8), rs.getObject(9, OffsetDateTime.class), rs.getObject(10, OffsetDateTime.class)), id);
+        return new CaseDetail(summary(jdbc, id), reason, notes, goals, referrals);
     }
 
     private UUID addNote(JdbcTemplate jdbc, RequestContext ctx, UUID caseId, String body) {

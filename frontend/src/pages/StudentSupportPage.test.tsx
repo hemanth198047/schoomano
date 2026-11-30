@@ -21,6 +21,10 @@ const clerk: Me = {
   ...admin,
   roles: [{ roleKey: 'finance_officer', scopeLevel: 'CAMPUS', scopeId: 'n', scopeName: 'N' }],
 };
+const counsellor: Me = {
+  ...admin,
+  roles: [{ roleKey: 'counsellor', scopeLevel: 'CAMPUS', scopeId: 'n', scopeName: 'N' }],
+};
 const campuses: Campus[] = [
   { id: 'n', code: 'N', name: 'North Campus', timeZone: 'Asia/Kolkata', status: 'ACTIVE', legalEntity: 'X' },
 ];
@@ -48,6 +52,7 @@ describe('StudentSupportPage', () => {
   it('limits the screen to the principal and administrators', async () => {
     expect(canSeeStudentSupport(admin)).toBe(true);
     expect(canSeeStudentSupport(teacher)).toBe(false);
+    expect(canSeeStudentSupport(counsellor)).toBe(true);
     stubFetch(() => ({ body: structure }));
     renderWithApp(<StudentSupportPage me={clerk} campuses={campuses} selectedCampusId="n" />);
     expect(await screen.findByText('Not available')).toBeInTheDocument();
@@ -85,6 +90,7 @@ describe('StudentSupportPage', () => {
             summary: summary(status),
             closedReason: status === 'CLOSED' ? 'Settled well' : null,
             goals,
+            referrals: [],
             notes: [
               {
                 id: 'n1',
@@ -192,5 +198,122 @@ describe('StudentSupportPage', () => {
     expect(await screen.findByText('No concerns waiting')).toBeInTheDocument();
     const post = calls.find((c) => c.url.endsWith('/decline'))!;
     expect(JSON.parse(String(post.init.body))).toEqual({ note: 'Already known' });
+  });
+
+  it('shows a counsellor what is referred to them, and lets a referral be added to a case', async () => {
+    let referrals: unknown[] = [];
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/support-referrals?mine=true')) {
+        return {
+          body: [
+            {
+              id: 'r0',
+              caseId: 'c1',
+              studentId: 'st1',
+              studentName: 'Anaya Rao',
+              caseTitle: 'Settling in',
+              kind: 'COUNSELLOR',
+              target: 'Chitra Counsellor',
+              reason: 'Withdrawn since the holidays',
+              status: 'OPEN',
+              at: '2026-11-02T09:00:00Z',
+            },
+          ],
+        };
+      }
+      if (url.endsWith('/counsellors')) return { body: [{ id: 'c9', name: 'Chitra Counsellor' }] };
+      if (url.endsWith('/referrals') && init.method === 'POST') {
+        referrals = [
+          {
+            id: 'r1',
+            kind: 'COUNSELLOR',
+            counsellorId: 'c9',
+            target: 'Chitra Counsellor',
+            reason: 'Withdrawn and tearful in class',
+            status: 'OPEN',
+            outcomeNote: null,
+            by: 'Asha',
+            at: '2026-11-03T09:00:00Z',
+            concludedAt: null,
+          },
+        ];
+        return { body: {} };
+      }
+      if (url.includes('/support-concerns')) return { body: [] };
+      if (url.includes('/support-cases/c1'))
+        return {
+          body: { summary: summary('OPEN'), closedReason: null, goals: [], notes: [], referrals },
+        };
+      if (url.includes('/support-cases')) return { body: [summary('OPEN')] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    const { container } = renderWithApp(
+      <StudentSupportPage me={counsellor} campuses={campuses} selectedCampusId="n" />,
+    );
+    expect(await screen.findByText('Referred to you')).toBeInTheDocument();
+    expect(screen.getByText('Withdrawn since the holidays')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: "Open Anaya Rao's referral" }));
+    expect(await screen.findByText('No referrals yet.')).toBeInTheDocument();
+    expect(await axeViolations(container)).toEqual([]);
+    const add = screen.getByRole('button', { name: 'Add referral' });
+    expect(add).toBeDisabled();
+    await user.selectOptions(await screen.findByLabelText(/^Counsellor/), 'c9');
+    await user.type(screen.getByLabelText(/Why the referral/), 'Withdrawn and tearful in class');
+    await user.click(add);
+    expect(
+      await screen.findByRole('button', { name: 'End referral to Chitra Counsellor' }),
+    ).toBeInTheDocument();
+    const post = calls.find((c) => c.url.endsWith('/referrals'))!;
+    expect(JSON.parse(String(post.init.body))).toEqual({
+      kind: 'COUNSELLOR',
+      counsellorId: 'c9',
+      reason: 'Withdrawn and tearful in class',
+    });
+  });
+
+  it('needs a reason of at least five characters to withdraw a referral', async () => {
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.endsWith('/counsellors')) return { body: [] };
+      if (url.endsWith('/end') && init.method === 'POST') return { body: {} };
+      if (url.includes('/support-concerns')) return { body: [] };
+      if (url.includes('/support-cases/c1'))
+        return {
+          body: {
+            summary: summary('OPEN'),
+            closedReason: null,
+            goals: [],
+            notes: [],
+            referrals: [
+              {
+                id: 'r1',
+                kind: 'EXTERNAL',
+                counsellorId: null,
+                target: 'Child guidance clinic',
+                reason: 'Needs an assessment we cannot give',
+                status: 'OPEN',
+                outcomeNote: null,
+                by: 'Asha',
+                at: '2026-11-03T09:00:00Z',
+                concludedAt: null,
+              },
+            ],
+          },
+        };
+      if (url.includes('/support-cases')) return { body: [summary('OPEN')] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    renderWithApp(<StudentSupportPage me={admin} campuses={campuses} selectedCampusId="n" />);
+    await user.click(await screen.findByRole('button', { name: "Open Anaya Rao's case" }));
+    await user.click(await screen.findByRole('button', { name: 'End referral to Child guidance clinic' }));
+    const withdraw = screen.getByRole('button', { name: 'Withdraw this referral' });
+    expect(withdraw).toBeDisabled();
+    await user.type(screen.getByLabelText(/How did it end/), 'No longer needed');
+    await user.click(withdraw);
+    const post = calls.find((c) => c.url.endsWith('/end'))!;
+    expect(JSON.parse(String(post.init.body))).toEqual({ status: 'WITHDRAWN', note: 'No longer needed' });
   });
 });

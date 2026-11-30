@@ -45,7 +45,7 @@ public class StaffController {
     private static final Set<String> NOT_FOR_PEOPLE = Set.of("integration_reader");
 
     /** Roles that always belong to one campus. */
-    private static final Set<String> CAMPUS_ONLY = Set.of("teacher", "nurse", "front_desk", "principal", "campus_admin", "safeguarding_lead");
+    private static final Set<String> CAMPUS_ONLY = Set.of("teacher", "nurse", "front_desk", "principal", "campus_admin", "safeguarding_lead", "counsellor");
 
     private final TenantTx tenantTx;
     private final Authorizer authz;

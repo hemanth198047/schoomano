@@ -153,4 +153,78 @@ class StudentSupportApiIT extends ApiITSupport {
             .andExpect(jsonPath("$.code").value("case_closed"));
         assertEquals(2, ownerCount("select count(*) from audit_event where action in ('support_goal.added','support_goal.ended') and resource_id = '" + caseId + "'"));
     }
+
+    @Test
+    void casesAreReferredToCounsellorsOrAgenciesAndEachReferralEndsOnce() throws Exception {
+        ownerUpdate("""
+            insert into person (id, tenant_id, school_ref, given_name, family_name) values ('13000000-0000-4000-8000-000000000f40', '10000000-0000-4000-8000-000000000001', 'STF-IT-f40', 'Chitra', 'Counsellor')
+              on conflict (id) do nothing;
+            insert into identity (tenant_id, person_id, issuer, subject, email)
+              values ('10000000-0000-4000-8000-000000000001', '13000000-0000-4000-8000-000000000f40', 'dev', 'dev-sp-c1', 'dev-sp-c1@example.invalid') on conflict do nothing;
+            insert into role_grant (tenant_id, person_id, role_key, scope_level, scope_id, reason)
+              select '10000000-0000-4000-8000-000000000001', '13000000-0000-4000-8000-000000000f40', 'counsellor', 'CAMPUS', '12000000-0000-4000-8000-000000000001', 'it'
+               where not exists (select 1 from role_grant where person_id = '13000000-0000-4000-8000-000000000f40');
+            """);
+        String counsellor = "13000000-0000-4000-8000-000000000f40";
+        String year1 = "15000000-0000-4000-8000-000000000001";
+        String caseId = JsonPath.read(mvc.perform(json(post("/api/v1/students/13000000-0000-4000-8000-000000000020/support-cases"), "dev-asha",
+            "{\"category\":\"WELLBEING\",\"title\":\"Withdrawn since the holidays\"}")).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+        String refer = "/api/v1/support-cases/" + caseId + "/referrals";
+        String toCounsellor = "{\"kind\":\"COUNSELLOR\",\"counsellorId\":\"" + counsellor + "\",\"reason\":\"Withdrawn and tearful in class\"}";
+
+        // The picker lists this campus's counsellors, to those who can see cases. A teacher sees nothing of this.
+        mvc.perform(as(get("/api/v1/academic-years/" + year1 + "/counsellors"), "dev-asha")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[?(@.id=='" + counsellor + "')].name").value("Chitra Counsellor"));
+        mvc.perform(as(get("/api/v1/academic-years/" + year1 + "/counsellors"), "dev-ravi")).andExpect(status().isNotFound());
+
+        // Only those who may write cases refer; the shape must be right, and the person must be a counsellor.
+        mvc.perform(json(post(refer), "dev-ravi", toCounsellor)).andExpect(status().isNotFound());
+        mvc.perform(json(post(refer), "dev-asha", "{\"kind\":\"COUNSELLOR\",\"reason\":\"No counsellor was picked here\"}")).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("invalid_referral"));
+        mvc.perform(json(post(refer), "dev-asha", "{\"kind\":\"EXTERNAL\",\"reason\":\"No agency was named here\"}")).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("invalid_referral"));
+        mvc.perform(json(post(refer), "dev-asha", "{\"kind\":\"COUNSELLOR\",\"counsellorId\":\"13000000-0000-4000-8000-000000000002\",\"reason\":\"Ravi is a teacher, not a counsellor\"}"))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("invalid_referral"));
+        mvc.perform(json(post(refer), "dev-asha", "{\"kind\":\"EXTERNAL\",\"agency\":\"Clinic\",\"reason\":\"Too short\"}")).andExpect(status().isBadRequest());
+
+        // A counsellor referral and an agency referral sit on the case, with who made them.
+        mvc.perform(json(post(refer), "dev-asha", toCounsellor)).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.referrals", hasSize(1))).andExpect(jsonPath("$.referrals[0].target").value("Chitra Counsellor"))
+            .andExpect(jsonPath("$.referrals[0].status").value("OPEN")).andExpect(jsonPath("$.referrals[0].by").value("Asha Admin (synthetic)"));
+        String agencyBody = "{\"kind\":\"EXTERNAL\",\"agency\":\"Child guidance clinic\",\"reason\":\"Needs an assessment we cannot give at school\"}";
+        String agencyId = JsonPath.read(mvc.perform(json(post(refer), "dev-asha", agencyBody)).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.referrals", hasSize(2))).andReturn().getResponse().getContentAsString(), "$.referrals[1].id");
+        String counsellorRef = JsonPath.read(mvc.perform(as(get("/api/v1/support-cases/" + caseId), "dev-asha")).andReturn().getResponse().getContentAsString(), "$.referrals[0].id");
+
+        // The counsellor's own queue holds only what is addressed to them; other people get none of it.
+        mvc.perform(as(get("/api/v1/academic-years/" + year1 + "/support-referrals?mine=true"), "dev-sp-c1")).andExpect(status().isOk())
+            .andExpect(jsonPath("$", hasSize(1))).andExpect(jsonPath("$[0].studentName").value("Anaya Student (synthetic)"))
+            .andExpect(jsonPath("$[0].caseId").value(caseId)).andExpect(jsonPath("$[0].kind").value("COUNSELLOR"));
+        mvc.perform(as(get("/api/v1/academic-years/" + year1 + "/support-referrals?status=OPEN"), "dev-asha")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[?(@.caseId=='" + caseId + "')]", hasSize(2)));
+        mvc.perform(as(get("/api/v1/academic-years/" + year1 + "/support-referrals?status=NOPE"), "dev-asha")).andExpect(status().isBadRequest());
+        mvc.perform(as(get("/api/v1/academic-years/" + year1 + "/support-referrals"), "dev-ravi")).andExpect(status().isNotFound());
+        mvc.perform(as(get("/api/v1/academic-years/" + year1 + "/support-referrals"), "dev-meera")).andExpect(status().isNotFound());
+
+        // The counsellor can read the case and finish their referral; ending happens once, and withdrawing needs a reason.
+        mvc.perform(as(get("/api/v1/support-cases/" + caseId), "dev-sp-c1")).andExpect(status().isOk());
+        String endCounsellor = "/api/v1/support-referrals/" + counsellorRef + "/end";
+        mvc.perform(json(post(endCounsellor), "dev-ravi", "{\"status\":\"COMPLETED\"}")).andExpect(status().isNotFound());
+        mvc.perform(json(post(endCounsellor), "dev-sp-c1", "{\"status\":\"WITHDRAWN\"}")).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("note_required"));
+        mvc.perform(json(post(endCounsellor), "dev-sp-c1", "{\"status\":\"COMPLETED\",\"note\":\"Three sessions held\"}")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.referrals[0].status").value("COMPLETED")).andExpect(jsonPath("$.referrals[0].outcomeNote").value("Three sessions held"));
+        mvc.perform(json(post(endCounsellor), "dev-sp-c1", "{\"status\":\"COMPLETED\"}")).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("referral_ended"));
+        mvc.perform(as(get("/api/v1/academic-years/" + year1 + "/support-referrals?mine=true&status=OPEN"), "dev-sp-c1")).andExpect(jsonPath("$", hasSize(0)));
+        mvc.perform(as(get("/api/v1/academic-years/" + year1 + "/support-referrals?mine=true&status=COMPLETED"), "dev-sp-c1")).andExpect(jsonPath("$", hasSize(1)));
+
+        // A closed case takes no new referrals, but an open one can still be ended when the outcome arrives.
+        mvc.perform(json(post("/api/v1/support-cases/" + caseId + "/status"), "dev-asha", "{\"status\":\"CLOSED\",\"reason\":\"Settled well\"}")).andExpect(status().isOk());
+        mvc.perform(json(post(refer), "dev-asha", agencyBody)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("case_closed"));
+        mvc.perform(json(post("/api/v1/support-referrals/" + agencyId + "/end"), "dev-asha", "{\"status\":\"WITHDRAWN\",\"note\":\"No longer needed\"}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.referrals[1].status").value("WITHDRAWN"));
+        assertEquals(2, ownerCount("select count(*) from audit_event where action = 'support_referral.raised' and resource_id = '" + caseId + "'"));
+        assertEquals(2, ownerCount("select count(*) from audit_event where action = 'support_referral.ended' and resource_id = '" + caseId + "'"));
+    }
 }
