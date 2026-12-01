@@ -4289,6 +4289,39 @@ paths:
         '200': { description: Bookings, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/RoomBooking' } } } } }
         '400': { description: invalid_range, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/rooms/{roomId}/bookings/recurring:
+    post:
+      tags: [Facilities]
+      summary: Book the same slot every week for 2 to 12 weeks (FACILITY_REQUEST). All weeks are booked or none is
+      parameters:
+        - { name: roomId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [purpose, startsAt, endsAt, weeks]
+              properties:
+                purpose: { type: string, minLength: 2, maxLength: 200 }
+                startsAt: { type: string, format: date-time, description: The first week's start, repeated at the same Indian clock time }
+                endsAt: { type: string, format: date-time }
+                weeks: { type: integer, minimum: 2, maximum: 12, description: Weeks counting the first }
+      responses:
+        '201': { description: Booked, content: { application/json: { schema: { $ref: '#/components/schemas/RoomBookingSeries' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: room_booked (the message names the clashing date and nothing is booked) or room_retired, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/booking-series/{seriesId}/cancel:
+    post:
+      tags: [Facilities]
+      summary: Cancel the weeks of a series that have not started (the booker with FACILITY_REQUEST, or FACILITY_MANAGE)
+      parameters:
+        - { name: seriesId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: How many weeks were cancelled, content: { application/json: { schema: { type: object, properties: { cancelled: { type: integer } } } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: already_cancelled (no upcoming weeks left), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/bookings/{id}/cancel:
     post:
       tags: [Facilities]
@@ -6373,6 +6406,12 @@ components:
         bookedBy: { type: string }
         mine: { type: boolean }
         status: { type: string, enum: [BOOKED, CANCELLED] }
+        seriesId: { type: string, format: uuid, nullable: true, description: Set when the booking is one week of a weekly series }
+    RoomBookingSeries:
+      type: object
+      properties:
+        seriesId: { type: string, format: uuid }
+        bookings: { type: array, items: { $ref: '#/components/schemas/RoomBooking' } }
     MaintenanceIssue:
       type: object
       properties:

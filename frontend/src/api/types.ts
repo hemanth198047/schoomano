@@ -1105,6 +1105,7 @@ export interface RoomBooking {
   bookedBy: string;
   mine: boolean;
   status: 'BOOKED' | 'CANCELLED';
+  seriesId: string | null;
 }
 
 export interface MaintenanceIssue {

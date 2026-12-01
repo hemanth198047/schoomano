@@ -91,20 +91,23 @@ function Bookings({ me, campusId, rooms }: { me: Me; campusId: string; rooms: Fa
   const [purpose, setPurpose] = useState('');
   const [from, setFrom] = useState('');
   const [until, setUntil] = useState('');
+  const [weeks, setWeeks] = useState(1);
   const [error, setError] = useState<string | null>(null);
 
   async function book() {
     setError(null);
     try {
-      await apiRequest(session, `/api/v1/rooms/${roomId}/bookings`, {
+      await apiRequest(session, `/api/v1/rooms/${roomId}/bookings${weeks > 1 ? '/recurring' : ''}`, {
         method: 'POST',
         body: {
           purpose: purpose.trim(),
           startsAt: localInputToIsoIst(from),
           endsAt: localInputToIsoIst(until),
+          ...(weeks > 1 ? { weeks } : {}),
         },
       });
       setPurpose('');
+      setWeeks(1);
       setFrom('');
       setUntil('');
       reload();
@@ -116,6 +119,16 @@ function Bookings({ me, campusId, rooms }: { me: Me; campusId: string; rooms: Fa
     setError(null);
     try {
       await apiRequest(session, `/api/v1/bookings/${id}/cancel`, { method: 'POST' });
+      reload();
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  async function cancelSeries(seriesId: string) {
+    setError(null);
+    try {
+      await apiRequest(session, `/api/v1/booking-series/${seriesId}/cancel`, { method: 'POST' });
       reload();
     } catch (e) {
       setError(message(e));
@@ -141,6 +154,11 @@ function Bookings({ me, campusId, rooms }: { me: Me; campusId: string; rooms: Fa
                 {(b.mine || canManageFacilities(me)) && (
                   <Button variant="quiet" onClick={() => void cancel(b.id)}>
                     {`Cancel ${b.roomName} booking for ${b.purpose}`}
+                  </Button>
+                )}
+                {b.seriesId && (b.mine || canManageFacilities(me)) && (
+                  <Button variant="quiet" onClick={() => void cancelSeries(b.seriesId as string)}>
+                    {`Cancel every upcoming ${b.purpose} booking in ${b.roomName}`}
                   </Button>
                 )}
               </li>
@@ -172,6 +190,16 @@ function Bookings({ me, campusId, rooms }: { me: Me; campusId: string; rooms: Fa
         <Field label="Until">
           {(p) => (
             <input {...p} type="datetime-local" value={until} onChange={(e) => setUntil(e.target.value)} />
+          )}
+        </Field>
+        <Field label="Repeat" hint="The same time every week; if any week clashes nothing is booked">
+          {(p) => (
+            <select {...p} value={weeks} onChange={(e) => setWeeks(Number(e.target.value))}>
+              <option value={1}>Just this once</option>
+              {Array.from({ length: 11 }, (_, i) => i + 2).map((n) => (
+                <option key={n} value={n}>{`Every week for ${n} weeks`}</option>
+              ))}
+            </select>
           )}
         </Field>
       </div>

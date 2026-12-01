@@ -27,7 +27,9 @@ const booking = {
   bookedBy: 'Ravi Kumar',
   mine: true,
   status: 'BOOKED',
+  seriesId: null,
 };
+const club = { ...booking, id: 'b2', purpose: 'Chess club', seriesId: 'ser1' };
 const fan = {
   id: 'm1',
   roomId: 'r1',
@@ -47,8 +49,11 @@ const server = (url: string, init: { method?: string }) => {
   if (url.endsWith('/assignees'))
     return { body: [{ personId: 's1', name: 'Gita Nair', designation: 'Caretaker' }] };
   if (url.endsWith('/rooms')) return { body: [hall] };
+  if (url.includes('/booking-series/')) return { body: { cancelled: 3 } };
+  if (url.includes('/bookings/recurring') && init.method === 'POST')
+    return { status: 201, body: { seriesId: 'ser1', bookings: [club] } };
   if (url.includes('/bookings') && init.method === 'POST') return { status: 201, body: booking };
-  if (url.includes('/bookings')) return { body: [booking] };
+  if (url.includes('/bookings')) return { body: [booking, club] };
   if (url.includes('/maintenance') && init.method === 'POST') return { body: fan };
   if (url.includes('/maintenance')) return { body: [fan] };
   return { status: 404, body: { code: 'not_found', detail: 'no' } };
@@ -82,6 +87,33 @@ describe('FacilitiesPage', () => {
       startsAt: '2026-12-02T10:00:00+05:30',
       endsAt: '2026-12-02T11:30:00+05:30',
     });
+  });
+
+  it('books the same slot every week and cancels the whole series', async () => {
+    const calls = stubFetch(server);
+    const user = userEvent.setup();
+    renderWithApp(<FacilitiesPage me={person('teacher')} campuses={campuses} selectedCampusId="n" />);
+    await screen.findByText('Broken fan');
+    expect(screen.getAllByRole('button', { name: /Cancel every upcoming/ })).toHaveLength(1);
+    await user.selectOptions(screen.getByLabelText('Room'), 'r1');
+    await user.type(screen.getByLabelText('What for'), 'Chess club');
+    await user.type(screen.getByLabelText('From'), '2026-12-02T15:00');
+    await user.type(screen.getByLabelText('Until'), '2026-12-02T16:00');
+    await user.selectOptions(screen.getByLabelText(/Repeat/), '4');
+    await user.click(screen.getByRole('button', { name: 'Book room' }));
+    const post = calls.find((c) => c.url.endsWith('/rooms/r1/bookings/recurring'));
+    expect(JSON.parse(String(post?.init.body))).toEqual({
+      purpose: 'Chess club',
+      startsAt: '2026-12-02T15:00:00+05:30',
+      endsAt: '2026-12-02T16:00:00+05:30',
+      weeks: 4,
+    });
+    await user.click(
+      screen.getByRole('button', { name: 'Cancel every upcoming Chess club booking in Main Hall' }),
+    );
+    expect(calls.some((c) => c.url.endsWith('/booking-series/ser1/cancel') && c.init.method === 'POST')).toBe(
+      true,
+    );
   });
 
   it('lets the campus office resolve a problem with a note', async () => {

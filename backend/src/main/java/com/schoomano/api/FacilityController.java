@@ -8,6 +8,8 @@ import com.schoomano.platform.Authorizer;
 import com.schoomano.platform.RequestContext;
 import com.schoomano.platform.TenantTx;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -57,7 +59,15 @@ public class FacilityController {
     public record BookingCreate(@NotBlank @Size(min = 2, max = 200) String purpose, @NotNull OffsetDateTime startsAt, @NotNull OffsetDateTime endsAt) { }
 
     public record BookingView(UUID id, UUID roomId, String roomName, String purpose, OffsetDateTime startsAt, OffsetDateTime endsAt,
-                              String bookedBy, boolean mine, String status) { }
+                              String bookedBy, boolean mine, String status, UUID seriesId) { }
+
+    /** The first booking plus how many weeks it repeats for, counting the first (2 to 12). */
+    public record RecurringBookingCreate(@NotBlank @Size(min = 2, max = 200) String purpose, @NotNull OffsetDateTime startsAt,
+                                         @NotNull OffsetDateTime endsAt, @Min(2) @Max(12) int weeks) { }
+
+    public record SeriesView(UUID seriesId, List<BookingView> bookings) { }
+
+    public record SeriesCancelled(int cancelled) { }
 
     public record IssueCreate(UUID roomId, @NotBlank @Size(min = 3, max = 120) String title, @Size(max = 2000) String description,
                               @NotNull @Pattern(regexp = "LOW|NORMAL|URGENT") String priority) { }
@@ -98,6 +108,60 @@ public class FacilityController {
                 }
                 throw ApiException.badRequest("invalid_time", "Bookings must start in the future, end after they start, and last at most 12 hours.");
             }
+        });
+    }
+
+    /** Books the same slot every week. Either every week is booked or none is, and a clash names the date that failed. */
+    @PostMapping("/rooms/{roomId}/bookings/recurring")
+    @ResponseStatus(HttpStatus.CREATED)
+    public SeriesView bookWeekly(RequestContext ctx, @PathVariable UUID roomId, @Valid @RequestBody RecurringBookingCreate req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID campusId = jdbc.query("select campus_id from room where id = ?", (rs, i) -> rs.getObject(1, UUID.class), roomId)
+                .stream().findFirst().orElseThrow(ApiException::notFound);
+            require(jdbc, ctx, Permission.FACILITY_REQUEST, campusId);
+            UUID series = UUID.randomUUID();
+            for (int week = 0; week < req.weeks(); week++) {
+                OffsetDateTime starts = req.startsAt().atZoneSameInstant(IST).plusWeeks(week).toOffsetDateTime();
+                OffsetDateTime ends = req.endsAt().atZoneSameInstant(IST).plusWeeks(week).toOffsetDateTime();
+                try {
+                    jdbc.update("""
+                        insert into room_booking (tenant_id, room_id, booked_by, purpose, starts_at, ends_at, series_id) values (?, ?, ?, ?, ?, ?, ?)
+                        """, ctx.tenant().value(), roomId, ctx.actor().personId(), req.purpose().trim(), starts, ends, series);
+                } catch (DataIntegrityViolationException e) {
+                    String m = String.valueOf(e.getMostSpecificCause().getMessage());
+                    String day = starts.atZoneSameInstant(IST).toLocalDate().toString();
+                    if (m.contains("already booked")) {
+                        throw new ApiException(HttpStatus.CONFLICT, "room_booked", "The room is already booked for part of that time on " + day + ". Nothing was booked.");
+                    }
+                    if (m.contains("retired")) {
+                        throw new ApiException(HttpStatus.CONFLICT, "room_retired", "That room is no longer in use.");
+                    }
+                    throw ApiException.badRequest("invalid_time", "Bookings must start in the future, end after they start, and last at most 12 hours.");
+                }
+            }
+            audit.write(jdbc, ctx, "facility.room_booked_weekly", "room", roomId.toString(), "SUCCESS", null,
+                Map.of("seriesId", series.toString(), "weeks", String.valueOf(req.weeks())));
+            return new SeriesView(series, bookings(jdbc, ctx, "b.series_id = ?", series));
+        });
+    }
+
+    /** Cancels the weeks that have not started yet. The person who booked, or a facility manager, may do it. */
+    @PostMapping("/booking-series/{seriesId}/cancel")
+    public SeriesCancelled cancelSeries(RequestContext ctx, @PathVariable UUID seriesId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Map<String, Object> row = jdbc.queryForList("""
+                select r.campus_id, b.booked_by from room_booking b join room r on r.tenant_id = b.tenant_id and r.id = b.room_id
+                 where b.series_id = ? limit 1
+                """, seriesId).stream().findFirst().orElseThrow(ApiException::notFound);
+            UUID campusId = (UUID) row.get("campus_id");
+            boolean mine = ctx.actor().personId().equals(row.get("booked_by"));
+            require(jdbc, ctx, mine ? Permission.FACILITY_REQUEST : Permission.FACILITY_MANAGE, campusId);
+            int n = jdbc.update("update room_booking set status = 'CANCELLED' where series_id = ? and status = 'BOOKED' and starts_at > now()", seriesId);
+            if (n == 0) {
+                throw new ApiException(HttpStatus.CONFLICT, "already_cancelled", "There are no upcoming bookings left in this series.");
+            }
+            audit.write(jdbc, ctx, "facility.series_cancelled", "room_booking", seriesId.toString(), "SUCCESS", null, Map.of("cancelled", String.valueOf(n)));
+            return new SeriesCancelled(n);
         });
     }
 
@@ -250,10 +314,10 @@ public class FacilityController {
     private List<BookingView> bookings(JdbcTemplate jdbc, RequestContext ctx, String where, Object... args) {
         UUID me = ctx.actor().personId();
         RowMapper<BookingView> map = (rs, i) -> new BookingView(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4),
-            rs.getObject(5, OffsetDateTime.class), rs.getObject(6, OffsetDateTime.class), rs.getString(7), me.equals(rs.getObject(8, UUID.class)), rs.getString(9));
+            rs.getObject(5, OffsetDateTime.class), rs.getObject(6, OffsetDateTime.class), rs.getString(7), me.equals(rs.getObject(8, UUID.class)), rs.getString(9), rs.getObject(10, UUID.class));
         return jdbc.query("""
             select b.id, b.room_id, r.name, b.purpose, b.starts_at, b.ends_at,
-                   trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), b.booked_by, b.status
+                   trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), b.booked_by, b.status, b.series_id
               from room_booking b join room r on r.tenant_id = b.tenant_id and r.id = b.room_id
                    join person p on p.tenant_id = b.tenant_id and p.id = b.booked_by
              where """ + " " + where + " order by b.starts_at", map, args);

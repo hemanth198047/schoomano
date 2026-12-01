@@ -109,6 +109,45 @@ class FacilityApiIT extends ApiITSupport {
     }
 
     @Test
+    void aWeeklyBookingTakesEveryWeekOrNoneAndTheWholeSeriesCanBeCancelled() throws Exception {
+        staff("a01", "dev-fc-a01", "campus_admin");
+        staff("a02", "dev-fc-a02", "teacher");
+        staff("a03", "dev-fc-a03", "teacher");
+        ownerUpdate("""
+            insert into room (id, tenant_id, campus_id, code, name, capacity) values ('%s', '%s', '%s', 'ZZ-IT1', 'IT Hall', 40) on conflict do nothing
+            """.formatted(ROOM, TENANT, CAMPUS));
+        java.time.OffsetDateTime base = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).plusDays(30).withMinute(0).withSecond(0).withNano(0);
+        String weekly = "/api/v1/rooms/" + ROOM + "/bookings/recurring";
+
+        // Teachers book three weeks at once; parents cannot; two to twelve weeks only.
+        mvc.perform(json(post(weekly), "dev-meera", "{\"purpose\":\"Club\",\"weeks\":3," + slot(base, 0, 2) + "}")).andExpect(status().isNotFound());
+        mvc.perform(json(post(weekly), "dev-fc-a02", "{\"purpose\":\"Club\",\"weeks\":1," + slot(base, 0, 2) + "}")).andExpect(status().isBadRequest());
+        mvc.perform(json(post(weekly), "dev-fc-a02", "{\"purpose\":\"Club\",\"weeks\":13," + slot(base, 0, 2) + "}")).andExpect(status().isBadRequest());
+        String made = create(weekly, "dev-fc-a02", "{\"purpose\":\"Club\",\"weeks\":3," + slot(base, 0, 2) + "}");
+        String series = JsonPath.read(made, "$.seriesId");
+        assertEquals(3, (Integer) JsonPath.read(made, "$.bookings.length()"));
+        assertEquals(series, JsonPath.read(made, "$.bookings[2].seriesId"));
+        assertEquals(base.plusWeeks(2).toInstant().toString(), java.time.OffsetDateTime.parse(JsonPath.read(made, "$.bookings[2].startsAt")).toInstant().toString());
+
+        // A clash in the second week stops the whole series: nothing from it is booked, and the answer names the date.
+        mvc.perform(json(post(weekly), "dev-fc-a03", "{\"purpose\":\"Clash weekly\",\"weeks\":3," + slot(base.minusDays(7), 1, 2) + "}"))
+            .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("room_booked"))
+            .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("Nothing was booked")));
+        String list = "/api/v1/campuses/" + CAMPUS + "/bookings?from=" + base.toLocalDate().minusDays(9) + "&to=" + base.toLocalDate().plusDays(16);
+        mvc.perform(as(get(list), "dev-fc-a02")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[?(@.purpose=='Clash weekly')]").isEmpty())
+            .andExpect(jsonPath("$[?(@.seriesId=='" + series + "')].status").value(org.hamcrest.Matchers.hasSize(3)));
+
+        // Only the person who booked, or the office, cancels the series; the second cancel finds nothing left.
+        String cancel = "/api/v1/booking-series/" + series + "/cancel";
+        mvc.perform(post(cancel).header("Authorization", dev("dev-fc-a03"))).andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/booking-series/1f000000-0000-4000-8000-0000000000ff/cancel").header("Authorization", dev("dev-fc-a01"))).andExpect(status().isNotFound());
+        mvc.perform(post(cancel).header("Authorization", dev("dev-fc-a01"))).andExpect(status().isOk()).andExpect(jsonPath("$.cancelled").value(3));
+        mvc.perform(post(cancel).header("Authorization", dev("dev-fc-a02"))).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("already_cancelled"));
+        mvc.perform(as(get(list), "dev-fc-a02")).andExpect(jsonPath("$[?(@.seriesId=='" + series + "')]").isEmpty());
+    }
+
+    @Test
     void requestsAreGivenToNamedStaffAndTheReporterIsToldWhenItIsResolved() throws Exception {
         staff("a01", "dev-fc-a01", "campus_admin");
         staff("a02", "dev-fc-a02", "teacher");
