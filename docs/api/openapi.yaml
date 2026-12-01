@@ -2055,8 +2055,9 @@ paths:
                 dueOn: { type: string, format: date }
                 batchKey: { type: string, minLength: 8, maxLength: 60 }
                 lines: { type: array, minItems: 1, maxItems: 20, items: { $ref: '#/components/schemas/InvoiceLineRequest' } }
+                instalments: { type: integer, minimum: 1, maximum: 12, description: Split what each child owes (after any concession) into this many invoices a month apart, the first due on dueOn. Default 1 }
       responses:
-        '201': { description: Counts, content: { application/json: { schema: { type: object, properties: { created: { type: integer }, skipped: { type: integer }, waived: { type: integer, description: Children whose concession covered the whole invoice, so none was issued } } } } } }
+        '201': { description: Counts, content: { application/json: { schema: { type: object, properties: { created: { type: integer, description: Children invoiced }, instalments: { type: integer }, skipped: { type: integer }, waived: { type: integer, description: Children whose concession covered the whole invoice, so none was issued } } } } } }
         '400': { $ref: '#/components/responses/Problem' }
   /api/v1/students/{studentId}/invoices:
     get:
@@ -4836,6 +4837,63 @@ paths:
       responses:
         '200': { description: Applied, content: { application/json: { schema: { type: object, properties: { outcome: { type: string } } } } } }
         '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/campuses/{campusId}/fee-late-rule:
+    parameters:
+      - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Fees]
+      summary: The campus's late fee, or null (FEE_READ)
+      responses:
+        '200': { description: The rule, content: { application/json: { schema: { type: object, properties: { rule: { type: object, nullable: true, properties: { feeHeadId: { type: string, format: uuid }, head: { type: string }, graceDays: { type: integer }, amountPaise: { type: integer, format: int64 } } } } } } } }
+    put:
+      tags: [Fees]
+      summary: Set or change the flat late fee (FEE_MANAGE). The head must be an active head of this campus
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [feeHeadId, graceDays, amountPaise]
+              properties:
+                feeHeadId: { type: string, format: uuid }
+                graceDays: { type: integer, minimum: 0, maximum: 60 }
+                amountPaise: { type: integer, format: int64, minimum: 1, maximum: 10000000 }
+      responses:
+        '200': { description: The rule }
+        '400': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [Fees]
+      summary: Remove the late fee (FEE_MANAGE). Invoices already charged stay
+      responses:
+        '204': { description: Removed }
+  /api/v1/academic-years/{yearId}/late-fees:
+    parameters: [{ $ref: '#/components/parameters/YearId' }]
+    get:
+      tags: [Fees]
+      summary: Unpaid invoices past their due date plus the grace that have not had a late fee yet (FEE_READ)
+      responses:
+        '200': { description: Overdue invoices, content: { application/json: { schema: { type: array, items: { type: object, properties: { invoiceId: { type: string, format: uuid }, number: { type: string }, studentName: { type: string }, dueOn: { type: string, format: date }, outstandingPaise: { type: integer, format: int64 } } } } } } }
+        '409': { description: no_late_rule, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+    post:
+      tags: [Fees]
+      summary: Charge the late fee as one new invoice per overdue invoice, due in 14 days, unaffected by concessions (FEE_MANAGE). Each overdue invoice is charged once
+      responses:
+        '201': { description: How many were charged and the total, content: { application/json: { schema: { type: object, properties: { charged: { type: integer }, totalPaise: { type: integer, format: int64 } } } } } }
+        '409': { description: no_late_rule, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/campuses/{campusId}/fees/ledger:
+    get:
+      tags: [Fees]
+      summary: Payments taken in a date range as a CSV for the books (FEE_READ). At most a year and 10,000 rows; audited
+      parameters:
+        - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        '200':
+          description: CSV with date, time, payment_id, invoice, student, student_ref, method, reference, amount_inr, status. X-Export-Truncated is true when the rows were cut short
+          content: { text/csv: { schema: { type: string } } }
+        '400': { $ref: '#/components/responses/Problem' }
   /api/v1/campuses/{campusId}/fees/reconciliation:
     parameters: [{ $ref: '#/components/parameters/CampusId' }]
     get:

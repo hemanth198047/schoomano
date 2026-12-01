@@ -6,7 +6,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.schoomano.domain.access.Permission;
 import com.schoomano.domain.access.Resource;
 import com.schoomano.domain.fees.Concessions;
+import com.schoomano.platform.CsvCells;
 import com.schoomano.domain.fees.InvoiceRules;
+import com.schoomano.domain.fees.Instalments;
 import com.schoomano.domain.tenancy.ScopePath;
 import com.schoomano.platform.ApiException;
 import com.schoomano.platform.AuditWriter;
@@ -31,8 +33,12 @@ import java.util.UUID;
 import java.util.function.Supplier;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -85,7 +91,8 @@ public class FeeController {
                                  @NotNull @Size(min = 1, max = InvoiceRules.MAX_LINES) List<@Valid LineRequest> lines) { }
 
     public record BulkRequest(@NotNull UUID sectionId, @NotNull LocalDate dueOn, @NotBlank @Size(min = 8, max = 60) String batchKey,
-                              @NotNull @Size(min = 1, max = InvoiceRules.MAX_LINES) List<@Valid LineRequest> lines) { }
+                              @NotNull @Size(min = 1, max = InvoiceRules.MAX_LINES) List<@Valid LineRequest> lines,
+                              @Min(1) @jakarta.validation.constraints.Max(12) Integer instalments) { }
 
     public record PlanLineRequest(@NotNull UUID feeHeadId, @Min(1) @jakarta.validation.constraints.Max(100000000) long amountPaise) { }
 
@@ -102,6 +109,15 @@ public class FeeController {
 
     public record ConcessionView(UUID id, String head, String kind, Integer percent, Long amountPaise, String reason, String by,
                                  OffsetDateTime createdAt, OffsetDateTime endedAt) { }
+
+    public record LateRuleRequest(@NotNull UUID feeHeadId, @Min(0) @jakarta.validation.constraints.Max(60) int graceDays,
+                                  @Min(1) @jakarta.validation.constraints.Max(10000000) long amountPaise) { }
+
+    public record LateRuleView(UUID feeHeadId, String head, int graceDays, long amountPaise) { }
+
+    public record LateRuleState(LateRuleView rule) { }
+
+    public record OverdueItem(UUID invoiceId, String number, String studentName, LocalDate dueOn, long outstandingPaise) { }
 
     public record LineView(String description, long amountPaise) { }
 
@@ -292,6 +308,106 @@ public class FeeController {
             rs.getString(5), rs.getObject(6, LocalDate.class), rs.getLong(7), rs.getLong(8), rs.getBoolean(9));
     }
 
+    // ---- late fees (B119) -------------------------------------------------------------------------------------
+
+    @GetMapping("/campuses/{campusId}/fee-late-rule")
+    public LateRuleState lateRule(RequestContext ctx, @PathVariable UUID campusId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireStaffRead(jdbc, ctx, access.campusPath(jdbc, ctx, campusId));
+            return new LateRuleState(loadLateRule(jdbc, campusId));
+        });
+    }
+
+    @PutMapping("/campuses/{campusId}/fee-late-rule")
+    public LateRuleState setLateRule(RequestContext ctx, @PathVariable UUID campusId, @Valid @RequestBody LateRuleRequest req) {
+        return guarded(() -> tenantTx.run(ctx.tenant(), jdbc -> {
+            requireManage(jdbc, ctx, access.campusPath(jdbc, ctx, campusId));
+            int n = jdbc.update("""
+                update fee_late_rule set fee_head_id = ?, grace_days = ?, amount_paise = ?, updated_by = ? where campus_id = ?
+                """, req.feeHeadId(), req.graceDays(), req.amountPaise(), ctx.actor().personId(), campusId);
+            if (n == 0) {
+                jdbc.update("""
+                    insert into fee_late_rule (tenant_id, campus_id, fee_head_id, grace_days, amount_paise, updated_by) values (?, ?, ?, ?, ?, ?)
+                    """, ctx.tenant().value(), campusId, req.feeHeadId(), req.graceDays(), req.amountPaise(), ctx.actor().personId());
+            }
+            audit.write(jdbc, ctx, "fee.late_rule_set", "campus", campusId.toString(), "SUCCESS", null,
+                Map.of("graceDays", req.graceDays(), "amountPaise", req.amountPaise()));
+            return new LateRuleState(loadLateRule(jdbc, campusId));
+        }));
+    }
+
+    @DeleteMapping("/campuses/{campusId}/fee-late-rule")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void removeLateRule(RequestContext ctx, @PathVariable UUID campusId) {
+        tenantTx.run(ctx.tenant(), jdbc -> {
+            requireManage(jdbc, ctx, access.campusPath(jdbc, ctx, campusId));
+            jdbc.update("delete from fee_late_rule where campus_id = ?", campusId);
+            audit.write(jdbc, ctx, "fee.late_rule_removed", "campus", campusId.toString(), "SUCCESS", null, Map.of());
+            return null;
+        });
+    }
+
+    private LateRuleView loadLateRule(JdbcTemplate jdbc, UUID campusId) {
+        return jdbc.query("""
+            select r.fee_head_id, h.name, r.grace_days, r.amount_paise from fee_late_rule r
+              join fee_head h on h.tenant_id = r.tenant_id and h.id = r.fee_head_id where r.campus_id = ?
+            """, (rs, i) -> new LateRuleView(rs.getObject(1, UUID.class), rs.getString(2), rs.getInt(3), rs.getLong(4)), campusId)
+            .stream().findFirst().orElse(null);
+    }
+
+    /** Unpaid invoices past their due date plus the grace, that have not had a late fee yet. */
+    private List<OverdueItem> overdue(JdbcTemplate jdbc, UUID yearId, int graceDays) {
+        return jdbc.query("""
+            select i.id, i.number, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), i.due_on, i.total_paise - i.paid_paise
+              from invoice i join person p on p.tenant_id = i.tenant_id and p.id = i.student_person_id
+             where i.academic_year_id = ? and i.status in ('ISSUED', 'PARTIALLY_PAID')
+               and (i.batch_key is null or i.batch_key not like 'late:%')
+               and i.due_on + ? < (now() at time zone 'Asia/Kolkata')::date
+               and not exists (select 1 from invoice l where l.tenant_id = i.tenant_id and l.student_person_id = i.student_person_id
+                                  and l.batch_key = 'late:' || i.id)
+             order by i.due_on, i.number
+            """, (rs, i) -> new OverdueItem(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getObject(4, LocalDate.class), rs.getLong(5)),
+            yearId, graceDays);
+    }
+
+    @GetMapping("/academic-years/{yearId}/late-fees")
+    public List<OverdueItem> lateFeesDue(RequestContext ctx, @PathVariable UUID yearId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            AcademicAccess.Year year = access.loadYear(jdbc, ctx, yearId);
+            requireStaffRead(jdbc, ctx, access.campusPath(jdbc, ctx, year.campusId()));
+            LateRuleView rule = loadLateRule(jdbc, year.campusId());
+            if (rule == null) {
+                throw new ApiException(HttpStatus.CONFLICT, "no_late_rule", "Set the late fee for this campus first.");
+            }
+            return overdue(jdbc, yearId, rule.graceDays());
+        });
+    }
+
+    /** Charges the late fee, as one new invoice per overdue invoice, due in 14 days. Safe to repeat: each is charged once. */
+    @PostMapping("/academic-years/{yearId}/late-fees")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, Object> chargeLateFees(RequestContext ctx, @PathVariable UUID yearId) {
+        return guarded(() -> tenantTx.run(ctx.tenant(), jdbc -> {
+            AcademicAccess.Year year = access.loadYear(jdbc, ctx, yearId);
+            requireManage(jdbc, ctx, access.campusPath(jdbc, ctx, year.campusId()));
+            LateRuleView rule = loadLateRule(jdbc, year.campusId());
+            if (rule == null) {
+                throw new ApiException(HttpStatus.CONFLICT, "no_late_rule", "Set the late fee for this campus first.");
+            }
+            LocalDate due = LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).plusDays(14);
+            int charged = 0;
+            for (OverdueItem item : overdue(jdbc, yearId, rule.graceDays())) {
+                UUID student = jdbc.queryForObject("select student_person_id from invoice where id = ?", UUID.class, item.invoiceId());
+                createInvoice(jdbc, ctx, year, student, due,
+                    List.of(new LineRequest(rule.feeHeadId(), "Late fee for " + item.number(), rule.amountPaise())), "late:" + item.invoiceId(), false);
+                charged++;
+            }
+            audit.write(jdbc, ctx, "fee.late_fees_charged", "academic_year", yearId.toString(), "SUCCESS", null,
+                Map.of("charged", charged, "amountPaise", rule.amountPaise()));
+            return Map.<String, Object>of("charged", charged, "totalPaise", charged * rule.amountPaise());
+        }));
+    }
+
     @PostMapping("/academic-years/{yearId}/invoices")
     @ResponseStatus(HttpStatus.CREATED)
     public InvoiceView issue(RequestContext ctx, @PathVariable UUID yearId, @Valid @RequestBody InvoiceRequest req) {
@@ -321,41 +437,76 @@ public class FeeController {
                 select e.student_person_id from student_enrollment e
                  where e.class_section_id = ? and e.academic_year_id = ? and e.status = 'ENROLLED' order by e.student_person_id
                 """, UUID.class, req.sectionId(), yearId);
+            int count = req.instalments() == null ? 1 : req.instalments();
             int created = 0;
             int skipped = 0;
             int waived = 0;
             for (UUID s : students) {
                 boolean exists = jdbc.queryForObject("select count(*) from invoice where batch_key = ? and student_person_id = ?",
-                    Integer.class, req.batchKey(), s) > 0;
+                    Integer.class, count == 1 ? req.batchKey() : req.batchKey() + "/1", s) > 0;
                 if (exists) {
                     skipped++;
-                } else {
+                } else if (count == 1) {
                     if (createInvoice(jdbc, ctx, year, s, req.dueOn(), req.lines(), req.batchKey()) == null) {
                         waived++;
                     } else {
                         created++;
                     }
+                } else if (createInstalments(jdbc, ctx, year, s, req.dueOn(), req.lines(), req.batchKey(), count)) {
+                    created++;
+                } else {
+                    waived++;
                 }
             }
             audit.write(jdbc, ctx, "fee.invoices_issued_for_class", "class_section", req.sectionId().toString(), "SUCCESS", null,
-                Map.of("created", created, "skipped", skipped, "waived", waived, "batchKey", req.batchKey()));
-            return Map.<String, Object>of("created", created, "skipped", skipped, "waived", waived);
+                Map.of("created", created, "skipped", skipped, "waived", waived, "batchKey", req.batchKey(), "instalments", count));
+            return Map.<String, Object>of("created", created, "skipped", skipped, "waived", waived, "instalments", count);
         }));
     }
 
     private UUID createInvoice(JdbcTemplate jdbc, RequestContext ctx, AcademicAccess.Year year, UUID studentId, LocalDate dueOn,
                                List<LineRequest> asked, String batchKey) {
-        List<LineRequest> lines = asked;
+        return createInvoice(jdbc, ctx, year, studentId, dueOn, asked, batchKey, true);
+    }
+
+    private UUID createInvoice(JdbcTemplate jdbc, RequestContext ctx, AcademicAccess.Year year, UUID studentId, LocalDate dueOn,
+                               List<LineRequest> asked, String batchKey, boolean withConcessions) {
+        List<LineRequest> lines = withConcessions ? afterConcessions(jdbc, year, studentId, asked) : asked;
+        return lines.isEmpty() ? null : insertInvoice(jdbc, ctx, year, studentId, dueOn, lines, batchKey);
+    }
+
+    /** What the child owes after any running concession is taken off. Empty when it covers everything. */
+    private List<LineRequest> afterConcessions(JdbcTemplate jdbc, AcademicAccess.Year year, UUID studentId, List<LineRequest> asked) {
         List<Concessions.Concession> running = jdbc.query(
             "select fee_head_id, percent, amount_paise from fee_concession where academic_year_id = ? and student_person_id = ? and revoked_at is null",
             (rs, i) -> new Concessions.Concession(rs.getObject(1, UUID.class), rs.getObject(2) == null ? null : rs.getInt(2), (Long) rs.getObject(3)), year.id(), studentId);
-        if (!running.isEmpty()) {
-            var result = Concessions.apply(asked.stream().map(l -> new Concessions.Line(l.feeHeadId(), l.description().trim(), l.amountPaise())).toList(), running);
-            if (result.lines().isEmpty()) {
-                return null;
-            }
-            lines = result.lines().stream().map(l -> new LineRequest(l.feeHeadId(), l.description(), l.amountPaise())).toList();
+        if (running.isEmpty()) {
+            return asked;
         }
+        var result = Concessions.apply(asked.stream().map(l -> new Concessions.Line(l.feeHeadId(), l.description().trim(), l.amountPaise())).toList(), running);
+        return result.lines().stream().map(l -> new LineRequest(l.feeHeadId(), l.description(), l.amountPaise())).toList();
+    }
+
+    /** One invoice per instalment, due a month apart. The concession is taken off the whole amount before it is split. */
+    private boolean createInstalments(JdbcTemplate jdbc, RequestContext ctx, AcademicAccess.Year year, UUID studentId, LocalDate dueOn,
+                                      List<LineRequest> asked, String batchKey, int count) {
+        List<LineRequest> lines = afterConcessions(jdbc, year, studentId, asked);
+        if (lines.isEmpty()) {
+            return false;
+        }
+        var parts = Instalments.split(lines.stream().map(l -> new Instalments.Line(l.feeHeadId(), l.description().trim(), l.amountPaise())).toList(), count);
+        for (int k = 0; k < parts.size(); k++) {
+            if (parts.get(k).isEmpty()) {
+                continue;
+            }
+            insertInvoice(jdbc, ctx, year, studentId, dueOn.plusMonths(k),
+                parts.get(k).stream().map(l -> new LineRequest(l.feeHeadId(), l.description(), l.amountPaise())).toList(), batchKey + "/" + (k + 1));
+        }
+        return true;
+    }
+
+    private UUID insertInvoice(JdbcTemplate jdbc, RequestContext ctx, AcademicAccess.Year year, UUID studentId, LocalDate dueOn,
+                               List<LineRequest> lines, String batchKey) {
         long total = lines.stream().mapToLong(LineRequest::amountPaise).sum();
         String number = jdbc.queryForObject("select fee_next_invoice_number(?)", String.class, year.id());
         UUID id = jdbc.queryForObject("""
@@ -587,6 +738,53 @@ public class FeeController {
                  where i.campus_id = ? and p.status = 'PENDING' and p.created_at < now() - interval '1 day' order by p.created_at
                 """, (rs, i) -> new ExceptionItem("STALE_PENDING", rs.getString(1), rs.getLong(2), rs.getObject(3, OffsetDateTime.class), rs.getString(4)), campusId));
             return new Reconciliation(days, ex, days.stream().mapToLong(DayTotal::totalPaise).sum());
+        });
+    }
+
+    /**
+     * Every payment taken in a date range as a spreadsheet, for the school's books: when, which invoice and child, how it was
+     * paid, the cheque or order reference and the amount in rupees. Money that has to be refunded is included and marked.
+     * Cells are made safe to open in a spreadsheet; the export is audited; a range is at most a year and 10,000 rows.
+     */
+    @GetMapping("/campuses/{campusId}/fees/ledger")
+    public ResponseEntity<byte[]> ledger(RequestContext ctx, @PathVariable UUID campusId, @RequestParam LocalDate from, @RequestParam LocalDate to) {
+        if (to.isBefore(from) || from.plusDays(366).isBefore(to)) {
+            throw ApiException.badRequest("invalid_range", "Choose dates in order, no more than a year apart.");
+        }
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireStaffRead(jdbc, ctx, access.campusPath(jdbc, ctx, campusId));
+            List<List<String>> rows = jdbc.query("""
+                select (p.completed_at at time zone 'Asia/Kolkata')::date, to_char(p.completed_at at time zone 'Asia/Kolkata', 'HH24:MI'),
+                       p.id, i.number, trim(coalesce(s.given_name, '') || ' ' || coalesce(s.family_name, '')), coalesce(s.school_ref, ''),
+                       p.method, coalesce(p.reference, coalesce(p.gateway_payment_id, '')), p.amount_paise, p.status
+                  from payment p join invoice i on i.tenant_id = p.tenant_id and i.id = p.invoice_id
+                       join person s on s.tenant_id = i.tenant_id and s.id = i.student_person_id
+                 where i.campus_id = ? and p.status in ('SUCCEEDED', 'NEEDS_REFUND')
+                   and (p.completed_at at time zone 'Asia/Kolkata')::date between ? and ?
+                 order by p.completed_at, p.id limit 10001
+                """, (rs, n) -> {
+                    long paise = rs.getLong(9);
+                    return List.of(rs.getObject(1, LocalDate.class).toString(), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5),
+                        rs.getString(6), rs.getString(7), rs.getString(8), (paise / 100) + "." + String.format("%02d", paise % 100),
+                        "NEEDS_REFUND".equals(rs.getString(10)) ? "REFUND DUE" : "RECEIVED");
+                }, campusId, from, to);
+            boolean truncated = rows.size() > 10000;
+            List<List<String>> kept = truncated ? rows.subList(0, 10000) : rows;
+            StringBuilder csv = new StringBuilder(CsvCells.line(List.of("date", "time", "payment_id", "invoice", "student", "student_ref",
+                "method", "reference", "amount_inr", "status")));
+            for (List<String> r : kept) {
+                csv.append(CsvCells.line(r));
+            }
+            audit.write(jdbc, ctx, "fee.ledger_exported", "campus", campusId.toString(), "SUCCESS", null,
+                Map.of("from", from.toString(), "to", to.toString(), "rows", kept.size()));
+            ResponseEntity.BodyBuilder ok = ResponseEntity.ok()
+                .contentType(new MediaType("text", "csv", java.nio.charset.StandardCharsets.UTF_8))
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"fee-ledger-" + from + "-to-" + to + ".csv\"")
+                .header("X-Export-Rows", Integer.toString(kept.size()));
+            if (truncated) {
+                ok = ok.header("X-Export-Truncated", "true");
+            }
+            return ok.body(csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
         });
     }
 

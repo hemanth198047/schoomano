@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { ApiError, apiRequest } from '../api/client';
+import { ApiError, apiBlob, apiRequest } from '../api/client';
 import type {
   AcademicStructure,
   GradePlan,
@@ -17,7 +17,7 @@ import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
-import { Concessions, FeeHeads, FeePlans, IssueToChild } from './FeeSetup';
+import { Concessions, FeeHeads, FeePlans, IssueToChild, LateFees } from './FeeSetup';
 import { formatDay, formatPaise, rupeesToPaise } from '../lib/format';
 
 const FEE_STAFF = ['group_admin', 'campus_admin', 'finance_officer'];
@@ -198,6 +198,7 @@ function OfficeFees({
           {manage && <IssueToChild yearId={year.id} campusId={campusId} />}
           {manage && <FeeHeads campusId={campusId} />}
           {manage && <Concessions yearId={year.id} campusId={campusId} />}
+          {manage && <LateFees yearId={year.id} campusId={campusId} />}
           {manage && (
             <FeePlans
               yearId={year.id}
@@ -418,6 +419,7 @@ function IssueToClass({ yearId, structure }: { yearId: string; structure: Academ
   const [dueOn, setDueOn] = useState('');
   const [batchKey, setBatchKey] = useState(() => `batch-${crypto.randomUUID().slice(0, 8)}`);
   const [usePlan, setUsePlan] = useState(false);
+  const [instalments, setInstalments] = useState(1);
   const [plans] = useApiResource<GradePlan[]>(`/api/v1/academic-years/${yearId}/fee-plans`);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -452,6 +454,7 @@ function IssueToClass({ yearId, structure }: { yearId: string; structure: Academ
             sectionId,
             dueOn,
             batchKey,
+            ...(instalments > 1 ? { instalments } : {}),
             lines: planned
               ? plan.lines.map((l) => ({
                   feeHeadId: l.feeHeadId,
@@ -520,8 +523,22 @@ function IssueToClass({ yearId, structure }: { yearId: string; structure: Academ
             </Field>
           </>
         )}
-        <Field label="Due on" required>
+        <Field
+          label="Due on"
+          required
+          hint="With instalments this is the first one; the rest follow a month apart."
+        >
           {(p) => <input {...p} type="date" value={dueOn} onChange={(e) => setDueOn(e.target.value)} />}
+        </Field>
+        <Field label="Pay in" hint="Each child gets one invoice per instalment, the amount split evenly.">
+          {(p) => (
+            <select {...p} value={instalments} onChange={(e) => setInstalments(Number(e.target.value))}>
+              <option value={1}>One invoice</option>
+              {Array.from({ length: 11 }, (_, i) => i + 2).map((n) => (
+                <option key={n} value={n}>{`${n} monthly instalments`}</option>
+              ))}
+            </select>
+          )}
         </Field>
         <Button type="submit" variant="primary" busy={busy} disabled={!ready}>
           Issue invoices
@@ -534,12 +551,29 @@ function IssueToClass({ yearId, structure }: { yearId: string; structure: Academ
 }
 
 function ReconciliationPanel({ campusId }: { campusId: string }) {
+  const session = useApiSession();
+  const [exportError, setExportError] = useState<string | null>(null);
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
   const [from, setFrom] = useState(today);
   const [to, setTo] = useState(today);
   const [rec, reload] = useApiResource<Reconciliation>(
     `/api/v1/campuses/${campusId}/fees/reconciliation?from=${from}&to=${to}`,
   );
+  async function download() {
+    setExportError(null);
+    try {
+      const blob = await apiBlob(session, `/api/v1/campuses/${campusId}/fees/ledger?from=${from}&to=${to}`);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `fee-ledger-${from}-to-${to}.csv`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setExportError(e instanceof ApiError ? e.detail : 'Something went wrong.');
+    }
+  }
+
   return (
     <div>
       <h3>Collections</h3>
@@ -549,6 +583,17 @@ function ReconciliationPanel({ campusId }: { campusId: string }) {
       <Field label="To">
         {(p) => <input {...p} type="date" value={to} onChange={(e) => setTo(e.target.value)} />}
       </Field>
+      <p>
+        <Button variant="secondary" onClick={() => void download()}>
+          Download payments for these dates
+        </Button>
+        {exportError && (
+          <span role="alert" className="notice">
+            {' '}
+            {exportError}
+          </span>
+        )}
+      </p>
       {rec.status === 'loading' && <LoadingState label="Loading collections" />}
       {rec.status === 'error' && <ErrorState error={rec.error} onRetry={reload} />}
       {rec.status === 'ready' && (

@@ -118,6 +118,33 @@ class FeeApiIT extends ApiITSupport {
     }
 
     @Test
+    void aClassCanBeIssuedInInstalmentsADoubleRequestDoesNotRepeatThem() throws Exception {
+        fixture();
+        String section = ownerString("select md5('section-CBSE-K12-7-A')::uuid::text");
+        String url = "/api/v1/academic-years/" + NORTH_YEAR + "/invoices/bulk";
+        String key = "inst-" + UUID.randomUUID().toString().substring(0, 8);
+        String body = "{\"sectionId\":\"" + section + "\",\"dueOn\":\"2099-06-30\",\"batchKey\":\"" + key
+            + "\",\"instalments\":%d,\"lines\":[{\"description\":\"Term fee\",\"amountPaise\":1000001}]}";
+        mvc.perform(json(post(url), "dev-fin802", body.formatted(13))).andExpect(status().isBadRequest());
+        mvc.perform(json(post(url), "dev-g811", body.formatted(3))).andExpect(status().is4xxClientError());
+        String first = mvc.perform(json(post(url), "dev-fin802", body.formatted(3))).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.instalments").value(3)).andReturn().getResponse().getContentAsString();
+        int created = JsonPath.read(first, "$.created");
+        org.junit.jupiter.api.Assertions.assertTrue(created >= 1);
+
+        // Fiona has three invoices a month apart that add back to what was asked, the extra paisa in the earliest.
+        String where = "from invoice where student_person_id = '" + FIONA + "' and batch_key like '" + key + "/%'";
+        assertEquals("333334,333334,333333", ownerString("select string_agg(total_paise::text, ',' order by batch_key) " + where));
+        assertEquals("2099-06-30,2099-07-30,2099-08-30", ownerString("select string_agg(due_on::text, ',' order by batch_key) " + where));
+        assertEquals("Term fee (instalment 1 of 3)", ownerString("select l.description from invoice i join invoice_line l on l.invoice_id = i.id where i.batch_key = '" + key + "/1' and i.student_person_id = '" + FIONA + "'"));
+
+        // Asking again changes nothing.
+        mvc.perform(json(post(url), "dev-fin802", body.formatted(3))).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.created").value(0)).andExpect(jsonPath("$.skipped").value(created));
+        assertEquals("3", ownerString("select count(*) " + where));
+    }
+
+    @Test
     void aGradeHasAFeePlanThatTheOfficeSetsAndReplaces() throws Exception {
         fixture();
         String grade = ownerString("select grade_level_id::text from class_section where id = md5('section-CBSE-K12-7-A')::uuid");
@@ -180,6 +207,82 @@ class FeeApiIT extends ApiITSupport {
             .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("fully_waived"));
         mvc.perform(as(get(base), "dev-fin802")).andExpect(status().isOk());
         ownerUpdate("update fee_concession set revoked_at = now(), revoked_by = '" + FIONA + "' where student_person_id = '" + FIONA + "' and revoked_at is null");
+    }
+
+    @Test
+    void anOverdueInvoiceCanBeChargedALateFeeOnceAndNeverOnTheLateFee() throws Exception {
+        fixture();
+        String rule = "/api/v1/campuses/" + NORTH + "/fee-late-rule";
+        String due = "/api/v1/academic-years/" + NORTH_YEAR + "/late-fees";
+        String head = JsonPath.read(mvc.perform(json(post("/api/v1/campuses/" + NORTH + "/fee-heads"), "dev-fin802",
+            "{\"code\":\"LF-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase() + "\",\"name\":\"Late fee\"}"))
+            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+
+        // Nothing can be charged until the campus has a rule; only fee staff set it, with real money and grace.
+        mvc.perform(as(get(due), "dev-fin802")).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("no_late_rule"));
+        mvc.perform(json(put(rule), "dev-g811", "{\"feeHeadId\":\"" + head + "\",\"graceDays\":5,\"amountPaise\":50000}")).andExpect(status().is4xxClientError());
+        mvc.perform(json(put(rule), "dev-fin802", "{\"feeHeadId\":\"" + head + "\",\"graceDays\":5,\"amountPaise\":0}")).andExpect(status().isBadRequest());
+        mvc.perform(json(put(rule), "dev-fin802", "{\"feeHeadId\":\"" + head + "\",\"graceDays\":99,\"amountPaise\":50000}")).andExpect(status().isBadRequest());
+        mvc.perform(json(put(rule), "dev-fin802", "{\"feeHeadId\":\"" + head + "\",\"graceDays\":5,\"amountPaise\":50000}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.rule.amountPaise").value(50000)).andExpect(jsonPath("$.rule.graceDays").value(5));
+        mvc.perform(json(put(rule), "dev-fin802", "{\"feeHeadId\":\"" + head + "\",\"graceDays\":7,\"amountPaise\":50000}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.rule.graceDays").value(7));
+
+        // One long overdue invoice, one still inside the grace.
+        String late = JsonPath.read(mvc.perform(json(post("/api/v1/academic-years/" + NORTH_YEAR + "/invoices"), "dev-fin802",
+            "{\"studentId\":\"" + FIONA + "\",\"dueOn\":\"2020-01-31\",\"lines\":[{\"description\":\"Old term fee\",\"amountPaise\":1000000}]}"))
+            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.invoice.id");
+        String recent = JsonPath.read(mvc.perform(json(post("/api/v1/academic-years/" + NORTH_YEAR + "/invoices"), "dev-fin802",
+            "{\"studentId\":\"" + FIONA + "\",\"dueOn\":\"" + java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).minusDays(2)
+            + "\",\"lines\":[{\"description\":\"Recent term fee\",\"amountPaise\":1000000}]}"))
+            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.invoice.id");
+        mvc.perform(as(get(due), "dev-fin802")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[?(@.invoiceId=='" + late + "')]", hasSize(1)))
+            .andExpect(jsonPath("$[?(@.invoiceId=='" + recent + "')]", hasSize(0)));
+
+        // A running concession does not reduce the late fee. Charging is for fee staff and happens once per invoice.
+        mvc.perform(json(post("/api/v1/academic-years/" + NORTH_YEAR + "/students/" + FIONA + "/fee-concessions"), "dev-fin802",
+            "{\"kind\":\"PERCENT\",\"percent\":25,\"reason\":\"Staff child\"}")).andExpect(status().isCreated());
+        mvc.perform(as(post(due), "dev-g811")).andExpect(status().is4xxClientError());
+        mvc.perform(as(post(due), "dev-fin802")).andExpect(status().isCreated()).andExpect(jsonPath("$.charged").value(org.hamcrest.Matchers.greaterThanOrEqualTo(1)));
+        assertEquals("50000", ownerString("select total_paise from invoice where batch_key = 'late:" + late + "'"));
+        assertEquals("1", ownerString("select count(*) from invoice where batch_key = 'late:" + late + "'"));
+        mvc.perform(as(post(due), "dev-fin802")).andExpect(status().isCreated()).andExpect(jsonPath("$.charged").value(0));
+        mvc.perform(as(get(due), "dev-fin802")).andExpect(jsonPath("$[?(@.invoiceId=='" + late + "')]", hasSize(0)));
+        ownerUpdate("update fee_concession set revoked_at = now(), revoked_by = '" + FIONA + "' where student_person_id = '" + FIONA + "' and revoked_at is null");
+
+        // Removing the rule stops further charges.
+        mvc.perform(as(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete(rule), "dev-fin802")).andExpect(status().isNoContent());
+        mvc.perform(as(get(rule), "dev-fin802")).andExpect(jsonPath("$.rule").doesNotExist());
+        mvc.perform(as(post(due), "dev-fin802")).andExpect(status().isConflict());
+    }
+
+    @Test
+    void theLedgerListsPaymentsInARangeAsASafeSpreadsheet() throws Exception {
+        fixture();
+        String inv = issue("[{\"description\":\"Ledger tuition\",\"amountPaise\":100000}]");
+        String number = JsonPath.read(mvc.perform(as(get("/api/v1/invoices/" + inv), "dev-fin802")).andReturn().getResponse().getContentAsString(), "$.invoice.number");
+        mvc.perform(json(post("/api/v1/invoices/" + inv + "/payments/offline"), "dev-fin802",
+            "{\"amountPaise\":12345,\"method\":\"UPI_OFFICE\",\"reference\":\"=HYPERLINK(1)\"}").header("Idempotency-Key", key())).andExpect(status().isCreated());
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+        String url = "/api/v1/campuses/" + NORTH + "/fees/ledger?from=" + today.minusDays(1) + "&to=" + today.plusDays(1);
+
+        String csv = mvc.perform(as(get(url), "dev-fin802")).andExpect(status().isOk())
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Content-Disposition", org.hamcrest.Matchers.startsWith("attachment")))
+            .andReturn().getResponse().getContentAsString();
+        org.junit.jupiter.api.Assertions.assertTrue(csv.startsWith("date,time,payment_id,invoice,student,student_ref,method,reference,amount_inr,status"));
+        String line = java.util.Arrays.stream(csv.split("\r\n")).filter(l -> l.contains(number)).findFirst().orElseThrow();
+        org.junit.jupiter.api.Assertions.assertTrue(line.contains(",123.45,RECEIVED"), line);
+        org.junit.jupiter.api.Assertions.assertTrue(line.contains(",'=HYPERLINK(1),"), "a reference that looks like a formula is neutralised: " + line);
+        org.junit.jupiter.api.Assertions.assertTrue(line.contains("Fiona Synthetic"));
+
+        // A day with no payments is empty; others cannot download; the range must make sense.
+        String quiet = mvc.perform(as(get("/api/v1/campuses/" + NORTH + "/fees/ledger?from=2020-01-01&to=2020-01-31"), "dev-fin802")).andExpect(status().isOk())
+            .andReturn().getResponse().getContentAsString();
+        assertEquals(1, quiet.split("\r\n").length);
+        mvc.perform(as(get(url), "dev-g811")).andExpect(status().is4xxClientError());
+        mvc.perform(as(get("/api/v1/campuses/" + NORTH + "/fees/ledger?from=2026-02-01&to=2026-01-01"), "dev-fin802")).andExpect(status().isBadRequest());
+        mvc.perform(as(get("/api/v1/campuses/" + NORTH + "/fees/ledger?from=2024-01-01&to=2026-01-01"), "dev-fin802")).andExpect(status().isBadRequest());
     }
 
     @Test

@@ -1348,3 +1348,18 @@ export interface MaintenancePlan {
   active: boolean;
   by: string;
 }
+
+export interface LateFeeRule {
+  feeHeadId: string;
+  head: string;
+  graceDays: number;
+  amountPaise: number;
+}
+
+export interface OverdueInvoice {
+  invoiceId: string;
+  number: string;
+  studentName: string;
+  dueOn: string;
+  outstandingPaise: number;
+}

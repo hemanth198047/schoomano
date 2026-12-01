@@ -1,12 +1,19 @@
 import { useState, type FormEvent } from 'react';
 import { ApiError, apiRequest } from '../api/client';
-import type { AcademicStructure, FeeConcession, GradePlan, StudentPage } from '../api/types';
+import type {
+  AcademicStructure,
+  FeeConcession,
+  GradePlan,
+  LateFeeRule,
+  OverdueInvoice,
+  StudentPage,
+} from '../api/types';
 import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
 import { Field } from '../components/Field';
 import { ErrorState, LoadingState } from '../components/States';
-import { formatPaise, rupeesToPaise } from '../lib/format';
+import { formatDate, formatPaise, rupeesToPaise } from '../lib/format';
 
 interface FeeHead {
   id: string;
@@ -517,6 +524,152 @@ export function Concessions({ yearId, campusId }: { yearId: string; campusId: st
       )}
       {message && <p role="status">{message}</p>}
       {error && <p role="alert">{error}</p>}
+    </div>
+  );
+}
+
+/** A flat late fee: set it for the campus, see what is overdue, and charge it once per overdue invoice. */
+export function LateFees({ yearId, campusId }: { yearId: string; campusId: string }) {
+  const session = useApiSession();
+  const [heads] = useApiResource<FeeHead[]>(`/api/v1/campuses/${campusId}/fee-heads`);
+  const [state, reloadRule] = useApiResource<{ rule: LateFeeRule | null }>(
+    `/api/v1/campuses/${campusId}/fee-late-rule`,
+  );
+  const rule = state.status === 'ready' ? state.data.rule : null;
+  const [due, reloadDue] = useApiResource<OverdueInvoice[]>(
+    rule ? `/api/v1/academic-years/${yearId}/late-fees` : null,
+  );
+  const [head, setHead] = useState('');
+  const [grace, setGrace] = useState('7');
+  const [amount, setAmount] = useState('');
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const paise = rupeesToPaise(amount);
+  const graceDays = /^\d{1,2}$/.test(grace) ? Number(grace) : null;
+
+  async function save() {
+    setMessage(null);
+    setError(null);
+    try {
+      await apiRequest(session, `/api/v1/campuses/${campusId}/fee-late-rule`, {
+        method: 'PUT',
+        body: { feeHeadId: head, graceDays, amountPaise: paise },
+      });
+      setMessage('Late fee saved.');
+      reloadRule();
+      reloadDue();
+    } catch (x) {
+      setError(oops(x));
+    }
+  }
+  async function remove() {
+    setMessage(null);
+    setError(null);
+    try {
+      await apiRequest(session, `/api/v1/campuses/${campusId}/fee-late-rule`, { method: 'DELETE' });
+      setMessage('Late fee removed.');
+      reloadRule();
+    } catch (x) {
+      setError(oops(x));
+    }
+  }
+  async function charge() {
+    setMessage(null);
+    setError(null);
+    try {
+      const r = await apiRequest<{ charged: number; totalPaise: number }>(
+        session,
+        `/api/v1/academic-years/${yearId}/late-fees`,
+        { method: 'POST' },
+      );
+      setMessage(
+        r.charged === 0
+          ? 'Nothing was overdue.'
+          : `Charged ${r.charged} late ${r.charged === 1 ? 'fee' : 'fees'}, ${formatPaise(r.totalPaise)} in all.`,
+      );
+      reloadDue();
+    } catch (x) {
+      setError(oops(x));
+    }
+  }
+
+  return (
+    <div>
+      <h3>Late fees</h3>
+      {state.status === 'loading' && <LoadingState label="Loading the late fee" />}
+      {state.status === 'error' && <ErrorState error={state.error} onRetry={reloadRule} />}
+      {rule && (
+        <p>
+          Charge <strong>{formatPaise(rule.amountPaise)}</strong> ({rule.head}) once an invoice is{' '}
+          {rule.graceDays} {rule.graceDays === 1 ? 'day' : 'days'} past due.{' '}
+          <Button variant="quiet" onClick={() => void remove()}>
+            Remove the late fee
+          </Button>
+        </p>
+      )}
+      {state.status === 'ready' && (
+        <div className="form form--inline">
+          <Field label="Late fee head">
+            {(p) => (
+              <select {...p} value={head} onChange={(e) => setHead(e.target.value)}>
+                <option value="">Choose a head</option>
+                {heads.status === 'ready' &&
+                  heads.data
+                    .filter((h) => h.status === 'ACTIVE')
+                    .map((h) => (
+                      <option key={h.id} value={h.id}>
+                        {h.name}
+                      </option>
+                    ))}
+              </select>
+            )}
+          </Field>
+          <Field label="Days of grace" hint="0 to 60">
+            {(p) => (
+              <input {...p} value={grace} inputMode="numeric" onChange={(e) => setGrace(e.target.value)} />
+            )}
+          </Field>
+          <Field label="Late fee (₹)">
+            {(p) => (
+              <input {...p} value={amount} inputMode="decimal" onChange={(e) => setAmount(e.target.value)} />
+            )}
+          </Field>
+          <Button
+            variant="primary"
+            disabled={!head || paise === null || graceDays === null}
+            onClick={() => void save()}
+          >
+            Save late fee
+          </Button>
+        </div>
+      )}
+      {rule && due.status === 'ready' && (
+        <>
+          {due.data.length === 0 ? (
+            <p className="muted">No invoices are overdue for a late fee.</p>
+          ) : (
+            <>
+              <ul className="plain-list" aria-label="Overdue invoices">
+                {due.data.map((d) => (
+                  <li key={d.invoiceId}>
+                    {d.number}, {d.studentName}, due {formatDate(d.dueOn)}, {formatPaise(d.outstandingPaise)}{' '}
+                    unpaid
+                  </li>
+                ))}
+              </ul>
+              <Button variant="primary" onClick={() => void charge()}>
+                {`Charge ${due.data.length} late ${due.data.length === 1 ? 'fee' : 'fees'}`}
+              </Button>
+            </>
+          )}
+        </>
+      )}
+      {message && <p role="status">{message}</p>}
+      {error && (
+        <p className="notice" role="alert">
+          {error}
+        </p>
+      )}
     </div>
   );
 }
