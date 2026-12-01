@@ -1122,6 +1122,8 @@ export interface MaintenanceIssue {
   resolvedAt: string | null;
   assignedToId: string | null;
   assignedTo: string | null;
+  reportedById: string;
+  photos: { id: string; fileName: string }[];
 }
 
 export interface MaintenanceAssignee {
@@ -1332,4 +1334,17 @@ export interface RoomEquipmentLine {
   roomId: string;
   item: string;
   quantity: number;
+}
+
+export interface MaintenancePlan {
+  id: string;
+  title: string;
+  description: string | null;
+  roomId: string | null;
+  roomName: string | null;
+  priority: 'LOW' | 'NORMAL' | 'URGENT';
+  everyDays: number;
+  nextDue: string;
+  active: boolean;
+  by: string;
 }

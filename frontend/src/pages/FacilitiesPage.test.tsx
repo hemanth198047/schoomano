@@ -44,9 +44,27 @@ const fan = {
   resolvedAt: null,
   assignedToId: null,
   assignedTo: null,
+  reportedById: 'p1',
+  photos: [{ id: 'ph1', fileName: 'fan.jpg' }],
 };
 const projector = { id: 'e1', roomId: 'r1', item: 'Projector', quantity: 2 };
+const plan = {
+  id: 'pl1',
+  title: 'Service extinguishers',
+  description: null,
+  roomId: null,
+  roomName: null,
+  priority: 'URGENT',
+  everyDays: 180,
+  nextDue: '2026-12-20',
+  active: true,
+  by: 'Asha',
+};
 const server = (url: string, init: { method?: string }) => {
+  if (url.includes('/maintenance-plans/') && init.method === 'POST')
+    return { body: { ...plan, active: false } };
+  if (url.endsWith('/maintenance-plans') && init.method === 'POST') return { status: 201, body: plan };
+  if (url.endsWith('/maintenance-plans')) return { body: [plan] };
   if (url.includes('/room-equipment/') && init.method === 'DELETE') return { status: 204, body: null };
   if (url.endsWith('/room-equipment')) return { body: [projector] };
   if (url.endsWith('/equipment') && init.method === 'PUT') return { body: projector };
@@ -142,6 +160,61 @@ describe('FacilitiesPage', () => {
     expect(await screen.findByText(/Projector × 2/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save item' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Remove Projector/ })).not.toBeInTheDocument();
+  });
+
+  it('shows photos of a problem and lets the reporter add one', async () => {
+    const calls = stubFetch((url, init) => {
+      if (url.endsWith('/maintenance/m1/photos') && init.method === 'POST') return { status: 201, body: fan };
+      return server(url, init);
+    });
+    const user = userEvent.setup();
+    renderWithApp(<FacilitiesPage me={person('teacher')} campuses={campuses} selectedCampusId="n" />);
+    expect(await screen.findByRole('button', { name: 'Photo fan.jpg for Broken fan' })).toBeInTheDocument();
+    const file = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'broken.png', { type: 'image/png' });
+    await user.upload(screen.getByLabelText(/Add a photo to Broken fan/), file);
+    const post = calls.find((c) => c.url.endsWith('/maintenance/m1/photos') && c.init.method === 'POST');
+    expect(post).toBeDefined();
+    expect(post?.init.body).toBeInstanceOf(FormData);
+  });
+
+  it('does not offer photos to someone else on an open problem', async () => {
+    stubFetch((url, init) =>
+      url.endsWith('/maintenance') && init.method !== 'POST'
+        ? { body: [{ ...fan, reportedById: 'someone-else' }] }
+        : server(url, init),
+    );
+    renderWithApp(<FacilitiesPage me={person('teacher')} campuses={campuses} selectedCampusId="n" />);
+    expect(await screen.findByText('Broken fan')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Add a photo to/)).not.toBeInTheDocument();
+  });
+
+  it('shows planned jobs, and lets the office plan and stop them', async () => {
+    const calls = stubFetch(server);
+    const user = userEvent.setup();
+    renderWithApp(<FacilitiesPage me={person('campus_admin')} campuses={campuses} selectedCampusId="n" />);
+    expect(await screen.findByText(/every 180 days/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText(/^Job/), 'Clean water tanks');
+    await user.clear(screen.getByLabelText(/^Repeat every/));
+    await user.type(screen.getByLabelText(/^Repeat every/), '90');
+    await user.type(screen.getByLabelText('First due'), '2026-12-15');
+    await user.click(screen.getByRole('button', { name: 'Save planned job' }));
+    const post = calls.find((c) => c.init.method === 'POST' && c.url.endsWith('/maintenance-plans'));
+    expect(JSON.parse(String(post?.init.body))).toEqual({
+      title: 'Clean water tanks',
+      priority: 'NORMAL',
+      everyDays: 90,
+      firstDue: '2026-12-15',
+    });
+    await user.click(screen.getByRole('button', { name: 'Stop planned job Service extinguishers' }));
+    expect(calls.some((c) => c.url.endsWith('/maintenance-plans/pl1/stop'))).toBe(true);
+  });
+
+  it('shows planned jobs to a teacher without the planning controls', async () => {
+    stubFetch(server);
+    renderWithApp(<FacilitiesPage me={person('teacher')} campuses={campuses} selectedCampusId="n" />);
+    expect(await screen.findByText(/every 180 days/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save planned job' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Stop planned job/ })).not.toBeInTheDocument();
   });
 
   it('lets the campus office resolve a problem with a note', async () => {

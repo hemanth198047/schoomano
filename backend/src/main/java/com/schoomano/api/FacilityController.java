@@ -5,8 +5,11 @@ import com.schoomano.domain.access.Resource;
 import com.schoomano.platform.ApiException;
 import com.schoomano.platform.AuditWriter;
 import com.schoomano.platform.Authorizer;
+import com.schoomano.platform.FileScanner;
 import com.schoomano.platform.RequestContext;
 import com.schoomano.platform.TenantTx;
+import com.schoomano.platform.UploadedFile;
+import com.schoomano.domain.documents.UploadRules;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -21,7 +24,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -32,8 +38,10 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 /**
  * M21 facilities. Staff book the campus's rooms for a purpose (two bookings can never overlap, enforced in the
@@ -51,7 +59,10 @@ public class FacilityController {
     private final AuditWriter audit;
     private final AcademicAccess access;
 
-    public FacilityController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access) {
+    private final FileScanner scanner;
+
+    public FacilityController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, FileScanner scanner) {
+        this.scanner = scanner;
         this.tenantTx = tenantTx;
         this.authz = authz;
         this.audit = audit;
@@ -80,7 +91,16 @@ public class FacilityController {
 
     public record IssueView(UUID id, UUID roomId, String roomName, String title, String description, String priority, String status,
                             String reportedBy, OffsetDateTime reportedAt, String resolution, OffsetDateTime resolvedAt,
-                            UUID assignedToId, String assignedTo) { }
+                            UUID assignedToId, String assignedTo, UUID reportedById, List<PhotoView> photos) { }
+
+    public record PlanRequest(@NotBlank @Size(min = 3, max = 120) String title, @Size(max = 2000) String description, UUID roomId,
+                              @NotNull @Pattern(regexp = "LOW|NORMAL|URGENT") String priority,
+                              @Min(7) @Max(366) int everyDays, @NotNull LocalDate firstDue) { }
+
+    public record PlanView(UUID id, String title, String description, UUID roomId, String roomName, String priority, int everyDays,
+                           LocalDate nextDue, boolean active, String by) { }
+
+    public record PhotoView(UUID id, String fileName) { }
 
     public record Assignee(UUID personId, String name, String designation) { }
 
@@ -302,6 +322,119 @@ public class FacilityController {
         });
     }
 
+    /** Adds a photo of the problem. The person who reported it, or a facility manager, may. Permanent; scanned before it is stored. */
+    @PostMapping("/maintenance/{id}/photos")
+    @ResponseStatus(HttpStatus.CREATED)
+    public IssueView addPhoto(RequestContext ctx, @PathVariable UUID id, @RequestPart("file") MultipartFile file) {
+        UploadedFile up = UploadedFile.accept(file, scanner);
+        if (!up.contentType().startsWith("image/")) {
+            throw ApiException.badRequest("photos_only", "Add a PNG or JPEG photo.");
+        }
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Map<String, Object> row = jdbc.queryForList("select campus_id, reported_by, status from maintenance_request where id = ?", id)
+                .stream().findFirst().orElseThrow(ApiException::notFound);
+            boolean mine = ctx.actor().personId().equals(row.get("reported_by"));
+            require(jdbc, ctx, mine ? Permission.FACILITY_REQUEST : Permission.FACILITY_MANAGE, (UUID) row.get("campus_id"));
+            if ("RESOLVED".equals(row.get("status"))) {
+                throw new ApiException(HttpStatus.CONFLICT, "already_resolved", "This request is resolved and takes no more photos.");
+            }
+            try {
+                UUID photo = jdbc.queryForObject("""
+                    insert into maintenance_photo (tenant_id, request_id, file_name, content_type, size_bytes, sha256, content, uploaded_by)
+                    values (?, ?, ?, ?, ?, ?, ?, ?) returning id
+                    """, UUID.class, ctx.tenant().value(), id, up.fileName(), up.contentType(), up.bytes().length, up.sha256(), up.bytes(),
+                    ctx.actor().personId());
+                audit.write(jdbc, ctx, "facility.photo_added", "maintenance_request", id.toString(), "SUCCESS", null, Map.of("photoId", photo.toString()));
+            } catch (DataIntegrityViolationException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "too_many_photos", "A request can have at most 5 photos.");
+            }
+            return issues(jdbc, "m.id = ?", id).get(0);
+        });
+    }
+
+    /** Downloads a photo. Always as an attachment. Anyone who can see the campus's requests may. */
+    @GetMapping("/maintenance/{id}/photos/{photoId}")
+    public ResponseEntity<byte[]> photo(RequestContext ctx, @PathVariable UUID id, @PathVariable UUID photoId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID campusId = jdbc.query("select campus_id from maintenance_request where id = ?", (rs, i) -> rs.getObject(1, UUID.class), id)
+                .stream().findFirst().orElseThrow(ApiException::notFound);
+            require(jdbc, ctx, Permission.FACILITY_READ, campusId);
+            List<Map<String, Object>> rows = jdbc.queryForList(
+                "select file_name, content_type, content from maintenance_photo where id = ? and request_id = ?", photoId, id);
+            if (rows.isEmpty()) {
+                throw ApiException.notFound();
+            }
+            Map<String, Object> r = rows.get(0);
+            return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, UploadRules.contentDisposition((String) r.get("file_name")))
+                .header("X-Content-Type-Options", "nosniff")
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .contentType(MediaType.parseMediaType((String) r.get("content_type")))
+                .body((byte[]) r.get("content"));
+        });
+    }
+
+    // ---- planned maintenance ---------------------------------------------------------------------------------
+
+    @GetMapping("/campuses/{campusId}/maintenance-plans")
+    public List<PlanView> plans(RequestContext ctx, @PathVariable UUID campusId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            require(jdbc, ctx, Permission.FACILITY_READ, campusId);
+            return plans(jdbc, "p.campus_id = ?", campusId);
+        });
+    }
+
+    /** A job that comes round again. The first request is raised on the first due date, then every so many days. */
+    @PostMapping("/campuses/{campusId}/maintenance-plans")
+    @ResponseStatus(HttpStatus.CREATED)
+    public PlanView createPlan(RequestContext ctx, @PathVariable UUID campusId, @Valid @RequestBody PlanRequest req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            require(jdbc, ctx, Permission.FACILITY_MANAGE, campusId);
+            try {
+                UUID id = jdbc.queryForObject("""
+                    insert into maintenance_plan (tenant_id, campus_id, room_id, title, description, priority, every_days, next_due, created_by)
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
+                    """, UUID.class, ctx.tenant().value(), campusId, req.roomId(), req.title().trim(),
+                    req.description() == null || req.description().isBlank() ? null : req.description().trim(), req.priority(), req.everyDays(),
+                    req.firstDue(), ctx.actor().personId());
+                audit.write(jdbc, ctx, "facility.plan_created", "maintenance_plan", id.toString(), "SUCCESS", null,
+                    Map.of("everyDays", String.valueOf(req.everyDays())));
+                return plans(jdbc, "p.id = ?", id).get(0);
+            } catch (DataIntegrityViolationException e) {
+                String m = String.valueOf(e.getMostSpecificCause().getMessage());
+                if (m.contains("past")) {
+                    throw ApiException.badRequest("invalid_date", "The first due date cannot be in the past.");
+                }
+                throw ApiException.badRequest("invalid_plan", "Check the room and the interval.");
+            }
+        });
+    }
+
+    @PostMapping("/maintenance-plans/{id}/stop")
+    public PlanView stopPlan(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID campusId = jdbc.query("select campus_id from maintenance_plan where id = ?", (rs, i) -> rs.getObject(1, UUID.class), id)
+                .stream().findFirst().orElseThrow(ApiException::notFound);
+            require(jdbc, ctx, Permission.FACILITY_MANAGE, campusId);
+            if (jdbc.update("update maintenance_plan set active = false, stopped_at = now() where id = ? and active", id) == 0) {
+                throw new ApiException(HttpStatus.CONFLICT, "already_stopped", "This plan is already stopped.");
+            }
+            audit.write(jdbc, ctx, "facility.plan_stopped", "maintenance_plan", id.toString(), "SUCCESS", null, Map.of());
+            return plans(jdbc, "p.id = ?", id).get(0);
+        });
+    }
+
+    private List<PlanView> plans(JdbcTemplate jdbc, String where, Object... args) {
+        return jdbc.query("""
+            select p.id, p.title, p.description, p.room_id, r.name, p.priority, p.every_days, p.next_due, p.active,
+                   trim(coalesce(c.given_name, '') || ' ' || coalesce(c.family_name, ''))
+              from maintenance_plan p left join room r on r.tenant_id = p.tenant_id and r.id = p.room_id
+                   join person c on c.tenant_id = p.tenant_id and c.id = p.created_by
+             where """ + " " + where + " order by not p.active, p.next_due, p.title",
+            (rs, i) -> new PlanView(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getObject(4, UUID.class), rs.getString(5),
+                rs.getString(6), rs.getInt(7), rs.getObject(8, LocalDate.class), rs.getBoolean(9), rs.getString(10)), args);
+    }
+
     @PostMapping("/maintenance/{id}/start")
     public IssueView start(RequestContext ctx, @PathVariable UUID id) {
         return tenantTx.run(ctx.tenant(), jdbc -> {
@@ -387,14 +520,26 @@ public class FacilityController {
     private List<IssueView> issues(JdbcTemplate jdbc, String where, Object... args) {
         RowMapper<IssueView> map = (rs, i) -> new IssueView(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4),
             rs.getString(5), rs.getString(6), rs.getString(7), rs.getString(8), rs.getObject(9, OffsetDateTime.class), rs.getString(10),
-            rs.getObject(11, OffsetDateTime.class), rs.getObject(12, UUID.class), rs.getString(13));
-        return jdbc.query("""
+            rs.getObject(11, OffsetDateTime.class), rs.getObject(12, UUID.class), rs.getString(13), rs.getObject(14, UUID.class), List.of());
+        List<IssueView> found = jdbc.query("""
             select m.id, m.room_id, r.name, m.title, m.description, m.priority, m.status,
                    trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), m.reported_at, m.resolution, m.resolved_at,
-                   m.assigned_to, trim(coalesce(a.given_name, '') || ' ' || coalesce(a.family_name, ''))
+                   m.assigned_to, trim(coalesce(a.given_name, '') || ' ' || coalesce(a.family_name, '')), m.reported_by
               from maintenance_request m left join room r on r.tenant_id = m.tenant_id and r.id = m.room_id
                    left join person a on a.tenant_id = m.tenant_id and a.id = m.assigned_to
                    join person p on p.tenant_id = m.tenant_id and p.id = m.reported_by
              where """ + " " + where + " order by m.status = 'RESOLVED', case m.priority when 'URGENT' then 0 when 'NORMAL' then 1 else 2 end, m.reported_at desc", map, args);
+        if (found.isEmpty()) {
+            return found;
+        }
+        Map<UUID, List<PhotoView>> photos = new java.util.HashMap<>();
+        jdbc.query("select request_id, id, file_name from maintenance_photo where request_id = any(?) order by uploaded_at",
+            rs -> {
+                photos.computeIfAbsent(rs.getObject(1, UUID.class), k -> new java.util.ArrayList<>())
+                    .add(new PhotoView(rs.getObject(2, UUID.class), rs.getString(3)));
+            }, (Object) found.stream().map(IssueView::id).toArray(UUID[]::new));
+        return found.stream().map(v -> new IssueView(v.id(), v.roomId(), v.roomName(), v.title(), v.description(), v.priority(), v.status(),
+            v.reportedBy(), v.reportedAt(), v.resolution(), v.resolvedAt(), v.assignedToId(), v.assignedTo(), v.reportedById(),
+            photos.getOrDefault(v.id(), List.of()))).toList();
     }
 }

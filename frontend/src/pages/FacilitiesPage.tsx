@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { ApiError, apiRequest } from '../api/client';
+import { ApiError, apiBlob, apiRequest } from '../api/client';
 import type {
   Campus,
   FacilityRoom,
   MaintenanceAssignee,
   MaintenanceIssue,
+  MaintenancePlan,
   Me,
   RoomBooking,
   RoomEquipmentLine,
@@ -15,7 +16,7 @@ import { Button } from '../components/Button';
 import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
-import { formatDateTime, localInputToIsoIst } from '../lib/format';
+import { formatDate, formatDateTime, localInputToIsoIst } from '../lib/format';
 
 const has = (me: Me, ...keys: string[]) => me.roles.some((r) => keys.includes(r.roleKey));
 export const canManageFacilities = (me: Me) => has(me, 'campus_admin', 'group_admin');
@@ -82,6 +83,7 @@ function Body({ me, campusId }: { me: Me; campusId: string }) {
       <Bookings me={me} campusId={campusId} rooms={roomList} />
       <Equipment me={me} campusId={campusId} rooms={roomList} />
       <Issues me={me} campusId={campusId} rooms={roomList} />
+      <Plans me={me} campusId={campusId} rooms={roomList} />
     </>
   );
 }
@@ -340,6 +342,215 @@ function Bookings({ me, campusId, rooms }: { me: Me; campusId: string; rooms: Fa
   );
 }
 
+function Plans({ me, campusId, rooms }: { me: Me; campusId: string; rooms: FacilityRoom[] }) {
+  const session = useApiSession();
+  const [list, reload] = useApiResource<MaintenancePlan[]>(`/api/v1/campuses/${campusId}/maintenance-plans`);
+  const [title, setTitle] = useState('');
+  const [roomId, setRoomId] = useState('');
+  const [everyDays, setEveryDays] = useState('90');
+  const [firstDue, setFirstDue] = useState('');
+  const [priority, setPriority] = useState<MaintenancePlan['priority']>('NORMAL');
+  const [error, setError] = useState<string | null>(null);
+  const manage = canManageFacilities(me);
+
+  async function create() {
+    setError(null);
+    try {
+      await apiRequest(session, `/api/v1/campuses/${campusId}/maintenance-plans`, {
+        method: 'POST',
+        body: {
+          title: title.trim(),
+          roomId: roomId || undefined,
+          priority,
+          everyDays: Number(everyDays),
+          firstDue,
+        },
+      });
+      setTitle('');
+      setRoomId('');
+      setFirstDue('');
+      reload();
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+  async function stop(id: string) {
+    setError(null);
+    try {
+      await apiRequest(session, `/api/v1/maintenance-plans/${id}/stop`, { method: 'POST' });
+      reload();
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  return (
+    <section aria-labelledby="plan-h">
+      <h2 id="plan-h">Planned maintenance</h2>
+      {list.status === 'loading' && <LoadingState label="Loading plans" />}
+      {list.status === 'error' && <ErrorState error={list.error} onRetry={reload} />}
+      {list.status === 'ready' &&
+        (list.data.length === 0 ? (
+          <EmptyState title="No planned jobs" />
+        ) : (
+          <ul className="plain-list">
+            {list.data.map((p) => (
+              <li key={p.id}>
+                <strong>{p.title}</strong>{' '}
+                <span className="muted">
+                  {p.roomName ? `${p.roomName}, ` : ''}every {p.everyDays} days,{' '}
+                  {p.active ? `next due ${formatDate(p.nextDue)}` : 'stopped'}, planned by {p.by}
+                </span>{' '}
+                {manage && p.active && (
+                  <Button variant="quiet" onClick={() => void stop(p.id)}>
+                    {`Stop planned job ${p.title}`}
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        ))}
+      {manage && (
+        <>
+          <h3>Plan a job</h3>
+          <div className="form form--inline">
+            <Field label="Job" hint="A request with this title is raised each time it is due">
+              {(p) => (
+                <input {...p} value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} />
+              )}
+            </Field>
+            <Field label="Room for the job" hint="Optional">
+              {(p) => (
+                <select {...p} value={roomId} onChange={(e) => setRoomId(e.target.value)}>
+                  <option value="">Whole campus</option>
+                  {rooms.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+            <Field label="Repeat every (days)" hint="7 to 366">
+              {(p) => (
+                <input
+                  {...p}
+                  type="number"
+                  min={7}
+                  max={366}
+                  value={everyDays}
+                  onChange={(e) => setEveryDays(e.target.value)}
+                />
+              )}
+            </Field>
+            <Field label="First due">
+              {(p) => (
+                <input {...p} type="date" value={firstDue} onChange={(e) => setFirstDue(e.target.value)} />
+              )}
+            </Field>
+            <Field label="Priority of the job">
+              {(p) => (
+                <select
+                  {...p}
+                  value={priority}
+                  onChange={(e) => setPriority(e.target.value as MaintenancePlan['priority'])}
+                >
+                  <option value="LOW">Low</option>
+                  <option value="NORMAL">Normal</option>
+                  <option value="URGENT">Urgent</option>
+                </select>
+              )}
+            </Field>
+          </div>
+          {error && (
+            <p className="notice" role="alert">
+              {error}
+            </p>
+          )}
+          <p className="form__actions">
+            <Button
+              variant="primary"
+              disabled={title.trim().length < 3 || !firstDue || Number(everyDays) < 7}
+              onClick={() => void create()}
+            >
+              Save planned job
+            </Button>
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
+function IssuePhotos({
+  issue,
+  canAdd,
+  onChanged,
+}: {
+  issue: MaintenanceIssue;
+  canAdd: boolean;
+  onChanged: () => void;
+}) {
+  const session = useApiSession();
+  const [error, setError] = useState<string | null>(null);
+
+  async function add(file: File) {
+    setError(null);
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      await apiRequest(session, `/api/v1/maintenance/${issue.id}/photos`, { method: 'POST', form });
+      onChanged();
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+  async function download(id: string, fileName: string) {
+    setError(null);
+    try {
+      const blob = await apiBlob(session, `/api/v1/maintenance/${issue.id}/photos/${id}`);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  return (
+    <>
+      {issue.photos.map((p) => (
+        <Button key={p.id} variant="quiet" onClick={() => void download(p.id, p.fileName)}>
+          {`Photo ${p.fileName} for ${issue.title}`}
+        </Button>
+      ))}
+      {canAdd && issue.status !== 'RESOLVED' && issue.photos.length < 5 && (
+        <Field
+          label={`Add a photo to ${issue.title}`}
+          hint="PNG or JPEG, up to 5 MB. It cannot be removed later."
+        >
+          {(p) => (
+            <input
+              {...p}
+              type="file"
+              accept="image/png,image/jpeg"
+              onChange={(ev) => {
+                const file = ev.target.files?.[0];
+                ev.target.value = '';
+                if (file) void add(file);
+              }}
+            />
+          )}
+        </Field>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </>
+  );
+}
+
 function Issues({ me, campusId, rooms }: { me: Me; campusId: string; rooms: FacilityRoom[] }) {
   const session = useApiSession();
   const [list, reload] = useApiResource<MaintenanceIssue[]>(`/api/v1/campuses/${campusId}/maintenance`);
@@ -399,6 +610,11 @@ function Issues({ me, campusId, rooms }: { me: Me; campusId: string; rooms: Faci
                   {i.assignedTo ? `. With ${i.assignedTo}` : ''}
                   {i.resolution ? `. Done: ${i.resolution}` : ''}
                 </span>{' '}
+                <IssuePhotos
+                  issue={i}
+                  canAdd={canManageFacilities(me) || i.reportedById === me.personId}
+                  onChanged={reload}
+                />{' '}
                 {canManageFacilities(me) && i.status !== 'RESOLVED' && people.status === 'ready' && (
                   <select
                     aria-label={`Give ${i.title} to`}

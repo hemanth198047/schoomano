@@ -6,7 +6,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+
 import com.jayway.jsonpath.JsonPath;
+import org.springframework.mock.web.MockMultipartFile;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -175,6 +178,84 @@ class FacilityApiIT extends ApiITSupport {
         mvc.perform(as(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/api/v1/room-equipment/" + first), "dev-fc-a02")).andExpect(status().isNotFound());
         mvc.perform(as(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/api/v1/room-equipment/" + first), "dev-fc-a01")).andExpect(status().isNoContent());
         mvc.perform(as(get(list), "dev-fc-a02")).andExpect(jsonPath("$[?(@.roomId=='" + ROOM + "')]").isEmpty());
+    }
+
+    @Test
+    void aProblemCanHavePhotosThatAreKeptAndCapped() throws Exception {
+        staff("a01", "dev-fc-a01", "campus_admin");
+        staff("a02", "dev-fc-a02", "teacher");
+        staff("a03", "dev-fc-a03", "teacher");
+        byte[] png = {(byte) 0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3};
+        String issue = JsonPath.read(create("/api/v1/campuses/" + CAMPUS + "/maintenance", "dev-fc-a02", "{\"title\":\"Leaking tap\",\"priority\":\"NORMAL\"}"), "$.id");
+        String photos = "/api/v1/maintenance/" + issue + "/photos";
+
+        // Only the reporter or the office adds; it must be a real picture.
+        mvc.perform(multipart(photos).file(new MockMultipartFile("file", "tap.png", "image/png", png)).header("Authorization", dev("dev-fc-a03"))).andExpect(status().isNotFound());
+        mvc.perform(multipart(photos).file(new MockMultipartFile("file", "tap.png", "image/png", "<html>x</html>".getBytes())).header("Authorization", dev("dev-fc-a02")))
+            .andExpect(status().isBadRequest());
+        mvc.perform(multipart(photos).file(new MockMultipartFile("file", "tap.pdf", "application/pdf", "%PDF-1.4 x".getBytes())).header("Authorization", dev("dev-fc-a02")))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("photos_only"));
+        String photo = JsonPath.read(mvc.perform(multipart(photos).file(new MockMultipartFile("file", "../tap.png", "image/png", png)).header("Authorization", dev("dev-fc-a02")))
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.photos.length()").value(1)).andExpect(jsonPath("$.photos[0].fileName").value("tap.png"))
+            .andReturn().getResponse().getContentAsString(), "$.photos[0].id");
+        mvc.perform(multipart(photos).file(new MockMultipartFile("file", "office.png", "image/png", png)).header("Authorization", dev("dev-fc-a01"))).andExpect(status().isCreated());
+
+        // Everyone with facilities access sees and downloads it as an attachment; others see nothing.
+        byte[] got = mvc.perform(as(get(photos + "/" + photo), "dev-fc-a03")).andExpect(status().isOk())
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("X-Content-Type-Options", "nosniff"))
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Content-Disposition", org.hamcrest.Matchers.startsWith("attachment")))
+            .andReturn().getResponse().getContentAsByteArray();
+        org.junit.jupiter.api.Assertions.assertArrayEquals(png, got);
+        mvc.perform(as(get(photos + "/" + photo), "dev-other")).andExpect(status().isNotFound());
+        mvc.perform(as(get("/api/v1/campuses/" + CAMPUS + "/maintenance"), "dev-fc-a03"))
+            .andExpect(jsonPath("$[?(@.id=='" + issue + "')].photos.length()").value(org.hamcrest.Matchers.hasItem(2)));
+
+        // Five at most, and none once it is resolved.
+        for (int i = 0; i < 3; i++) {
+            mvc.perform(multipart(photos).file(new MockMultipartFile("file", "p" + i + ".png", "image/png", png)).header("Authorization", dev("dev-fc-a02"))).andExpect(status().isCreated());
+        }
+        mvc.perform(multipart(photos).file(new MockMultipartFile("file", "p6.png", "image/png", png)).header("Authorization", dev("dev-fc-a02")))
+            .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("too_many_photos"));
+        String other = JsonPath.read(create("/api/v1/campuses/" + CAMPUS + "/maintenance", "dev-fc-a02", "{\"title\":\"Cracked glass\",\"priority\":\"LOW\"}"), "$.id");
+        mvc.perform(post("/api/v1/maintenance/" + other + "/start").header("Authorization", dev("dev-fc-a01"))).andExpect(status().isOk());
+        mvc.perform(json(post("/api/v1/maintenance/" + other + "/resolve"), "dev-fc-a01", "{\"resolution\":\"Replaced the pane\"}")).andExpect(status().isOk());
+        mvc.perform(multipart("/api/v1/maintenance/" + other + "/photos").file(new MockMultipartFile("file", "late.png", "image/png", png)).header("Authorization", dev("dev-fc-a02")))
+            .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("already_resolved"));
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    com.schoomano.api.PlannedMaintenanceRaiser raiser;
+
+    @Test
+    void plannedJobsRaiseARequestWhenDueAndCanBeStopped() throws Exception {
+        staff("a01", "dev-fc-a01", "campus_admin");
+        staff("a02", "dev-fc-a02", "teacher");
+        String plans = "/api/v1/campuses/" + CAMPUS + "/maintenance-plans";
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+        String ok = "{\"title\":\"Service fire extinguishers\",\"priority\":\"URGENT\",\"everyDays\":180,\"firstDue\":\"" + today + "\"}";
+
+        // The office plans; teachers can look but not plan; sensible intervals and dates only.
+        mvc.perform(json(post(plans), "dev-fc-a02", ok)).andExpect(status().isNotFound());
+        mvc.perform(json(post(plans), "dev-fc-a01", ok.replace("180", "3"))).andExpect(status().isBadRequest());
+        mvc.perform(json(post(plans), "dev-fc-a01", ok.replace(today.toString(), today.minusDays(2).toString()))).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("invalid_date"));
+        String plan = JsonPath.read(create(plans, "dev-fc-a01", ok), "$.id");
+        mvc.perform(as(get(plans), "dev-fc-a02")).andExpect(status().isOk()).andExpect(jsonPath("$[0].title").value("Service fire extinguishers"))
+            .andExpect(jsonPath("$[0].nextDue").value(today.toString()));
+
+        // When the day comes a request is raised once, and the plan moves on.
+        assertEquals(1, raiser.runOnce());
+        mvc.perform(as(get("/api/v1/campuses/" + CAMPUS + "/maintenance"), "dev-fc-a02"))
+            .andExpect(jsonPath("$[?(@.title=='Service fire extinguishers')].priority").value(org.hamcrest.Matchers.hasItem("URGENT")));
+        assertEquals(0, raiser.runOnce());
+        mvc.perform(as(get(plans), "dev-fc-a02")).andExpect(jsonPath("$[0].nextDue").value(today.plusDays(180).toString()));
+
+        // Stopping is permanent.
+        mvc.perform(post("/api/v1/maintenance-plans/" + plan + "/stop").header("Authorization", dev("dev-fc-a02"))).andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/maintenance-plans/" + plan + "/stop").header("Authorization", dev("dev-fc-a01"))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.active").value(false));
+        mvc.perform(post("/api/v1/maintenance-plans/" + plan + "/stop").header("Authorization", dev("dev-fc-a01"))).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("already_stopped"));
     }
 
     @Test

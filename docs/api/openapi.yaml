@@ -4489,6 +4489,71 @@ paths:
         '400': { description: invalid_assignee, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { description: already_resolved, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/maintenance/{id}/photos:
+    post:
+      tags: [Facilities]
+      summary: Add a PNG or JPEG photo of the problem (the reporter with FACILITY_REQUEST, or FACILITY_MANAGE). At most 5, none once resolved, permanent
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { type: object, required: [file], properties: { file: { type: string, format: binary } } }
+      responses:
+        '201': { description: The request with its photos, content: { application/json: { schema: { $ref: '#/components/schemas/MaintenanceIssue' } } } }
+        '400': { description: photos_only or unsupported_file, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: already_resolved or too_many_photos, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/maintenance/{id}/photos/{photoId}:
+    get:
+      tags: [Facilities]
+      summary: Download a photo as an attachment (FACILITY_READ)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: photoId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: The photo bytes, content: { image/png: { schema: { type: string, format: binary } }, image/jpeg: { schema: { type: string, format: binary } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/campuses/{campusId}/maintenance-plans:
+    parameters:
+      - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Facilities]
+      summary: Planned jobs, active ones first by next due date (FACILITY_READ)
+      responses:
+        '200': { description: Plans, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/MaintenancePlan' } } } } }
+    post:
+      tags: [Facilities]
+      summary: Plan a job that comes round again. A request is raised on each due date unless the last one is unresolved (FACILITY_MANAGE)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, priority, everyDays, firstDue]
+              properties:
+                title: { type: string, minLength: 3, maxLength: 120 }
+                description: { type: string, maxLength: 2000 }
+                roomId: { type: string, format: uuid, nullable: true }
+                priority: { type: string, enum: [LOW, NORMAL, URGENT] }
+                everyDays: { type: integer, minimum: 7, maximum: 366 }
+                firstDue: { type: string, format: date }
+      responses:
+        '201': { description: Planned, content: { application/json: { schema: { $ref: '#/components/schemas/MaintenancePlan' } } } }
+        '400': { description: invalid_date or invalid_plan, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/maintenance-plans/{id}/stop:
+    post:
+      tags: [Facilities]
+      summary: Stop a planned job for good (FACILITY_MANAGE)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Stopped, content: { application/json: { schema: { $ref: '#/components/schemas/MaintenancePlan' } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: already_stopped, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/maintenance/{id}/start:
     post:
       tags: [Facilities]
@@ -6528,6 +6593,25 @@ components:
         reportedAt: { type: string, format: date-time }
         resolution: { type: string, nullable: true }
         resolvedAt: { type: string, format: date-time, nullable: true }
+        assignedToId: { type: string, format: uuid, nullable: true }
+        assignedTo: { type: string, nullable: true }
+        reportedById: { type: string, format: uuid }
+        photos:
+          type: array
+          items: { type: object, properties: { id: { type: string, format: uuid }, fileName: { type: string } } }
+    MaintenancePlan:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        description: { type: string, nullable: true }
+        roomId: { type: string, format: uuid, nullable: true }
+        roomName: { type: string, nullable: true }
+        priority: { type: string, enum: [LOW, NORMAL, URGENT] }
+        everyDays: { type: integer }
+        nextDue: { type: string, format: date }
+        active: { type: boolean }
+        by: { type: string }
     WorkflowStep:
       type: object
       properties:
