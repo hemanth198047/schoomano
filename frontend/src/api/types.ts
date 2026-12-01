@@ -1326,3 +1326,10 @@ export interface ScheduledNotice {
   mine: boolean;
   error: string | null;
 }
+
+export interface RoomEquipmentLine {
+  id: string;
+  roomId: string;
+  item: string;
+  quantity: number;
+}

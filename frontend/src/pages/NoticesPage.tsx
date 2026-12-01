@@ -141,6 +141,8 @@ function Compose({
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [sendAt, setSendAt] = useState('');
+  const [moving, setMoving] = useState<string | null>(null);
+  const [newTime, setNewTime] = useState('');
   const [scheduled, reloadScheduled] = useApiResource<ScheduledNotice[]>(
     campusId ? `/api/v1/campuses/${campusId}/notices/scheduled` : null,
   );
@@ -166,6 +168,22 @@ function Compose({
       reloadTemplates();
     } catch (e) {
       setError(e instanceof ApiError ? e.detail : 'Something went wrong. Try again.');
+    }
+  }
+
+  async function moveScheduled(id: string) {
+    setMessage(null);
+    setError(null);
+    try {
+      await apiRequest(session, `/api/v1/notices/scheduled/${id}/time`, {
+        method: 'PUT',
+        body: { sendAt: localInputToIsoIst(newTime) },
+      });
+      setMoving(null);
+      setNewTime('');
+      reloadScheduled();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : 'Something went wrong.');
     }
   }
 
@@ -342,9 +360,29 @@ function Compose({
                 <strong>{n.title}</strong>, {n.audience},{' '}
                 {n.status === 'FAILED' ? 'could not be sent' : 'goes out'} {formatDateTime(n.sendAt)}, written
                 by {n.by}{' '}
+                <Button variant="quiet" onClick={() => setMoving(moving === n.id ? null : n.id)}>
+                  {`Change time for ${n.title}`}
+                </Button>{' '}
                 <Button variant="quiet" onClick={() => void cancelScheduled(n.id)}>
                   {`Cancel scheduled notice ${n.title}`}
                 </Button>
+                {moving === n.id && (
+                  <span>
+                    <Field label={`New time for ${n.title}`}>
+                      {(p) => (
+                        <input
+                          {...p}
+                          type="datetime-local"
+                          value={newTime}
+                          onChange={(e) => setNewTime(e.target.value)}
+                        />
+                      )}
+                    </Field>
+                    <Button variant="primary" disabled={!newTime} onClick={() => void moveScheduled(n.id)}>
+                      {`Save new time for ${n.title}`}
+                    </Button>
+                  </span>
+                )}
               </li>
             ))}
           </ul>

@@ -57,6 +57,8 @@ public class NoticeController {
     public record NoticeRequest(@NotBlank @Size(min = 3, max = 120) String title, @NotBlank @Size(max = 2000) String body,
                                 UUID sectionId, OffsetDateTime sendAt) { }
 
+    public record Reschedule(@jakarta.validation.constraints.NotNull OffsetDateTime sendAt) { }
+
     public record ScheduledNotice(UUID id, String title, String audience, OffsetDateTime sendAt, String status, String by, boolean mine,
                                   String error) { }
 
@@ -227,6 +229,30 @@ public class NoticeController {
             }
             audit.write(jdbc, ctx, "notice.schedule_cancelled", "notice_scheduled", id.toString(), "SUCCESS", null, Map.of());
             return Map.<String, Object>of("cancelled", true);
+        });
+    }
+
+    /** Moves a waiting notice to another time. A failed notice given a new time is put back in the queue. */
+    @PutMapping("/notices/scheduled/{id}/time")
+    public Map<String, Object> reschedule(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody Reschedule req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Map<String, Object> row = jdbc.queryForList("select campus_id, created_by from notice_scheduled where id = ?", id)
+                .stream().findFirst().orElseThrow(ApiException::notFound);
+            requireSender(jdbc, ctx, (UUID) row.get("campus_id"));
+            boolean office = ctx.actor().grants().stream().anyMatch(g -> OFFICE_ROLES.contains(g.roleKey()));
+            if (!office && !ctx.actor().personId().equals(row.get("created_by"))) {
+                throw ApiException.notFound();
+            }
+            try {
+                jdbc.update("update notice_scheduled set send_at = ? where id = ?", req.sendAt(), id);
+            } catch (DataIntegrityViolationException e) {
+                if (String.valueOf(e.getMostSpecificCause().getMessage()).contains("between 5 minutes")) {
+                    throw ApiException.badRequest("invalid_send_time", "Choose a time between 5 minutes and 90 days from now.");
+                }
+                throw new ApiException(HttpStatus.CONFLICT, "already_settled", "This notice has already gone out or been cancelled.");
+            }
+            audit.write(jdbc, ctx, "notice.rescheduled", "notice_scheduled", id.toString(), "SUCCESS", null, Map.of("sendAt", req.sendAt().toString()));
+            return Map.<String, Object>of("sendAt", req.sendAt().toString());
         });
     }
 

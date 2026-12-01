@@ -131,6 +131,8 @@ describe('NoticesPage', () => {
           ],
         };
       if (url.includes('/notices/scheduled/sc1/cancel')) return { body: { cancelled: true } };
+      if (url.endsWith('/notices/scheduled/sc1/time') && init.method === 'PUT')
+        return { body: { sendAt: 'x' } };
       if (url.endsWith('/notices') && init.method === 'POST')
         return { status: 201, body: { id: 'sc2', scheduled: true, sendAt: 'x' } };
       if (url.endsWith('/notices')) return { body: [] };
@@ -146,6 +148,11 @@ describe('NoticesPage', () => {
     expect(await screen.findByText(/^Scheduled for/)).toBeInTheDocument();
     const post = calls.find((c) => c.init.method === 'POST' && c.url.endsWith('/notices'))!;
     expect(JSON.parse(String(post.init.body))).toMatchObject({ sendAt: '2026-12-04T18:00:00+05:30' });
+    await userEvent.click(screen.getByRole('button', { name: 'Change time for Kit reminder' }));
+    await userEvent.type(screen.getByLabelText('New time for Kit reminder'), '2026-12-06T09:30');
+    await userEvent.click(screen.getByRole('button', { name: 'Save new time for Kit reminder' }));
+    const put = calls.find((c) => c.init.method === 'PUT')!;
+    expect(JSON.parse(String(put.init.body))).toEqual({ sendAt: '2026-12-06T09:30:00+05:30' });
     await userEvent.click(screen.getByRole('button', { name: 'Cancel scheduled notice Kit reminder' }));
     expect(calls.some((c) => c.url.endsWith('/notices/scheduled/sc1/cancel'))).toBe(true);
   });

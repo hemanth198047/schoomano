@@ -1814,6 +1814,22 @@ paths:
                     by: { type: string }
                     mine: { type: boolean }
                     error: { type: string, nullable: true }
+  /api/v1/notices/scheduled/{id}/time:
+    put:
+      tags: [Notices]
+      summary: Move a waiting notice to another time; a failed notice given a new time goes back in the queue (its writer, or office roles)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [sendAt], properties: { sendAt: { type: string, format: date-time } } }
+      responses:
+        '200': { description: Moved }
+        '400': { description: invalid_send_time, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: already_settled, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/notices/scheduled/{id}/cancel:
     post:
       tags: [Notices]
@@ -4358,6 +4374,56 @@ paths:
         '200': { description: How many weeks were cancelled, content: { application/json: { schema: { type: object, properties: { cancelled: { type: integer } } } } } }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { description: already_cancelled (no upcoming weeks left), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/campuses/{campusId}/room-equipment:
+    get:
+      tags: [Facilities]
+      summary: What each room on the campus has (FACILITY_READ)
+      parameters:
+        - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Equipment lines, by room name then item
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: string, format: uuid }
+                    roomId: { type: string, format: uuid }
+                    item: { type: string }
+                    quantity: { type: integer }
+  /api/v1/rooms/{roomId}/equipment:
+    put:
+      tags: [Facilities]
+      summary: Add an item to a room, or change its count when the room already has it (FACILITY_MANAGE)
+      parameters:
+        - { name: roomId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [item, quantity]
+              properties:
+                item: { type: string, minLength: 2, maxLength: 60 }
+                quantity: { type: integer, minimum: 1, maximum: 999 }
+      responses:
+        '200': { description: The line }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: room_retired, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/room-equipment/{id}:
+    delete:
+      tags: [Facilities]
+      summary: Remove an equipment line (FACILITY_MANAGE)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Removed }
+        '404': { $ref: '#/components/responses/Problem' }
   /api/v1/bookings/{id}/cancel:
     post:
       tags: [Facilities]

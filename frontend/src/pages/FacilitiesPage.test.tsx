@@ -45,7 +45,11 @@ const fan = {
   assignedToId: null,
   assignedTo: null,
 };
+const projector = { id: 'e1', roomId: 'r1', item: 'Projector', quantity: 2 };
 const server = (url: string, init: { method?: string }) => {
+  if (url.includes('/room-equipment/') && init.method === 'DELETE') return { status: 204, body: null };
+  if (url.endsWith('/room-equipment')) return { body: [projector] };
+  if (url.endsWith('/equipment') && init.method === 'PUT') return { body: projector };
   if (url.endsWith('/assignees'))
     return { body: [{ personId: 's1', name: 'Gita Nair', designation: 'Caretaker' }] };
   if (url.endsWith('/rooms')) return { body: [hall] };
@@ -114,6 +118,30 @@ describe('FacilitiesPage', () => {
     expect(calls.some((c) => c.url.endsWith('/booking-series/ser1/cancel') && c.init.method === 'POST')).toBe(
       true,
     );
+  });
+
+  it('shows what is in each room, and lets the office add and remove items', async () => {
+    const calls = stubFetch(server);
+    const user = userEvent.setup();
+    renderWithApp(<FacilitiesPage me={person('campus_admin')} campuses={campuses} selectedCampusId="n" />);
+    expect(await screen.findByText(/Projector × 2/)).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Room for equipment'), 'r1');
+    await user.type(screen.getByLabelText(/^Item/), 'Whiteboard');
+    await user.clear(screen.getByLabelText('How many'));
+    await user.type(screen.getByLabelText('How many'), '3');
+    await user.click(screen.getByRole('button', { name: 'Save item' }));
+    const put = calls.find((c) => c.init.method === 'PUT' && c.url.endsWith('/rooms/r1/equipment'));
+    expect(JSON.parse(String(put?.init.body))).toEqual({ item: 'Whiteboard', quantity: 3 });
+    await user.click(screen.getByRole('button', { name: 'Remove Projector from Main Hall' }));
+    expect(calls.some((c) => c.init.method === 'DELETE' && c.url.endsWith('/room-equipment/e1'))).toBe(true);
+  });
+
+  it('shows equipment to a teacher without the editing controls', async () => {
+    stubFetch(server);
+    renderWithApp(<FacilitiesPage me={person('teacher')} campuses={campuses} selectedCampusId="n" />);
+    expect(await screen.findByText(/Projector × 2/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save item' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Remove Projector/ })).not.toBeInTheDocument();
   });
 
   it('lets the campus office resolve a problem with a note', async () => {

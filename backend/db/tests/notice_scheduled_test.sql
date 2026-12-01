@@ -18,8 +18,8 @@ do $$ declare s uuid; begin
   insert into notice_scheduled (tenant_id, campus_id, title, body, sms_text, send_at, created_by) values
     ('10000000-0000-4000-8000-000000000001', '12000000-0000-4000-8000-000000000001', 'Sports day', 'Bring kit', 'Sms', now() + interval '2 days', '13000000-0000-4000-8000-000000000001')
     returning id into s;
-  begin update notice_scheduled set send_at = now() + interval '3 days' where id = s;
-    raise exception 'NS1 failed: time edited';
+  begin update notice_scheduled set title = 'Edited title' where id = s;
+    raise exception 'NS1 failed: title edited';
   exception when insufficient_privilege then null; end;
   reset role;
   begin update notice_scheduled set body = 'rewritten' where id = s;
@@ -56,5 +56,41 @@ do $$ declare due uuid; later uuid; n integer; nid uuid; begin
   select notice_release_due(10) into n;
   if n <> 0 or (select count(*) from notice where title = 'Due now') <> 1 then raise exception 'NS2 failed: released twice'; end if;
   raise notice 'NS2 pass: due notices are released once';
+end $$;
+
+set local role schoomano_app;
+select set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true);
+
+-- NS3: a waiting notice can be moved within the allowed window; a failed one can be cancelled, or revived with a new time.
+do $$ declare s uuid; f uuid; begin
+  insert into notice_scheduled (tenant_id, campus_id, title, body, sms_text, send_at, created_by) values
+    ('10000000-0000-4000-8000-000000000001', '12000000-0000-4000-8000-000000000001', 'Move me', 'Body', 'Sms', now() + interval '2 days', '13000000-0000-4000-8000-000000000001')
+    returning id into s;
+  update notice_scheduled set send_at = now() + interval '3 days' where id = s;
+  begin update notice_scheduled set send_at = now() + interval '1 minute' where id = s;
+    raise exception 'NS3 failed: moved too soon';
+  exception when check_violation then null; end;
+  begin update notice_scheduled set send_at = now() + interval '200 days' where id = s;
+    raise exception 'NS3 failed: moved too far';
+  exception when check_violation then null; end;
+  update notice_scheduled set status = 'CANCELLED', cancelled_at = now() where id = s;
+  begin update notice_scheduled set send_at = now() + interval '4 days' where id = s;
+    raise exception 'NS3 failed: cancelled notice moved';
+  exception when check_violation then null; end;
+  reset role;
+  insert into notice_scheduled (tenant_id, campus_id, title, body, sms_text, send_at, created_by) values
+    ('10000000-0000-4000-8000-000000000001', '12000000-0000-4000-8000-000000000001', 'Failed one', 'Body', 'Sms', now() + interval '2 days', '13000000-0000-4000-8000-000000000001')
+    returning id into f;
+  update notice_scheduled set status = 'FAILED', attempts = 3, last_error = 'boom' where id = f;
+  set local role schoomano_app;
+  update notice_scheduled set send_at = now() + interval '1 day' where id = f;
+  if not exists (select 1 from notice_scheduled where id = f and status = 'SCHEDULED' and attempts = 0 and last_error is null) then
+    raise exception 'NS3 failed: failed notice not revived';
+  end if;
+  reset role;
+  update notice_scheduled set status = 'FAILED', attempts = 3, last_error = 'boom' where id = f;
+  set local role schoomano_app;
+  update notice_scheduled set status = 'CANCELLED', cancelled_at = now() where id = f;
+  raise notice 'NS3 pass: moving and reviving';
 end $$;
 rollback;

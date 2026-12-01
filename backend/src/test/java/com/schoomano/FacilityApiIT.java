@@ -148,6 +148,36 @@ class FacilityApiIT extends ApiITSupport {
     }
 
     @Test
+    void theOfficeKeepsAListOfWhatEachRoomHas() throws Exception {
+        staff("a01", "dev-fc-a01", "campus_admin");
+        staff("a02", "dev-fc-a02", "teacher");
+        ownerUpdate("""
+            insert into room (id, tenant_id, campus_id, code, name, capacity) values ('%s', '%s', '%s', 'ZZ-IT1', 'IT Hall', 40) on conflict do nothing
+            """.formatted(ROOM, TENANT, CAMPUS));
+        String put = "/api/v1/rooms/" + ROOM + "/equipment";
+        mvc.perform(json(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(put), "dev-fc-a02", "{\"item\":\"Projector\",\"quantity\":1}"))
+            .andExpect(status().isNotFound());
+        mvc.perform(json(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(put), "dev-fc-a01", "{\"item\":\"Projector\",\"quantity\":0}"))
+            .andExpect(status().isBadRequest());
+        mvc.perform(json(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(put), "dev-fc-a01", "{\"item\":\" \",\"quantity\":2}"))
+            .andExpect(status().isBadRequest());
+        String first = JsonPath.read(mvc.perform(json(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(put), "dev-fc-a01", "{\"item\":\"Projector\",\"quantity\":1}"))
+            .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(), "$.id");
+        // The same item in another letter case changes the count rather than adding a second line.
+        mvc.perform(json(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(put), "dev-fc-a01", "{\"item\":\"projector\",\"quantity\":3}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(first)).andExpect(jsonPath("$.quantity").value(3))
+            .andExpect(jsonPath("$.item").value("Projector"));
+        String list = "/api/v1/campuses/" + CAMPUS + "/room-equipment";
+        mvc.perform(as(get(list), "dev-fc-a02")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[?(@.roomId=='" + ROOM + "')]").value(org.hamcrest.Matchers.hasSize(1)))
+            .andExpect(jsonPath("$[?(@.roomId=='" + ROOM + "')].quantity").value(org.hamcrest.Matchers.hasItem(3)));
+        mvc.perform(as(get(list), "dev-other")).andExpect(status().isNotFound());
+        mvc.perform(as(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/api/v1/room-equipment/" + first), "dev-fc-a02")).andExpect(status().isNotFound());
+        mvc.perform(as(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/api/v1/room-equipment/" + first), "dev-fc-a01")).andExpect(status().isNoContent());
+        mvc.perform(as(get(list), "dev-fc-a02")).andExpect(jsonPath("$[?(@.roomId=='" + ROOM + "')]").isEmpty());
+    }
+
+    @Test
     void requestsAreGivenToNamedStaffAndTheReporterIsToldWhenItIsResolved() throws Exception {
         staff("a01", "dev-fc-a01", "campus_admin");
         staff("a02", "dev-fc-a02", "teacher");

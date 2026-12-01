@@ -166,8 +166,8 @@ class NoticeApiIT extends ApiITSupport {
         // Too soon is refused; a good time is accepted and reaches no one yet.
         mvc.perform(json(post(url), "dev-ravi", "{\"title\":\"Kit reminder\"," + body + ",\"sendAt\":\"" + java.time.OffsetDateTime.now().plusMinutes(1) + "\"}"))
             .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("invalid_send_time"));
-        mvc.perform(json(post(url), "dev-ravi", "{\"title\":\"Kit reminder\"," + body + ",\"sendAt\":\"" + in2h + "\"}"))
-            .andExpect(status().isCreated()).andExpect(jsonPath("$.scheduled").value(true));
+        String first = JsonPath.read(mvc.perform(json(post(url), "dev-ravi", "{\"title\":\"Kit reminder\"," + body + ",\"sendAt\":\"" + in2h + "\"}"))
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.scheduled").value(true)).andReturn().getResponse().getContentAsString(), "$.id");
         String second = JsonPath.read(mvc.perform(json(post(url), "dev-ravi", "{\"title\":\"Changed my mind\"," + body + ",\"sendAt\":\"" + in2h.plusDays(1) + "\"}"))
             .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
         mvc.perform(as(get("/api/v1/notices/mine"), "dev-g711")).andExpect(jsonPath("$[?(@.title=='Kit reminder')]", hasSize(0)));
@@ -182,6 +182,18 @@ class NoticeApiIT extends ApiITSupport {
         mvc.perform(as(post("/api/v1/notices/scheduled/" + second + "/cancel"), "dev-ravi")).andExpect(status().isConflict())
             .andExpect(jsonPath("$.code").value("already_settled"));
         mvc.perform(as(get(list), "dev-ravi")).andExpect(jsonPath("$", hasSize(1)));
+
+        // The writer moves a waiting notice; too soon is refused; parents cannot.
+        String move = "/api/v1/notices/scheduled/" + first + "/time";
+        mvc.perform(as(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(move), "dev-ravi").contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+            .content("{\"sendAt\":\"" + java.time.OffsetDateTime.now().plusMinutes(1) + "\"}")).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("invalid_send_time"));
+        mvc.perform(as(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(move), "dev-g711").contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+            .content("{\"sendAt\":\"" + in2h.plusHours(5) + "\"}")).andExpect(status().isNotFound());
+        mvc.perform(as(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(move), "dev-ravi").contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+            .content("{\"sendAt\":\"" + in2h.plusHours(5) + "\"}")).andExpect(status().isOk());
+        mvc.perform(as(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/api/v1/notices/scheduled/" + second + "/time"), "dev-ravi")
+            .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content("{\"sendAt\":\"" + in2h.plusHours(5) + "\"}")).andExpect(status().isConflict());
 
         // Nothing goes out early. When the time comes the notice is sent once, to the people in the class then.
         assertEquals(0, scheduler.runOnce());

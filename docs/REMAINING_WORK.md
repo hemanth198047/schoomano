@@ -21,7 +21,7 @@ web (mobile where useful), tests, docs, CI. The detail for each module is in its
 12. **M17 transport** (M): ~~guardian boarding notices~~ (B77), ~~edit routes and vehicles~~ (B104, B107), ~~reorder stops~~ (B105), fees linkage, authorised pick-up adults, incident log, driver and vehicle documents. (GPS tracking needs hardware, outside.)
 13. **M18 co-curricular** (M): fixtures, house points, ~~achievements (B80)~~ and certificates, per-activity leaders, waiting lists, activity fees, parent consent, ~~edit activity (B81)~~, reports.
 14. **M19 trips** (M): ~~invoice the trip fee~~ (B79), signed consent and medical declaration, risk assessment, staff ratio, notices when consent is missing, emergency contacts on the day, reports.
-15. **M21 facilities and visitors** (S): ~~assign a request to a person, tell the reporter when resolved~~ (B83); gate passes, ~~weekly recurring bookings~~ (B113), booking approval, room equipment, photos on requests, planned maintenance, ~~visitor ID checks~~ (B108), recurring or group guests, reminders to the host, ~~notice when a visitor leaves~~ (B106).
+15. **M21 facilities and visitors** (S): ~~assign a request to a person, tell the reporter when resolved~~ (B83); gate passes, ~~weekly recurring bookings~~ (B113), booking approval, ~~room equipment~~ (B115), photos on requests, planned maintenance, ~~visitor ID checks~~ (B108), recurring or group guests, reminders to the host, ~~notice when a visitor leaves~~ (B106).
 16. **M24 compliance** (M): ~~evidence attachments~~ (B85), ~~reminders and escalation~~ (B93), ~~group view~~ and ~~evidence pack export~~ (B84), ~~owner as a linked person~~ (B94), mobile screen. (Retention schedules and data-subject-request workflows wait on D7.)
 
 ## Wave C. Teaching and learning

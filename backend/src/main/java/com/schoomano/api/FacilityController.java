@@ -24,9 +24,11 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -64,6 +66,10 @@ public class FacilityController {
     /** The first booking plus how many weeks it repeats for, counting the first (2 to 12). */
     public record RecurringBookingCreate(@NotBlank @Size(min = 2, max = 200) String purpose, @NotNull OffsetDateTime startsAt,
                                          @NotNull OffsetDateTime endsAt, @Min(2) @Max(12) int weeks) { }
+
+    public record EquipmentRequest(@NotBlank @Size(min = 2, max = 60) String item, @Min(1) @Max(999) int quantity) { }
+
+    public record EquipmentLine(UUID id, UUID roomId, String item, int quantity) { }
 
     public record SeriesView(UUID seriesId, List<BookingView> bookings) { }
 
@@ -194,6 +200,61 @@ public class FacilityController {
             }
             audit.write(jdbc, ctx, "facility.booking_cancelled", "room_booking", id.toString(), "SUCCESS", null, Map.of());
             return bookings(jdbc, ctx, "b.id = ?", id).get(0);
+        });
+    }
+
+    // ---- room equipment --------------------------------------------------------------------------------------
+
+    @GetMapping("/campuses/{campusId}/room-equipment")
+    public List<EquipmentLine> equipment(RequestContext ctx, @PathVariable UUID campusId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            require(jdbc, ctx, Permission.FACILITY_READ, campusId);
+            return jdbc.query("""
+                select e.id, e.room_id, e.item, e.quantity from room_equipment e join room r on r.tenant_id = e.tenant_id and r.id = e.room_id
+                 where r.campus_id = ? order by r.name, lower(e.item)
+                """, (rs, i) -> new EquipmentLine(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getInt(4)), campusId);
+        });
+    }
+
+    /** Adds an item to a room, or changes its count when the room already has it. */
+    @PutMapping("/rooms/{roomId}/equipment")
+    public EquipmentLine setEquipment(RequestContext ctx, @PathVariable UUID roomId, @Valid @RequestBody EquipmentRequest req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID campusId = jdbc.query("select campus_id from room where id = ?", (rs, i) -> rs.getObject(1, UUID.class), roomId)
+                .stream().findFirst().orElseThrow(ApiException::notFound);
+            require(jdbc, ctx, Permission.FACILITY_MANAGE, campusId);
+            String item = req.item().trim();
+            try {
+                List<UUID> have = jdbc.query("select id from room_equipment where room_id = ? and lower(btrim(item)) = lower(?)",
+                    (rs, i) -> rs.getObject(1, UUID.class), roomId, item);
+                UUID id;
+                if (have.isEmpty()) {
+                    id = jdbc.queryForObject("""
+                        insert into room_equipment (tenant_id, room_id, item, quantity, created_by) values (?, ?, ?, ?, ?) returning id
+                        """, UUID.class, ctx.tenant().value(), roomId, item, req.quantity(), ctx.actor().personId());
+                } else {
+                    id = have.get(0);
+                    jdbc.update("update room_equipment set quantity = ? where id = ?", req.quantity(), id);
+                }
+                audit.write(jdbc, ctx, "facility.equipment_set", "room", roomId.toString(), "SUCCESS", null,
+                    Map.of("item", item, "quantity", String.valueOf(req.quantity())));
+                return new EquipmentLine(id, roomId, jdbc.queryForObject("select item from room_equipment where id = ?", String.class, id), req.quantity());
+            } catch (DataIntegrityViolationException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "room_retired", "That room is no longer in use.");
+            }
+        });
+    }
+
+    @DeleteMapping("/room-equipment/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void removeEquipment(RequestContext ctx, @PathVariable UUID id) {
+        tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID campusId = jdbc.query("select r.campus_id from room_equipment e join room r on r.tenant_id = e.tenant_id and r.id = e.room_id where e.id = ?",
+                (rs, i) -> rs.getObject(1, UUID.class), id).stream().findFirst().orElseThrow(ApiException::notFound);
+            require(jdbc, ctx, Permission.FACILITY_MANAGE, campusId);
+            jdbc.update("delete from room_equipment where id = ?", id);
+            audit.write(jdbc, ctx, "facility.equipment_removed", "room_equipment", id.toString(), "SUCCESS", null, Map.of());
+            return null;
         });
     }
 

@@ -7,6 +7,7 @@ import type {
   MaintenanceIssue,
   Me,
   RoomBooking,
+  RoomEquipmentLine,
 } from '../api/types';
 import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
@@ -79,8 +80,126 @@ function Body({ me, campusId }: { me: Me; campusId: string }) {
   return (
     <>
       <Bookings me={me} campusId={campusId} rooms={roomList} />
+      <Equipment me={me} campusId={campusId} rooms={roomList} />
       <Issues me={me} campusId={campusId} rooms={roomList} />
     </>
+  );
+}
+
+function Equipment({ me, campusId, rooms }: { me: Me; campusId: string; rooms: FacilityRoom[] }) {
+  const session = useApiSession();
+  const [list, reload] = useApiResource<RoomEquipmentLine[]>(`/api/v1/campuses/${campusId}/room-equipment`);
+  const [roomId, setRoomId] = useState('');
+  const [item, setItem] = useState('');
+  const [quantity, setQuantity] = useState('1');
+  const [error, setError] = useState<string | null>(null);
+  const manage = canManageFacilities(me);
+
+  async function save() {
+    setError(null);
+    try {
+      await apiRequest(session, `/api/v1/rooms/${roomId}/equipment`, {
+        method: 'PUT',
+        body: { item: item.trim(), quantity: Number(quantity) },
+      });
+      setItem('');
+      setQuantity('1');
+      reload();
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+  async function remove(id: string) {
+    setError(null);
+    try {
+      await apiRequest(session, `/api/v1/room-equipment/${id}`, { method: 'DELETE' });
+      reload();
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  const lines = list.status === 'ready' ? list.data : [];
+  return (
+    <section aria-labelledby="equip-h">
+      <h2 id="equip-h">What is in each room</h2>
+      {list.status === 'loading' && <LoadingState label="Loading equipment" />}
+      {list.status === 'error' && <ErrorState error={list.error} onRetry={reload} />}
+      {list.status === 'ready' &&
+        (rooms.every((r) => !lines.some((l) => l.roomId === r.id)) ? (
+          <EmptyState title="No equipment listed yet" />
+        ) : (
+          <ul className="plain-list">
+            {rooms
+              .filter((r) => lines.some((l) => l.roomId === r.id))
+              .map((r) => (
+                <li key={r.id}>
+                  <strong>{r.name}</strong>:{' '}
+                  {lines
+                    .filter((l) => l.roomId === r.id)
+                    .map((l) => (
+                      <span key={l.id}>
+                        {l.item} × {l.quantity}{' '}
+                        {manage && (
+                          <Button variant="quiet" onClick={() => void remove(l.id)}>
+                            {`Remove ${l.item} from ${r.name}`}
+                          </Button>
+                        )}{' '}
+                      </span>
+                    ))}
+                </li>
+              ))}
+          </ul>
+        ))}
+      {manage && (
+        <>
+          <h3>Add or change an item</h3>
+          <div className="form form--inline">
+            <Field label="Room for equipment">
+              {(p) => (
+                <select {...p} value={roomId} onChange={(e) => setRoomId(e.target.value)}>
+                  <option value="">Choose a room</option>
+                  {rooms.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+            <Field label="Item" hint="Adding an item the room already has changes its count">
+              {(p) => <input {...p} value={item} maxLength={60} onChange={(e) => setItem(e.target.value)} />}
+            </Field>
+            <Field label="How many">
+              {(p) => (
+                <input
+                  {...p}
+                  type="number"
+                  min={1}
+                  max={999}
+                  value={quantity}
+                  onChange={(e) => setQuantity(e.target.value)}
+                />
+              )}
+            </Field>
+          </div>
+          {error && (
+            <p className="notice" role="alert">
+              {error}
+            </p>
+          )}
+          <p className="form__actions">
+            <Button
+              variant="primary"
+              disabled={!roomId || item.trim().length < 2 || Number(quantity) < 1}
+              onClick={() => void save()}
+            >
+              Save item
+            </Button>
+          </p>
+        </>
+      )}
+    </section>
   );
 }
 
