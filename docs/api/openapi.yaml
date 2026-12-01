@@ -1779,8 +1779,10 @@ paths:
                 title: { type: string, minLength: 3, maxLength: 120 }
                 body: { type: string, maxLength: 2000 }
                 sectionId: { type: string, format: uuid, nullable: true }
+                sendAt: { type: string, format: date-time, nullable: true, description: Send later. Between 5 minutes and 90 days from now. The people reached are worked out when it is sent }
       responses:
-        '201': { description: Sent, content: { application/json: { schema: { type: object, properties: { id: { type: string, format: uuid }, people: { type: integer } } } } } }
+        '201': { description: Sent (people), or scheduled (scheduled true, sendAt), content: { application/json: { schema: { type: object, properties: { id: { type: string, format: uuid }, people: { type: integer }, scheduled: { type: boolean }, sendAt: { type: string } } } } } }
+        '400': { description: invalid_send_time, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
     get:
@@ -1788,6 +1790,40 @@ paths:
       summary: Recently sent announcements with delivery counts (NOTICE_SEND)
       responses:
         '200': { description: Sent notices, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/SentNotice' } } } } }
+  /api/v1/campuses/{campusId}/notices/scheduled:
+    get:
+      tags: [Notices]
+      summary: Notices waiting to go out or that failed to (NOTICE_SEND). Office roles see everyone's, others their own
+      parameters:
+        - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Scheduled notices, soonest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: string, format: uuid }
+                    title: { type: string }
+                    audience: { type: string }
+                    sendAt: { type: string, format: date-time }
+                    status: { type: string, enum: [SCHEDULED, FAILED] }
+                    by: { type: string }
+                    mine: { type: boolean }
+                    error: { type: string, nullable: true }
+  /api/v1/notices/scheduled/{id}/cancel:
+    post:
+      tags: [Notices]
+      summary: Stop a scheduled notice before it goes out (its writer, or office roles)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Cancelled }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: already_settled, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/notices/mine:
     get:
       tags: [Notices]

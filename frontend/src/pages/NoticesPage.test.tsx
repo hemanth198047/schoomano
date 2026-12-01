@@ -111,6 +111,45 @@ describe('NoticesPage', () => {
     const post = calls.find((c) => c.init.method === 'POST')!;
     expect(JSON.parse(String(post.init.body))).toMatchObject({ title: 'Sports day moved', sectionId: 's5a' });
   });
+  it('schedules a notice for later and cancels one that is waiting', async () => {
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/notices/mine')) return { body: [] };
+      if (url.endsWith('/notices/scheduled'))
+        return {
+          body: [
+            {
+              id: 'sc1',
+              title: 'Kit reminder',
+              audience: 'Grade 5 A',
+              sendAt: '2026-12-05T03:30:00Z',
+              status: 'SCHEDULED',
+              by: 'Ravi Kumar',
+              mine: true,
+              error: null,
+            },
+          ],
+        };
+      if (url.includes('/notices/scheduled/sc1/cancel')) return { body: { cancelled: true } };
+      if (url.endsWith('/notices') && init.method === 'POST')
+        return { status: 201, body: { id: 'sc2', scheduled: true, sendAt: 'x' } };
+      if (url.endsWith('/notices')) return { body: [] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    renderWithApp(<NoticesPage me={teacher} campuses={campuses} selectedCampusId="n" />);
+    expect(await screen.findByText('Waiting to be sent')).toBeInTheDocument();
+    await userEvent.type(await screen.findByLabelText(/^Title/), 'Sports day');
+    await userEvent.type(screen.getByLabelText(/^Message/), 'Friday at 9.');
+    await userEvent.selectOptions(screen.getByLabelText(/^To/), 's5a');
+    await userEvent.type(screen.getByLabelText(/^Send later/), '2026-12-04T18:00');
+    await userEvent.click(screen.getByRole('button', { name: 'Schedule notice' }));
+    expect(await screen.findByText(/^Scheduled for/)).toBeInTheDocument();
+    const post = calls.find((c) => c.init.method === 'POST' && c.url.endsWith('/notices'))!;
+    expect(JSON.parse(String(post.init.body))).toMatchObject({ sendAt: '2026-12-04T18:00:00+05:30' });
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel scheduled notice Kit reminder' }));
+    expect(calls.some((c) => c.url.endsWith('/notices/scheduled/sc1/cancel'))).toBe(true);
+  });
+
   it('shows how many have read a sent notice and who has not', async () => {
     stubFetch((url) => {
       if (url.includes('/academic-structure')) return { body: structure };

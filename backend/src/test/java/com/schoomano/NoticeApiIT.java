@@ -152,6 +152,49 @@ class NoticeApiIT extends ApiITSupport {
         mvc.perform(as(get(url), "dev-meera")).andExpect(status().isNotFound());
     }
 
+    @Autowired
+    com.schoomano.api.NoticeScheduler scheduler;
+
+    @Test
+    void aNoticeCanBeScheduledCancelledAndIsSentWhenItsTimeComes() throws Exception {
+        fixture();
+        String section = ownerString("select md5('section-CBSE-K12-5-B')::uuid::text");
+        String url = "/api/v1/campuses/" + NORTH + "/notices";
+        java.time.OffsetDateTime in2h = java.time.OffsetDateTime.now().plusHours(2);
+        String body = "\"body\":\"Bring your kit.\",\"sectionId\":\"" + section + "\"";
+
+        // Too soon is refused; a good time is accepted and reaches no one yet.
+        mvc.perform(json(post(url), "dev-ravi", "{\"title\":\"Kit reminder\"," + body + ",\"sendAt\":\"" + java.time.OffsetDateTime.now().plusMinutes(1) + "\"}"))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("invalid_send_time"));
+        mvc.perform(json(post(url), "dev-ravi", "{\"title\":\"Kit reminder\"," + body + ",\"sendAt\":\"" + in2h + "\"}"))
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.scheduled").value(true));
+        String second = JsonPath.read(mvc.perform(json(post(url), "dev-ravi", "{\"title\":\"Changed my mind\"," + body + ",\"sendAt\":\"" + in2h.plusDays(1) + "\"}"))
+            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+        mvc.perform(as(get("/api/v1/notices/mine"), "dev-g711")).andExpect(jsonPath("$[?(@.title=='Kit reminder')]", hasSize(0)));
+
+        // The writer sees what is waiting; parents cannot look or cancel.
+        String list = "/api/v1/campuses/" + NORTH + "/notices/scheduled";
+        mvc.perform(as(get(list), "dev-ravi")).andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(2)))
+            .andExpect(jsonPath("$[0].title").value("Kit reminder")).andExpect(jsonPath("$[0].mine").value(true));
+        mvc.perform(as(get(list), "dev-g711")).andExpect(status().isNotFound());
+        mvc.perform(as(post("/api/v1/notices/scheduled/" + second + "/cancel"), "dev-g711")).andExpect(status().isNotFound());
+        mvc.perform(as(post("/api/v1/notices/scheduled/" + second + "/cancel"), "dev-ravi")).andExpect(status().isOk());
+        mvc.perform(as(post("/api/v1/notices/scheduled/" + second + "/cancel"), "dev-ravi")).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("already_settled"));
+        mvc.perform(as(get(list), "dev-ravi")).andExpect(jsonPath("$", hasSize(1)));
+
+        // Nothing goes out early. When the time comes the notice is sent once, to the people in the class then.
+        assertEquals(0, scheduler.runOnce());
+        ownerUpdate("alter table notice_scheduled disable trigger notice_scheduled_check; "
+            + "update notice_scheduled set send_at = now() - interval '1 minute' where title = 'Kit reminder'; "
+            + "alter table notice_scheduled enable trigger notice_scheduled_check");
+        assertEquals(1, scheduler.runOnce());
+        mvc.perform(as(get("/api/v1/notices/mine"), "dev-g711")).andExpect(jsonPath("$[?(@.title=='Kit reminder')]", hasSize(1)));
+        mvc.perform(as(get("/api/v1/notices/mine"), "dev-g713")).andExpect(jsonPath("$[?(@.title=='Kit reminder')]", hasSize(0)));
+        assertEquals(0, scheduler.runOnce());
+        mvc.perform(as(get(list), "dev-ravi")).andExpect(jsonPath("$", hasSize(0)));
+    }
+
     @Test
     void absenceAndSubstitutionEventsBecomeNoticesForTheRightPeople() throws Exception {
         fixture();

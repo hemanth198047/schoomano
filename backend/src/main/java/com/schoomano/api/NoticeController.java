@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -54,7 +55,10 @@ public class NoticeController {
     }
 
     public record NoticeRequest(@NotBlank @Size(min = 3, max = 120) String title, @NotBlank @Size(max = 2000) String body,
-                                UUID sectionId) { }
+                                UUID sectionId, OffsetDateTime sendAt) { }
+
+    public record ScheduledNotice(UUID id, String title, String audience, OffsetDateTime sendAt, String status, String by, boolean mine,
+                                  String error) { }
 
     public record SentNotice(UUID id, String title, String audience, OffsetDateTime createdAt, int people, int read, int smsSent,
                              int smsWaiting, int smsFailed, int smsSkipped) { }
@@ -130,6 +134,20 @@ public class NoticeController {
                     throw ApiException.notFound();
                 }
             }
+            if (req.sendAt() != null) {
+                try {
+                    UUID later = jdbc.queryForObject("""
+                        insert into notice_scheduled (tenant_id, campus_id, class_section_id, title, body, sms_text, send_at, created_by)
+                        values (?, ?, ?, ?, ?, ?, ?, ?) returning id
+                        """, UUID.class, ctx.tenant().value(), campusId, req.sectionId(), req.title().trim(), req.body().trim(), sms,
+                        req.sendAt(), ctx.actor().personId());
+                    audit.write(jdbc, ctx, "notice.scheduled", "notice_scheduled", later.toString(), "SUCCESS", null,
+                        Map.of("campusId", campusId.toString(), "sectionId", String.valueOf(req.sectionId()), "sendAt", req.sendAt().toString()));
+                    return Map.<String, Object>of("id", later, "scheduled", true, "sendAt", req.sendAt().toString());
+                } catch (DataIntegrityViolationException e) {
+                    throw ApiException.badRequest("invalid_send_time", "Choose a time between 5 minutes and 90 days from now.");
+                }
+            }
             UUID id = jdbc.queryForObject("""
                 insert into notice (tenant_id, campus_id, class_section_id, kind, title, body, sms_text, created_by)
                 values (?, ?, ?, 'ANNOUNCEMENT', ?, ?, ?, ?) returning id
@@ -166,6 +184,49 @@ public class NoticeController {
                 """, (rs, i) -> new SentNotice(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
                     rs.getObject(4, OffsetDateTime.class), rs.getInt(5), rs.getInt(6), rs.getInt(7), rs.getInt(8), rs.getInt(9), rs.getInt(10)),
                 campusId);
+        });
+    }
+
+    /** Notices waiting to go out, or that failed to. Office staff see everyone's; others see their own. */
+    @GetMapping("/campuses/{campusId}/notices/scheduled")
+    public List<ScheduledNotice> scheduled(RequestContext ctx, @PathVariable UUID campusId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireSender(jdbc, ctx, campusId);
+            boolean office = ctx.actor().grants().stream().anyMatch(g -> OFFICE_ROLES.contains(g.roleKey()));
+            UUID me = ctx.actor().personId();
+            return jdbc.query("""
+                select n.id, n.title, coalesce(g.name || ' ' || s.code, 'Whole campus'), n.send_at, n.status,
+                       trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), n.created_by, n.last_error
+                  from notice_scheduled n
+                  left join class_section s on s.tenant_id = n.tenant_id and s.id = n.class_section_id
+                  left join grade_level g on g.id = s.grade_level_id
+                  join person p on p.tenant_id = n.tenant_id and p.id = n.created_by
+                 where n.campus_id = ? and n.status in ('SCHEDULED', 'FAILED') and (? or n.created_by = ?)
+                 order by n.send_at
+                """, (rs, i) -> new ScheduledNotice(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
+                    rs.getObject(4, OffsetDateTime.class), rs.getString(5), rs.getString(6), me.equals(rs.getObject(7, UUID.class)), rs.getString(8)),
+                campusId, office, me);
+        });
+    }
+
+    /** Stops a scheduled notice before it goes out. The person who wrote it, or office staff, may do this. */
+    @PostMapping("/notices/scheduled/{id}/cancel")
+    public Map<String, Object> cancelScheduled(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Map<String, Object> row = jdbc.queryForList("select campus_id, created_by from notice_scheduled where id = ?", id)
+                .stream().findFirst().orElseThrow(ApiException::notFound);
+            UUID campusId = (UUID) row.get("campus_id");
+            requireSender(jdbc, ctx, campusId);
+            boolean office = ctx.actor().grants().stream().anyMatch(g -> OFFICE_ROLES.contains(g.roleKey()));
+            if (!office && !ctx.actor().personId().equals(row.get("created_by"))) {
+                throw ApiException.notFound();
+            }
+            int n = jdbc.update("update notice_scheduled set status = 'CANCELLED', cancelled_at = now() where id = ? and status in ('SCHEDULED', 'FAILED')", id);
+            if (n == 0) {
+                throw new ApiException(HttpStatus.CONFLICT, "already_settled", "This notice has already gone out or been cancelled.");
+            }
+            audit.write(jdbc, ctx, "notice.schedule_cancelled", "notice_scheduled", id.toString(), "SUCCESS", null, Map.of());
+            return Map.<String, Object>of("cancelled", true);
         });
     }
 

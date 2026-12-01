@@ -1,6 +1,14 @@
 import { useState, type FormEvent } from 'react';
 import { ApiError, apiRequest } from '../api/client';
-import type { AcademicStructure, Campus, InboxItem, Me, NoticeTemplate, SentNotice } from '../api/types';
+import type {
+  AcademicStructure,
+  Campus,
+  InboxItem,
+  Me,
+  NoticeTemplate,
+  ScheduledNotice,
+  SentNotice,
+} from '../api/types';
 import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
@@ -9,7 +17,7 @@ import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
 import { QuietHours } from './QuietHours';
-import { formatDateTime } from '../lib/format';
+import { formatDateTime, localInputToIsoIst } from '../lib/format';
 
 const OFFICE = ['group_admin', 'campus_admin', 'principal'];
 const STAFF = [...OFFICE, 'teacher'];
@@ -132,6 +140,10 @@ function Compose({
   const [sectionId, setSectionId] = useState('');
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
+  const [sendAt, setSendAt] = useState('');
+  const [scheduled, reloadScheduled] = useApiResource<ScheduledNotice[]>(
+    campusId ? `/api/v1/campuses/${campusId}/notices/scheduled` : null,
+  );
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -157,20 +169,47 @@ function Compose({
     }
   }
 
+  async function cancelScheduled(id: string) {
+    setMessage(null);
+    setError(null);
+    try {
+      await apiRequest(session, `/api/v1/notices/scheduled/${id}/cancel`, { method: 'POST' });
+      reloadScheduled();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : 'Something went wrong.');
+    }
+  }
+
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     setMessage(null);
     setError(null);
     try {
-      const r = await apiRequest<{ people: number }>(session, `/api/v1/campuses/${campusId}/notices`, {
-        method: 'POST',
-        body: { title, body, sectionId: sectionId || null },
-      });
-      setMessage(`Sent to ${r.people} ${r.people === 1 ? 'person' : 'people'}.`);
+      const r = await apiRequest<{ people?: number; scheduled?: boolean }>(
+        session,
+        `/api/v1/campuses/${campusId}/notices`,
+        {
+          method: 'POST',
+          body: {
+            title,
+            body,
+            sectionId: sectionId || null,
+            ...(sendAt ? { sendAt: localInputToIsoIst(sendAt) } : {}),
+          },
+        },
+      );
+      if (r.scheduled) {
+        setMessage(`Scheduled for ${formatDateTime(localInputToIsoIst(sendAt))}.`);
+        reloadScheduled();
+      } else {
+        const n = r.people ?? 0;
+        setMessage(`Sent to ${n} ${n === 1 ? 'person' : 'people'}.`);
+        reloadSent();
+      }
       setTitle('');
       setBody('');
-      reloadSent();
+      setSendAt('');
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : 'Something went wrong.');
     } finally {
@@ -279,13 +318,38 @@ function Compose({
             </Button>
           )}
         </p>
+        <Field
+          label="Send later"
+          hint="Optional. Leave empty to send now. The people it reaches are worked out when it is sent."
+        >
+          {(p) => (
+            <input {...p} type="datetime-local" value={sendAt} onChange={(e) => setSendAt(e.target.value)} />
+          )}
+        </Field>
         <p className="muted">Text messages are not sent between 9 pm and 7 am; they wait until morning.</p>
         <Button type="submit" variant="primary" busy={busy} disabled={!ready}>
-          Send notice
+          {sendAt ? 'Schedule notice' : 'Send notice'}
         </Button>
         {message && <p role="status">{message}</p>}
         {error && <p role="alert">{error}</p>}
       </form>
+      {scheduled.status === 'ready' && scheduled.data.length > 0 && (
+        <>
+          <h3>Waiting to be sent</h3>
+          <ul className="plain-list">
+            {scheduled.data.map((n) => (
+              <li key={n.id}>
+                <strong>{n.title}</strong>, {n.audience},{' '}
+                {n.status === 'FAILED' ? 'could not be sent' : 'goes out'} {formatDateTime(n.sendAt)}, written
+                by {n.by}{' '}
+                <Button variant="quiet" onClick={() => void cancelScheduled(n.id)}>
+                  {`Cancel scheduled notice ${n.title}`}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {sent.status === 'ready' && sent.data.length > 0 && (
         <>
           <h3>Sent recently</h3>

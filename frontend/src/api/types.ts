@@ -1315,3 +1315,14 @@ export interface WebhookDelivery {
   createdAt: string;
   sentAt: string | null;
 }
+
+export interface ScheduledNotice {
+  id: string;
+  title: string;
+  audience: string;
+  sendAt: string;
+  status: 'SCHEDULED' | 'FAILED';
+  by: string;
+  mine: boolean;
+  error: string | null;
+}
