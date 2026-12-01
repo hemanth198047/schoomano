@@ -1104,8 +1104,9 @@ export interface RoomBooking {
   endsAt: string;
   bookedBy: string;
   mine: boolean;
-  status: 'BOOKED' | 'CANCELLED';
+  status: 'BOOKED' | 'PENDING' | 'REJECTED' | 'CANCELLED';
   seriesId: string | null;
+  decisionNote: string | null;
 }
 
 export interface MaintenanceIssue {

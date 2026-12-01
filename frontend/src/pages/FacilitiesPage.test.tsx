@@ -28,6 +28,7 @@ const booking = {
   mine: true,
   status: 'BOOKED',
   seriesId: null,
+  decisionNote: null,
 };
 const club = { ...booking, id: 'b2', purpose: 'Chess club', seriesId: 'ser1' };
 const fan = {
@@ -60,7 +61,13 @@ const plan = {
   active: true,
   by: 'Asha',
 };
+const waiting = { ...booking, id: 'b3', purpose: 'Parents talk', status: 'PENDING', mine: false };
+const needsApproval = true;
 const server = (url: string, init: { method?: string }) => {
+  if (url.endsWith('/room-approval')) return { body: needsApproval ? ['r1'] : [] };
+  if (url.endsWith('/rooms/r1/approval') && init.method === 'PUT') return { body: { required: false } };
+  if (url.endsWith('/bookings/b3/approve') || url.endsWith('/bookings/b3/reject'))
+    return { body: { ...waiting, status: 'BOOKED' } };
   if (url.includes('/maintenance-plans/') && init.method === 'POST')
     return { body: { ...plan, active: false } };
   if (url.endsWith('/maintenance-plans') && init.method === 'POST') return { status: 201, body: plan };
@@ -109,6 +116,40 @@ describe('FacilitiesPage', () => {
       startsAt: '2026-12-02T10:00:00+05:30',
       endsAt: '2026-12-02T11:30:00+05:30',
     });
+  });
+
+  it('shows a waiting booking, lets the office approve or reject it and switch the rule off', async () => {
+    const calls = stubFetch((url, init) =>
+      url.endsWith('/campuses/n/bookings') ? { body: [waiting] } : server(url, init),
+    );
+    const user = userEvent.setup();
+    const { container } = renderWithApp(
+      <FacilitiesPage me={person('campus_admin')} campuses={campuses} selectedCampusId="n" />,
+    );
+    expect(await screen.findByText('Waiting for approval')).toBeInTheDocument();
+    expect(await axeViolations(container)).toEqual([]);
+    await user.click(screen.getByRole('button', { name: 'Approve Main Hall booking for Parents talk' }));
+    expect(calls.some((c) => c.url.endsWith('/bookings/b3/approve') && c.init.method === 'POST')).toBe(true);
+    await user.click(screen.getByRole('button', { name: 'Reject Main Hall booking for Parents talk' }));
+    expect(calls.some((c) => c.url.endsWith('/bookings/b3/reject'))).toBe(true);
+    const box = await screen.findByRole('checkbox', { name: 'Main Hall' });
+    expect(box).toBeChecked();
+    await user.click(box);
+    const put = calls.find((c) => c.url.endsWith('/rooms/r1/approval'));
+    expect(JSON.parse(String(put?.init.body))).toEqual({ required: false });
+  });
+
+  it('tells a teacher that the room waits for approval and hides the decisions', async () => {
+    stubFetch((url, init) =>
+      url.endsWith('/campuses/n/bookings') ? { body: [waiting] } : server(url, init),
+    );
+    const user = userEvent.setup();
+    renderWithApp(<FacilitiesPage me={person('teacher')} campuses={campuses} selectedCampusId="n" />);
+    await screen.findByText('Waiting for approval');
+    expect(screen.queryByRole('button', { name: /^Approve/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Room'), 'r1');
+    expect(screen.getByText(/needs approval/)).toBeInTheDocument();
   });
 
   it('books the same slot every week and cancels the whole series', async () => {

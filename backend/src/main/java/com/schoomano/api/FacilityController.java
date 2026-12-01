@@ -72,7 +72,13 @@ public class FacilityController {
     public record BookingCreate(@NotBlank @Size(min = 2, max = 200) String purpose, @NotNull OffsetDateTime startsAt, @NotNull OffsetDateTime endsAt) { }
 
     public record BookingView(UUID id, UUID roomId, String roomName, String purpose, OffsetDateTime startsAt, OffsetDateTime endsAt,
-                              String bookedBy, boolean mine, String status, UUID seriesId) { }
+                              String bookedBy, boolean mine, String status, UUID seriesId, String decisionNote) { }
+
+    public record ApprovalSetting(boolean required) { }
+
+    public record Decision(@Size(max = 300) String note) { }
+
+    public record Decided(int decided) { }
 
     /** The first booking plus how many weeks it repeats for, counting the first (2 to 12). */
     public record RecurringBookingCreate(@NotBlank @Size(min = 2, max = 200) String purpose, @NotNull OffsetDateTime startsAt,
@@ -120,8 +126,9 @@ public class FacilityController {
             require(jdbc, ctx, Permission.FACILITY_REQUEST, campusId);
             try {
                 UUID id = jdbc.queryForObject("""
-                    insert into room_booking (tenant_id, room_id, booked_by, purpose, starts_at, ends_at) values (?, ?, ?, ?, ?, ?) returning id
-                    """, UUID.class, ctx.tenant().value(), roomId, ctx.actor().personId(), req.purpose().trim(), req.startsAt(), req.endsAt());
+                    insert into room_booking (tenant_id, room_id, booked_by, purpose, starts_at, ends_at, status) values (?, ?, ?, ?, ?, ?, ?) returning id
+                    """, UUID.class, ctx.tenant().value(), roomId, ctx.actor().personId(), req.purpose().trim(), req.startsAt(), req.endsAt(),
+                    initialStatus(jdbc, ctx, roomId, campusId));
                 audit.write(jdbc, ctx, "facility.room_booked", "room", roomId.toString(), "SUCCESS", null, Map.of("bookingId", id.toString()));
                 return bookings(jdbc, ctx, "b.id = ?", id).get(0);
             } catch (DataIntegrityViolationException e) {
@@ -146,13 +153,14 @@ public class FacilityController {
                 .stream().findFirst().orElseThrow(ApiException::notFound);
             require(jdbc, ctx, Permission.FACILITY_REQUEST, campusId);
             UUID series = UUID.randomUUID();
+            String initial = initialStatus(jdbc, ctx, roomId, campusId);
             for (int week = 0; week < req.weeks(); week++) {
                 OffsetDateTime starts = req.startsAt().atZoneSameInstant(IST).plusWeeks(week).toOffsetDateTime();
                 OffsetDateTime ends = req.endsAt().atZoneSameInstant(IST).plusWeeks(week).toOffsetDateTime();
                 try {
                     jdbc.update("""
-                        insert into room_booking (tenant_id, room_id, booked_by, purpose, starts_at, ends_at, series_id) values (?, ?, ?, ?, ?, ?, ?)
-                        """, ctx.tenant().value(), roomId, ctx.actor().personId(), req.purpose().trim(), starts, ends, series);
+                        insert into room_booking (tenant_id, room_id, booked_by, purpose, starts_at, ends_at, series_id, status) values (?, ?, ?, ?, ?, ?, ?, ?)
+                        """, ctx.tenant().value(), roomId, ctx.actor().personId(), req.purpose().trim(), starts, ends, series, initial);
                 } catch (DataIntegrityViolationException e) {
                     String m = String.valueOf(e.getMostSpecificCause().getMessage());
                     String day = starts.atZoneSameInstant(IST).toLocalDate().toString();
@@ -182,7 +190,7 @@ public class FacilityController {
             UUID campusId = (UUID) row.get("campus_id");
             boolean mine = ctx.actor().personId().equals(row.get("booked_by"));
             require(jdbc, ctx, mine ? Permission.FACILITY_REQUEST : Permission.FACILITY_MANAGE, campusId);
-            int n = jdbc.update("update room_booking set status = 'CANCELLED' where series_id = ? and status = 'BOOKED' and starts_at > now()", seriesId);
+            int n = jdbc.update("update room_booking set status = 'CANCELLED' where series_id = ? and status in ('BOOKED','PENDING') and starts_at > now()", seriesId);
             if (n == 0) {
                 throw new ApiException(HttpStatus.CONFLICT, "already_cancelled", "There are no upcoming bookings left in this series.");
             }
@@ -201,7 +209,7 @@ public class FacilityController {
             if (end.isBefore(start) || end.isAfter(start.plusDays(92))) {
                 throw ApiException.badRequest("invalid_range", "Choose a range of up to three months.");
             }
-            return bookings(jdbc, ctx, "r.campus_id = ? and b.status = 'BOOKED' and b.starts_at >= ? and b.starts_at < ?",
+            return bookings(jdbc, ctx, "r.campus_id = ? and b.status in ('BOOKED','PENDING') and b.starts_at >= ? and b.starts_at < ?",
                 campusId, start.atStartOfDay(IST).toOffsetDateTime(), end.plusDays(1).atStartOfDay(IST).toOffsetDateTime());
         });
     }
@@ -215,12 +223,120 @@ public class FacilityController {
             UUID campusId = (UUID) row.get("campus_id");
             boolean mine = ctx.actor().personId().equals(row.get("booked_by"));
             require(jdbc, ctx, mine ? Permission.FACILITY_REQUEST : Permission.FACILITY_MANAGE, campusId);
-            if (jdbc.update("update room_booking set status = 'CANCELLED' where id = ? and status = 'BOOKED'", id) == 0) {
+            if (jdbc.update("update room_booking set status = 'CANCELLED' where id = ? and status in ('BOOKED','PENDING')", id) == 0) {
                 throw new ApiException(HttpStatus.CONFLICT, "already_cancelled", "This booking is already cancelled.");
             }
             audit.write(jdbc, ctx, "facility.booking_cancelled", "room_booking", id.toString(), "SUCCESS", null, Map.of());
             return bookings(jdbc, ctx, "b.id = ?", id).get(0);
         });
+    }
+
+    // ---- booking approval ------------------------------------------------------------------------------------
+
+    /** Rooms on the campus whose bookings wait for a manager. */
+    @GetMapping("/campuses/{campusId}/room-approval")
+    public List<UUID> approvalRooms(RequestContext ctx, @PathVariable UUID campusId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            require(jdbc, ctx, Permission.FACILITY_READ, campusId);
+            return jdbc.query("select a.room_id from room_approval_rule a join room r on r.tenant_id = a.tenant_id and r.id = a.room_id where r.campus_id = ?",
+                (rs, i) -> rs.getObject(1, UUID.class), campusId);
+        });
+    }
+
+    @PutMapping("/rooms/{roomId}/approval")
+    public ApprovalSetting setApproval(RequestContext ctx, @PathVariable UUID roomId, @Valid @RequestBody ApprovalSetting req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID campusId = jdbc.query("select campus_id from room where id = ?", (rs, i) -> rs.getObject(1, UUID.class), roomId)
+                .stream().findFirst().orElseThrow(ApiException::notFound);
+            require(jdbc, ctx, Permission.FACILITY_MANAGE, campusId);
+            if (req.required()) {
+                jdbc.update("insert into room_approval_rule (tenant_id, room_id, created_by) values (?, ?, ?) on conflict do nothing",
+                    ctx.tenant().value(), roomId, ctx.actor().personId());
+            } else {
+                jdbc.update("delete from room_approval_rule where room_id = ?", roomId);
+            }
+            audit.write(jdbc, ctx, "facility.room_approval_set", "room", roomId.toString(), "SUCCESS", null, Map.of("required", String.valueOf(req.required())));
+            return req;
+        });
+    }
+
+    @PostMapping("/bookings/{id}/approve")
+    public BookingView approve(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody(required = false) Decision req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireDecider(jdbc, ctx, "b.id = ?", id);
+            decide(jdbc, ctx, "b.id = ?", id, "BOOKED", req);
+            audit.write(jdbc, ctx, "facility.booking_approved", "room_booking", id.toString(), "SUCCESS", null, Map.of());
+            return bookings(jdbc, ctx, "b.id = ?", id).get(0);
+        });
+    }
+
+    @PostMapping("/bookings/{id}/reject")
+    public BookingView reject(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody(required = false) Decision req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireDecider(jdbc, ctx, "b.id = ?", id);
+            decide(jdbc, ctx, "b.id = ?", id, "REJECTED", req);
+            audit.write(jdbc, ctx, "facility.booking_rejected", "room_booking", id.toString(), "SUCCESS", null, Map.of());
+            return bookings(jdbc, ctx, "b.id = ?", id).get(0);
+        });
+    }
+
+    /** Decides every waiting week of a series in one go; if one week cannot be approved none is. */
+    @PostMapping("/booking-series/{seriesId}/approve")
+    public Decided approveSeries(RequestContext ctx, @PathVariable UUID seriesId, @Valid @RequestBody(required = false) Decision req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireDecider(jdbc, ctx, "b.series_id = ?", seriesId);
+            int n = decide(jdbc, ctx, "b.series_id = ?", seriesId, "BOOKED", req);
+            audit.write(jdbc, ctx, "facility.series_approved", "room_booking", seriesId.toString(), "SUCCESS", null, Map.of("approved", String.valueOf(n)));
+            return new Decided(n);
+        });
+    }
+
+    @PostMapping("/booking-series/{seriesId}/reject")
+    public Decided rejectSeries(RequestContext ctx, @PathVariable UUID seriesId, @Valid @RequestBody(required = false) Decision req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireDecider(jdbc, ctx, "b.series_id = ?", seriesId);
+            int n = decide(jdbc, ctx, "b.series_id = ?", seriesId, "REJECTED", req);
+            audit.write(jdbc, ctx, "facility.series_rejected", "room_booking", seriesId.toString(), "SUCCESS", null, Map.of("rejected", String.valueOf(n)));
+            return new Decided(n);
+        });
+    }
+
+    private void requireDecider(JdbcTemplate jdbc, RequestContext ctx, String where, UUID id) {
+        UUID campusId = jdbc.query("select r.campus_id from room_booking b join room r on r.tenant_id = b.tenant_id and r.id = b.room_id where " + where + " limit 1",
+            (rs, i) -> rs.getObject(1, UUID.class), id).stream().findFirst().orElseThrow(ApiException::notFound);
+        require(jdbc, ctx, Permission.FACILITY_MANAGE, campusId);
+    }
+
+    private int decide(JdbcTemplate jdbc, RequestContext ctx, String where, UUID id, String outcome, Decision req) {
+        String note = req == null || req.note() == null || req.note().isBlank() ? null : req.note().trim();
+        List<UUID> waiting = jdbc.query("select b.id from room_booking b where " + where + " and b.status = 'PENDING' order by b.starts_at",
+            (rs, i) -> rs.getObject(1, UUID.class), id);
+        if (waiting.isEmpty()) {
+            throw new ApiException(HttpStatus.CONFLICT, "not_pending", "Nothing is waiting for a decision here.");
+        }
+        for (UUID b : waiting) {
+            try {
+                jdbc.update("update room_booking set status = ?, decided_by = ?, decided_at = now(), decision_note = ? where id = ? and status = 'PENDING'",
+                    outcome, ctx.actor().personId(), note, b);
+            } catch (DataIntegrityViolationException e) {
+                String m = String.valueOf(e.getMostSpecificCause().getMessage());
+                if (m.contains("already booked")) {
+                    throw new ApiException(HttpStatus.CONFLICT, "room_booked", "The room has since been booked for part of that time. Nothing was approved.");
+                }
+                throw new ApiException(HttpStatus.CONFLICT, "booking_started", "That booking has already started, so it cannot be approved.");
+            }
+        }
+        return waiting.size();
+    }
+
+    /** A booking of a room that needs approval waits, unless the person can manage facilities. */
+    private String initialStatus(JdbcTemplate jdbc, RequestContext ctx, UUID roomId, UUID campusId) {
+        boolean needs = Boolean.TRUE.equals(jdbc.queryForObject("select exists (select 1 from room_approval_rule where room_id = ?)", Boolean.class, roomId));
+        if (!needs) {
+            return "BOOKED";
+        }
+        boolean manager = authz.check(jdbc, ctx, Permission.FACILITY_MANAGE, Resource.ordinary("facility", null, access.campusPath(jdbc, ctx, campusId), null)).allowed();
+        return manager ? "BOOKED" : "PENDING";
     }
 
     // ---- room equipment --------------------------------------------------------------------------------------
@@ -508,10 +624,10 @@ public class FacilityController {
     private List<BookingView> bookings(JdbcTemplate jdbc, RequestContext ctx, String where, Object... args) {
         UUID me = ctx.actor().personId();
         RowMapper<BookingView> map = (rs, i) -> new BookingView(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4),
-            rs.getObject(5, OffsetDateTime.class), rs.getObject(6, OffsetDateTime.class), rs.getString(7), me.equals(rs.getObject(8, UUID.class)), rs.getString(9), rs.getObject(10, UUID.class));
+            rs.getObject(5, OffsetDateTime.class), rs.getObject(6, OffsetDateTime.class), rs.getString(7), me.equals(rs.getObject(8, UUID.class)), rs.getString(9), rs.getObject(10, UUID.class), rs.getString(11));
         return jdbc.query("""
             select b.id, b.room_id, r.name, b.purpose, b.starts_at, b.ends_at,
-                   trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), b.booked_by, b.status, b.series_id
+                   trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), b.booked_by, b.status, b.series_id, b.decision_note
               from room_booking b join room r on r.tenant_id = b.tenant_id and r.id = b.room_id
                    join person p on p.tenant_id = b.tenant_id and p.id = b.booked_by
              where """ + " " + where + " order by b.starts_at", map, args);

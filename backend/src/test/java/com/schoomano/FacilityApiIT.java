@@ -151,6 +151,58 @@ class FacilityApiIT extends ApiITSupport {
     }
 
     @Test
+    void bookingsOfAnApprovalRoomWaitForTheOfficeWhichApprovesOrRejects() throws Exception {
+        staff("a01", "dev-fc-a01", "campus_admin");
+        staff("a02", "dev-fc-a02", "teacher");
+        staff("a03", "dev-fc-a03", "teacher");
+        String room = "1f000000-0000-4000-8000-0000000000a2";
+        ownerUpdate("""
+            insert into room (id, tenant_id, campus_id, code, name, capacity) values ('%s', '%s', '%s', 'ZZ-IT2', 'IT Approval Hall', 40) on conflict do nothing
+            """.formatted(room, TENANT, CAMPUS));
+        java.time.OffsetDateTime base = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).plusDays(70).withMinute(0).withSecond(0).withNano(0);
+        String setting = "/api/v1/rooms/" + room + "/approval";
+        String book = "/api/v1/rooms/" + room + "/bookings";
+        String list = "/api/v1/campuses/" + CAMPUS + "/bookings?from=" + base.toLocalDate().minusDays(1) + "&to=" + base.toLocalDate().plusDays(20);
+
+        // Only the office switches the rule on; teachers then wait, the office does not.
+        mvc.perform(json(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(setting), "dev-fc-a02", "{\"required\":true}")).andExpect(status().isNotFound());
+        mvc.perform(json(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(setting), "dev-fc-a01", "{\"required\":true}")).andExpect(status().isOk());
+        mvc.perform(as(get("/api/v1/campuses/" + CAMPUS + "/room-approval"), "dev-fc-a02")).andExpect(jsonPath("$[0]").value(room));
+        String first = create(book, "dev-fc-a02", "{\"purpose\":\"Talk\"," + slot(base, 0, 2) + "}");
+        assertEquals("PENDING", JsonPath.read(first, "$.status"));
+        String id = JsonPath.read(first, "$.id");
+        String own = create(book, "dev-fc-a01", "{\"purpose\":\"Office\"," + slot(base, 10, 2) + "}");
+        assertEquals("BOOKED", JsonPath.read(own, "$.status"));
+
+        // A waiting booking does not hold the slot, so a second teacher may ask for it too.
+        String second = create(book, "dev-fc-a03", "{\"purpose\":\"Rival\"," + slot(base, 0, 2) + "}");
+        String rival = JsonPath.read(second, "$.id");
+
+        // Teachers cannot decide; the office approves one, and the other can then no longer be approved.
+        mvc.perform(json(post("/api/v1/bookings/" + id + "/approve"), "dev-fc-a03", "{}")).andExpect(status().isNotFound());
+        mvc.perform(json(post("/api/v1/bookings/" + id + "/approve"), "dev-fc-a01", "{}")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("BOOKED"));
+        mvc.perform(json(post("/api/v1/bookings/" + rival + "/approve"), "dev-fc-a01", "{}")).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("room_booked"));
+        mvc.perform(json(post("/api/v1/bookings/" + rival + "/reject"), "dev-fc-a01", "{\"note\":\"Taken\"}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REJECTED")).andExpect(jsonPath("$.decisionNote").value("Taken"));
+        mvc.perform(json(post("/api/v1/bookings/" + rival + "/reject"), "dev-fc-a01", "{}")).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("not_pending"));
+        mvc.perform(as(get(list), "dev-fc-a02")).andExpect(jsonPath("$[?(@.purpose=='Rival')]").isEmpty());
+
+        // A weekly request waits as a whole and is decided as a whole.
+        String made = create("/api/v1/rooms/" + room + "/bookings/recurring", "dev-fc-a02", "{\"purpose\":\"Weekly\",\"weeks\":2," + slot(base, 48, 2) + "}");
+        String series = JsonPath.read(made, "$.seriesId");
+        assertEquals("PENDING", JsonPath.read(made, "$.bookings[1].status"));
+        mvc.perform(post("/api/v1/booking-series/" + series + "/approve").header("Authorization", dev("dev-fc-a02")).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isNotFound());
+        mvc.perform(json(post("/api/v1/booking-series/" + series + "/approve"), "dev-fc-a01", "{}")).andExpect(status().isOk()).andExpect(jsonPath("$.decided").value(2));
+        mvc.perform(as(get(list), "dev-fc-a02")).andExpect(jsonPath("$[?(@.seriesId=='" + series + "')].status").value(org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.is("BOOKED"))));
+
+        // A waiting booking can be withdrawn by whoever asked; then the rule is switched off again.
+        String waiting = create(book, "dev-fc-a03", "{\"purpose\":\"Withdrawn\"," + slot(base, 100, 1) + "}");
+        mvc.perform(post("/api/v1/bookings/" + JsonPath.read(waiting, "$.id") + "/cancel").header("Authorization", dev("dev-fc-a03"))).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"));
+        mvc.perform(json(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(setting), "dev-fc-a01", "{\"required\":false}")).andExpect(status().isOk());
+        mvc.perform(as(get("/api/v1/campuses/" + CAMPUS + "/room-approval"), "dev-fc-a02")).andExpect(jsonPath("$").isEmpty());
+    }
+
+    @Test
     void theOfficeKeepsAListOfWhatEachRoomHas() throws Exception {
         staff("a01", "dev-fc-a01", "campus_admin");
         staff("a02", "dev-fc-a02", "teacher");

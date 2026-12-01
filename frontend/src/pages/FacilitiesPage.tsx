@@ -214,6 +214,30 @@ function Bookings({ me, campusId, rooms }: { me: Me; campusId: string; rooms: Fa
   const [until, setUntil] = useState('');
   const [weeks, setWeeks] = useState(1);
   const [error, setError] = useState<string | null>(null);
+  const manage = canManageFacilities(me);
+  const [needs, reloadNeeds] = useApiResource<string[]>(`/api/v1/campuses/${campusId}/room-approval`);
+  const approvalRooms = needs.status === 'ready' ? needs.data : [];
+  const asking = rooms.find((r) => r.id === roomId);
+
+  async function setApproval(room: string, required: boolean) {
+    setError(null);
+    try {
+      await apiRequest(session, `/api/v1/rooms/${room}/approval`, { method: 'PUT', body: { required } });
+      reloadNeeds();
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  async function decide(path: string, outcome: 'approve' | 'reject') {
+    setError(null);
+    try {
+      await apiRequest(session, `${path}/${outcome}`, { method: 'POST', body: {} });
+      reload();
+    } catch (e) {
+      setError(message(e));
+    }
+  }
 
   async function book() {
     setError(null);
@@ -272,6 +296,36 @@ function Bookings({ me, campusId, rooms }: { me: Me; campusId: string; rooms: Fa
                 <span className="muted">
                   {formatDateTime(b.startsAt)} to {formatDateTime(b.endsAt)}, {b.purpose}, {b.bookedBy}
                 </span>{' '}
+                {b.status === 'PENDING' && <span className="pill">Waiting for approval</span>}{' '}
+                {b.status === 'PENDING' && manage && (
+                  <>
+                    <Button
+                      variant="quiet"
+                      onClick={() => void decide(`/api/v1/bookings/${b.id}`, 'approve')}
+                    >
+                      {`Approve ${b.roomName} booking for ${b.purpose}`}
+                    </Button>
+                    <Button variant="quiet" onClick={() => void decide(`/api/v1/bookings/${b.id}`, 'reject')}>
+                      {`Reject ${b.roomName} booking for ${b.purpose}`}
+                    </Button>
+                    {b.seriesId && (
+                      <>
+                        <Button
+                          variant="quiet"
+                          onClick={() => void decide(`/api/v1/booking-series/${b.seriesId}`, 'approve')}
+                        >
+                          {`Approve every waiting ${b.purpose} booking in ${b.roomName}`}
+                        </Button>
+                        <Button
+                          variant="quiet"
+                          onClick={() => void decide(`/api/v1/booking-series/${b.seriesId}`, 'reject')}
+                        >
+                          {`Reject every waiting ${b.purpose} booking in ${b.roomName}`}
+                        </Button>
+                      </>
+                    )}
+                  </>
+                )}
                 {(b.mine || canManageFacilities(me)) && (
                   <Button variant="quiet" onClick={() => void cancel(b.id)}>
                     {`Cancel ${b.roomName} booking for ${b.purpose}`}
@@ -286,6 +340,21 @@ function Bookings({ me, campusId, rooms }: { me: Me; campusId: string; rooms: Fa
             ))}
           </ul>
         ))}
+      {manage && rooms.length > 0 && (
+        <fieldset>
+          <legend>Rooms that need approval before a booking counts</legend>
+          {rooms.map((r) => (
+            <label key={r.id} className="check">
+              <input
+                type="checkbox"
+                checked={approvalRooms.includes(r.id)}
+                onChange={(e) => void setApproval(r.id, e.target.checked)}
+              />{' '}
+              {r.name}
+            </label>
+          ))}
+        </fieldset>
+      )}
       <h3>Book a room</h3>
       <div className="form form--inline">
         <Field label="Room">
@@ -324,6 +393,9 @@ function Bookings({ me, campusId, rooms }: { me: Me; campusId: string; rooms: Fa
           )}
         </Field>
       </div>
+      {asking && approvalRooms.includes(asking.id) && !manage && (
+        <p className="muted">This room needs approval, so your booking will wait until the office agrees.</p>
+      )}
       {error && (
         <p className="notice" role="alert">
           {error}

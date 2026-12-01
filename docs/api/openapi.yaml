@@ -4375,6 +4375,73 @@ paths:
         '200': { description: How many weeks were cancelled, content: { application/json: { schema: { type: object, properties: { cancelled: { type: integer } } } } } }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { description: already_cancelled (no upcoming weeks left), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/campuses/{campusId}/room-approval:
+    get:
+      tags: [Facilities]
+      summary: Ids of the rooms whose bookings need approval (FACILITY_READ)
+      parameters:
+        - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Room ids, content: { application/json: { schema: { type: array, items: { type: string, format: uuid } } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/rooms/{roomId}/approval:
+    put:
+      tags: [Facilities]
+      summary: Switch the approval rule for a room on or off (FACILITY_MANAGE)
+      parameters:
+        - { name: roomId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [required], properties: { required: { type: boolean } } } } }
+      responses:
+        '200': { description: The setting, content: { application/json: { schema: { type: object, properties: { required: { type: boolean } } } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/bookings/{id}/approve:
+    post:
+      tags: [Facilities]
+      summary: Approve a waiting booking (FACILITY_MANAGE); the slot must still be free
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: false
+        content: { application/json: { schema: { type: object, properties: { note: { type: string, maxLength: 300 } } } } }
+      responses:
+        '200': { description: The booking, content: { application/json: { schema: { $ref: '#/components/schemas/RoomBooking' } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: not_pending, room_booked or booking_started, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/bookings/{id}/reject:
+    post:
+      tags: [Facilities]
+      summary: Reject a waiting booking with an optional note (FACILITY_MANAGE)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: false
+        content: { application/json: { schema: { type: object, properties: { note: { type: string, maxLength: 300 } } } } }
+      responses:
+        '200': { description: The booking, content: { application/json: { schema: { $ref: '#/components/schemas/RoomBooking' } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: not_pending, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/booking-series/{seriesId}/approve:
+    post:
+      tags: [Facilities]
+      summary: Approve every waiting week of a series, all or none (FACILITY_MANAGE)
+      parameters:
+        - { name: seriesId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: How many weeks were approved, content: { application/json: { schema: { type: object, properties: { decided: { type: integer } } } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: not_pending, room_booked or booking_started, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/booking-series/{seriesId}/reject:
+    post:
+      tags: [Facilities]
+      summary: Reject every waiting week of a series (FACILITY_MANAGE)
+      parameters:
+        - { name: seriesId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: How many weeks were rejected, content: { application/json: { schema: { type: object, properties: { decided: { type: integer } } } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: not_pending, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/campuses/{campusId}/room-equipment:
     get:
       tags: [Facilities]
@@ -6630,8 +6697,9 @@ components:
         endsAt: { type: string, format: date-time }
         bookedBy: { type: string }
         mine: { type: boolean }
-        status: { type: string, enum: [BOOKED, CANCELLED] }
+        status: { type: string, enum: [BOOKED, PENDING, REJECTED, CANCELLED] }
         seriesId: { type: string, format: uuid, nullable: true, description: Set when the booking is one week of a weekly series }
+        decisionNote: { type: string, nullable: true }
     RoomBookingSeries:
       type: object
       properties:
