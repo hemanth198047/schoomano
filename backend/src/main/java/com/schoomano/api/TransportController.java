@@ -28,9 +28,11 @@ import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -72,11 +74,20 @@ public class TransportController {
     public record RouteCreate(@NotBlank @Size(min = 2, max = 80) String name, UUID vehicleId, @NotBlank @Size(min = 2, max = 80) String driverName,
                               @Pattern(regexp = "^\\+?[0-9]{8,15}$") String driverPhone) { }
 
+    public record VehicleEdit(@NotBlank @Size(min = 4, max = 20) String registration, @Min(1) @Max(100) int capacity) { }
+
+    public record RouteEdit(@NotBlank @Size(min = 2, max = 80) String name, UUID vehicleId, @NotBlank @Size(min = 2, max = 80) String driverName,
+                            @Pattern(regexp = "^\\+?[0-9]{8,15}$") String driverPhone) { }
+
+    public record StopEdit(@NotBlank @Size(min = 2, max = 80) String name, @NotNull LocalTime pickupTime) { }
+
+    public record StopMove(@NotNull @Pattern(regexp = "UP|DOWN") String direction) { }
+
     public record StopCreate(@NotBlank @Size(min = 2, max = 80) String name, @NotNull LocalTime pickupTime) { }
 
     public record StopView(UUID id, int sequence, String name, LocalTime pickupTime) { }
 
-    public record RouteView(UUID id, String name, String vehicle, Integer capacity, String driverName, String driverPhone,
+    public record RouteView(UUID id, String name, UUID vehicleId, String vehicle, Integer capacity, String driverName, String driverPhone,
                             int assigned, List<StopView> stops) { }
 
     public record AssignmentCreate(@NotNull UUID studentId, @NotNull UUID routeId, @NotNull UUID stopId) { }
@@ -158,6 +169,120 @@ public class TransportController {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             read(jdbc, ctx, campusId);
             return routes(jdbc, campusId, null);
+        });
+    }
+
+    @PutMapping("/vehicles/{vehicleId}")
+    public VehicleView editVehicle(RequestContext ctx, @PathVariable UUID vehicleId, @Valid @RequestBody VehicleEdit req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            manage(jdbc, ctx, vehicleCampus(jdbc, vehicleId));
+            String reg = req.registration().trim().toUpperCase();
+            try {
+                jdbc.update("update vehicle set registration = ?, capacity = ? where id = ? and active", reg, req.capacity(), vehicleId);
+            } catch (DataIntegrityViolationException e) {
+                throw changeRefused(e, "duplicate_vehicle", "A vehicle with that registration already exists.");
+            }
+            audit.write(jdbc, ctx, "transport.vehicle_edited", "vehicle", vehicleId.toString(), "SUCCESS", null, Map.of());
+            return new VehicleView(vehicleId, reg, req.capacity());
+        });
+    }
+
+    @PostMapping("/vehicles/{vehicleId}/retire")
+    public Map<String, String> retireVehicle(RequestContext ctx, @PathVariable UUID vehicleId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            manage(jdbc, ctx, vehicleCampus(jdbc, vehicleId));
+            try {
+                jdbc.update("update vehicle set active = false where id = ?", vehicleId);
+            } catch (DataIntegrityViolationException e) {
+                throw changeRefused(e, "vehicle_in_use", "This vehicle is on a running route. Move the route to another vehicle first.");
+            }
+            audit.write(jdbc, ctx, "transport.vehicle_retired", "vehicle", vehicleId.toString(), "SUCCESS", null, Map.of());
+            return Map.of("status", "RETIRED");
+        });
+    }
+
+    @PutMapping("/routes/{routeId}")
+    public RouteView editRoute(RequestContext ctx, @PathVariable UUID routeId, @Valid @RequestBody RouteEdit req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID campusId = routeCampus(jdbc, routeId);
+            manage(jdbc, ctx, campusId);
+            try {
+                jdbc.update("update transport_route set name = ?, vehicle_id = ?, driver_name = ?, driver_phone = ? where id = ? and active",
+                    req.name().trim(), req.vehicleId(), req.driverName().trim(), req.driverPhone(), routeId);
+            } catch (DataIntegrityViolationException e) {
+                throw changeRefused(e, "duplicate_route", "This campus already has a route with that name.");
+            }
+            audit.write(jdbc, ctx, "transport.route_edited", "route", routeId.toString(), "SUCCESS", null, Map.of());
+            return routes(jdbc, campusId, routeId).stream().findFirst().orElseThrow(ApiException::notFound);
+        });
+    }
+
+    @PostMapping("/routes/{routeId}/retire")
+    public Map<String, String> retireRoute(RequestContext ctx, @PathVariable UUID routeId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            manage(jdbc, ctx, routeCampus(jdbc, routeId));
+            try {
+                jdbc.update("update transport_route set active = false where id = ?", routeId);
+            } catch (DataIntegrityViolationException e) {
+                throw changeRefused(e, "route_in_use", "Students are still on this route. End their assignments first.");
+            }
+            audit.write(jdbc, ctx, "transport.route_retired", "route", routeId.toString(), "SUCCESS", null, Map.of());
+            return Map.of("status", "RETIRED");
+        });
+    }
+
+    @PutMapping("/route-stops/{stopId}")
+    public RouteView editStop(RequestContext ctx, @PathVariable UUID stopId, @Valid @RequestBody StopEdit req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID routeId = stopRoute(jdbc, stopId);
+            UUID campusId = routeCampus(jdbc, routeId);
+            manage(jdbc, ctx, campusId);
+            jdbc.update("update route_stop set name = ?, pickup_time = ? where id = ?", req.name().trim(), req.pickupTime(), stopId);
+            audit.write(jdbc, ctx, "transport.stop_edited", "route", routeId.toString(), "SUCCESS", null, Map.of("stopId", stopId.toString()));
+            return routes(jdbc, campusId, routeId).get(0);
+        });
+    }
+
+    /** Swap a stop with its neighbour. The sequence has a unique key, so the swap goes through a spare number. */
+    @PostMapping("/route-stops/{stopId}/move")
+    public RouteView moveStop(RequestContext ctx, @PathVariable UUID stopId, @Valid @RequestBody StopMove req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID routeId = stopRoute(jdbc, stopId);
+            UUID campusId = routeCampus(jdbc, routeId);
+            manage(jdbc, ctx, campusId);
+            boolean up = "UP".equals(req.direction());
+            int mine = jdbc.queryForObject("select sequence from route_stop where id = ?", Integer.class, stopId);
+            List<Map<String, Object>> next = jdbc.queryForList(
+                "select id, sequence from route_stop where route_id = ? and sequence " + (up ? "< ? order by sequence desc" : "> ? order by sequence") + " limit 1",
+                routeId, mine);
+            if (next.isEmpty()) {
+                throw new ApiException(HttpStatus.CONFLICT, "stop_at_end", up ? "This is already the first stop." : "This is already the last stop.");
+            }
+            UUID other = (UUID) next.get(0).get("id");
+            int theirs = ((Number) next.get(0).get("sequence")).intValue();
+            jdbc.update("update route_stop set sequence = 100000 where id = ?", other);
+            jdbc.update("update route_stop set sequence = ? where id = ?", theirs, stopId);
+            jdbc.update("update route_stop set sequence = ? where id = ?", mine, other);
+            audit.write(jdbc, ctx, "transport.stop_moved", "route", routeId.toString(), "SUCCESS", null, Map.of("stopId", stopId.toString(), "direction", req.direction()));
+            return routes(jdbc, campusId, routeId).get(0);
+        });
+    }
+
+    @DeleteMapping("/route-stops/{stopId}")
+    public RouteView removeStop(RequestContext ctx, @PathVariable UUID stopId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID routeId = stopRoute(jdbc, stopId);
+            UUID campusId = routeCampus(jdbc, routeId);
+            manage(jdbc, ctx, campusId);
+            try {
+                jdbc.update("delete from route_stop where id = ?", stopId);
+            } catch (DataIntegrityViolationException e) {
+                throw changeRefused(e, "stop_in_use", "Students have used this stop, so it stays. Rename it instead.");
+            }
+            audit.write(jdbc, ctx, "transport.stop_removed", "route", routeId.toString(), "SUCCESS", null, Map.of("stopId", stopId.toString()));
+            // Close the gap so the order stays 1, 2, 3, ... (ascending updates never collide).
+            jdbc.update("update route_stop s set sequence = n.rn from (select id, row_number() over (order by sequence) rn from route_stop where route_id = ?) n where s.id = n.id and s.sequence <> n.rn", routeId);
+            return routes(jdbc, campusId, routeId).get(0);
         });
     }
 
@@ -278,6 +403,28 @@ public class TransportController {
         authz.requireOrNotFound(jdbc, ctx, Permission.TRANSPORT_READ, Resource.ordinary("transport", null, access.campusPath(jdbc, ctx, campusId), null));
     }
 
+    private UUID vehicleCampus(JdbcTemplate jdbc, UUID vehicleId) {
+        return jdbc.query("select campus_id from vehicle where id = ? and active", (rs, i) -> rs.getObject(1, UUID.class), vehicleId)
+            .stream().findFirst().orElseThrow(ApiException::notFound);
+    }
+
+    private UUID stopRoute(JdbcTemplate jdbc, UUID stopId) {
+        return jdbc.query("select route_id from route_stop where id = ?", (rs, i) -> rs.getObject(1, UUID.class), stopId)
+            .stream().findFirst().orElseThrow(ApiException::notFound);
+    }
+
+    /** A database rule or a duplicate name turned the change down; say which, in the office's words. */
+    private ApiException changeRefused(DataIntegrityViolationException e, String code, String detail) {
+        String m = String.valueOf(e.getMostSpecificCause().getMessage());
+        if (m.contains("too small")) {
+            return new ApiException(HttpStatus.CONFLICT, "vehicle_too_small", "That vehicle would be too small for the students on its route.");
+        }
+        if (m.contains("running vehicle")) {
+            return ApiException.badRequest("unknown_vehicle", "Choose a running vehicle of this campus.");
+        }
+        return new ApiException(HttpStatus.CONFLICT, code, detail);
+    }
+
     private UUID routeCampus(JdbcTemplate jdbc, UUID routeId) {
         return jdbc.query("select campus_id from transport_route where id = ?", (rs, i) -> rs.getObject(1, UUID.class), routeId)
             .stream().findFirst().orElseThrow(ApiException::notFound);
@@ -285,12 +432,12 @@ public class TransportController {
 
     private List<RouteView> routes(JdbcTemplate jdbc, UUID campusId, UUID only) {
         return jdbc.query("""
-            select r.id, r.name, v.registration, v.capacity, r.driver_name, r.driver_phone,
+            select r.id, r.name, r.vehicle_id, v.registration, v.capacity, r.driver_name, r.driver_phone,
                    (select count(*) from transport_assignment a where a.route_id = r.id and a.status = 'ACTIVE')
               from transport_route r left join vehicle v on v.tenant_id = r.tenant_id and v.id = r.vehicle_id
              where r.campus_id = ? and r.active and (?::uuid is null or r.id = ?::uuid) order by r.name
-            """, (rs, i) -> new RouteView(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), (Integer) rs.getObject(4), rs.getString(5),
-                rs.getString(6), rs.getInt(7), jdbc.query("select id, sequence, name, pickup_time from route_stop where route_id = ? order by sequence",
+            """, (rs, i) -> new RouteView(rs.getObject(1, UUID.class), rs.getString(2), rs.getObject(3, UUID.class), rs.getString(4), (Integer) rs.getObject(5), rs.getString(6),
+                rs.getString(7), rs.getInt(8), jdbc.query("select id, sequence, name, pickup_time from route_stop where route_id = ? order by sequence",
                 (r2, j) -> new StopView(r2.getObject(1, UUID.class), r2.getInt(2), r2.getString(3), r2.getObject(4, LocalTime.class)), rs.getObject(1, UUID.class))),
             campusId, only, only);
     }

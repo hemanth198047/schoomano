@@ -15,6 +15,7 @@ import { Button } from '../components/Button';
 import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
+import { RouteEditor, StopRow, VehicleList } from './TransportEdit';
 
 const has = (me: Me, ...keys: string[]) => me.roles.some((r) => keys.includes(r.roleKey));
 export const canManageTransport = (me: Me) => has(me, 'campus_admin', 'principal', 'group_admin');
@@ -105,12 +106,32 @@ function Body({ me, campusId, yearId }: { me: Me; campusId: string; yearId: stri
                     </span>
                   </p>
                   <ol className="plain-list" aria-label={`Stops of ${r.name}`}>
-                    {r.stops.map((s) => (
-                      <li key={s.id}>
-                        {short(s.pickupTime)} {s.name}
-                      </li>
-                    ))}
+                    {r.stops.map((s, i) =>
+                      canManageTransport(me) ? (
+                        <StopRow
+                          key={s.id}
+                          stop={s}
+                          first={i === 0}
+                          last={i === r.stops.length - 1}
+                          onSaved={reloadRoutes}
+                        />
+                      ) : (
+                        <li key={s.id}>
+                          {short(s.pickupTime)} {s.name}
+                        </li>
+                      ),
+                    )}
                   </ol>
+                  {canManageTransport(me) && (
+                    <RouteEditor
+                      route={r}
+                      vehicles={vehicles.status === 'ready' ? vehicles.data : []}
+                      onSaved={() => {
+                        reloadRoutes();
+                        reloadVehicles();
+                      }}
+                    />
+                  )}
                   {canManageTransport(me) && <StopForm route={r} onSaved={reloadRoutes} />}
                   {canRecordBoarding(me) && <Roster route={r} />}
                 </li>
@@ -120,6 +141,15 @@ function Body({ me, campusId, yearId }: { me: Me; campusId: string; yearId: stri
       </section>
       {canManageTransport(me) && (
         <>
+          {vehicles.status === 'ready' && (
+            <VehicleList
+              vehicles={vehicles.data}
+              onSaved={() => {
+                reloadVehicles();
+                reloadRoutes();
+              }}
+            />
+          )}
           <VehicleForm campusId={campusId} onSaved={reloadVehicles} />
           <RouteForm
             campusId={campusId}

@@ -3521,6 +3521,118 @@ paths:
         '400': { description: unknown_vehicle or invalid fields, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '403': { $ref: '#/components/responses/Problem' }
         '409': { description: duplicate_route, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/vehicles/{vehicleId}:
+    put:
+      tags: [Transport]
+      summary: Change a vehicle's registration and seats (TRANSPORT_MANAGE). Seats cannot fall below the children on a route that uses it (vehicle_too_small)
+      parameters:
+        - { name: vehicleId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [registration, capacity]
+              properties:
+                registration: { type: string, minLength: 4, maxLength: 20 }
+                capacity: { type: integer, minimum: 1, maximum: 100 }
+      responses:
+        '200': { description: The vehicle }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: duplicate_vehicle or vehicle_too_small, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/vehicles/{vehicleId}/retire:
+    post:
+      tags: [Transport]
+      summary: Retire a vehicle (TRANSPORT_MANAGE). Refused while a running route uses it (vehicle_in_use). Retired vehicles drop out of the list and are never deleted
+      parameters:
+        - { name: vehicleId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Retired }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: vehicle_in_use, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/routes/{routeId}:
+    put:
+      tags: [Transport]
+      summary: Change a route's name, vehicle, driver and phone (TRANSPORT_MANAGE). The vehicle must be a running vehicle of the campus and big enough for the children on the route
+      parameters:
+        - { name: routeId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, driverName]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 80 }
+                vehicleId: { type: string, format: uuid, nullable: true }
+                driverName: { type: string, minLength: 2, maxLength: 80 }
+                driverPhone: { type: string, nullable: true }
+      responses:
+        '200': { description: The route, content: { application/json: { schema: { $ref: '#/components/schemas/TransportRoute' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: duplicate_route or vehicle_too_small, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/routes/{routeId}/retire:
+    post:
+      tags: [Transport]
+      summary: Retire a route (TRANSPORT_MANAGE). Refused while children are still assigned to it (route_in_use)
+      parameters:
+        - { name: routeId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Retired }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: route_in_use, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/route-stops/{stopId}:
+    put:
+      tags: [Transport]
+      summary: Rename a stop or change its pick-up time (TRANSPORT_MANAGE)
+      parameters:
+        - { name: stopId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, pickupTime]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 80 }
+                pickupTime: { type: string, format: time }
+      responses:
+        '200': { description: The route, content: { application/json: { schema: { $ref: '#/components/schemas/TransportRoute' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [Transport]
+      summary: Remove a stop no child has ever used (TRANSPORT_MANAGE). Later stops close up the order (stop_in_use otherwise)
+      parameters:
+        - { name: stopId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: The route, content: { application/json: { schema: { $ref: '#/components/schemas/TransportRoute' } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: stop_in_use, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/route-stops/{stopId}/move:
+    post:
+      tags: [Transport]
+      summary: Move a stop one place up or down the route (TRANSPORT_MANAGE). stop_at_end if it cannot move that way
+      parameters:
+        - { name: stopId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [direction]
+              properties:
+                direction: { type: string, enum: [UP, DOWN] }
+      responses:
+        '200': { description: The route, content: { application/json: { schema: { $ref: '#/components/schemas/TransportRoute' } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: stop_at_end, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/routes/{routeId}/stops:
     post:
       tags: [Transport]
@@ -5975,6 +6087,7 @@ components:
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
+        vehicleId: { type: string, format: uuid, nullable: true }
         vehicle: { type: string, nullable: true }
         capacity: { type: integer, nullable: true }
         driverName: { type: string }

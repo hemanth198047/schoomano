@@ -27,12 +27,16 @@ const structure = {
 const route = {
   id: 'r1',
   name: 'North 1',
+  vehicleId: 'v1',
   vehicle: 'KA01AB1234',
   capacity: 30,
   driverName: 'Ramesh',
   driverPhone: null,
   assigned: 1,
-  stops: [{ id: 's1', sequence: 1, name: 'Lake Gate', pickupTime: '07:10:00' }],
+  stops: [
+    { id: 's1', sequence: 1, name: 'Lake Gate', pickupTime: '07:10:00' },
+    { id: 's2', sequence: 2, name: 'Market Corner', pickupTime: '07:25:00' },
+  ],
 };
 
 describe('TransportPage', () => {
@@ -67,6 +71,55 @@ describe('TransportPage', () => {
       name: 'South 2',
       driverName: 'Imran',
     });
+  });
+
+  it('lets the office edit a route, reorder and remove stops, and shows why a vehicle cannot retire', async () => {
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.endsWith('/vehicles/v1/retire'))
+        return {
+          status: 409,
+          body: {
+            code: 'vehicle_in_use',
+            detail: 'This vehicle is on a running route. Move the route to another vehicle first.',
+          },
+        };
+      if (init.method === 'PUT' || init.method === 'DELETE' || url.endsWith('/move')) return { body: route };
+      if (url.endsWith('/routes')) return { body: [route] };
+      if (url.endsWith('/vehicles'))
+        return { body: [{ id: 'v1', registration: 'KA01AB1234', capacity: 30 }] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    const { container } = renderWithApp(
+      <TransportPage me={person('campus_admin')} campuses={campuses} selectedCampusId="n" />,
+    );
+    expect(await screen.findByText('North 1')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Move Lake Gate up' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Move Market Corner down' })).toBeDisabled();
+    expect(await axeViolations(container)).toEqual([]);
+
+    await user.click(screen.getByRole('button', { name: 'Move Market Corner up' }));
+    expect(calls.find((c) => c.url.endsWith('/route-stops/s2/move'))?.init.body).toBe(
+      JSON.stringify({ direction: 'UP' }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Remove Lake Gate' }));
+    expect(calls.some((c) => c.url.endsWith('/route-stops/s1') && c.init.method === 'DELETE')).toBe(true);
+
+    await user.click(screen.getByRole('button', { name: 'Edit North 1' }));
+    const driver = screen.getByLabelText('Driver of North 1');
+    await user.clear(driver);
+    await user.type(driver, 'Suresh');
+    await user.click(screen.getByRole('button', { name: 'Save North 1' }));
+    const put = calls.find((c) => c.url.endsWith('/routes/r1') && c.init.method === 'PUT')!;
+    expect(JSON.parse(String(put.init.body))).toMatchObject({
+      driverName: 'Suresh',
+      vehicleId: 'v1',
+      driverPhone: null,
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Retire KA01AB1234' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('on a running route');
   });
 
   it('lets the attendant mark a child on and off the bus', async () => {

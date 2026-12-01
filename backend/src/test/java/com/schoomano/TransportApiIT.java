@@ -2,8 +2,10 @@ package com.schoomano;
 
 import static org.hamcrest.Matchers.hasItem;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -123,5 +125,62 @@ class TransportApiIT extends ApiITSupport {
         mvc.perform(as(get("/api/v1/students/" + ANAYA + "/transport"), "dev-meera")).andExpect(status().isNotFound());
         mvc.perform(json(post(assign), "dev-tr-d01", "{\"studentId\":\"" + ANAYA + "\",\"routeId\":\"" + route + "\",\"stopId\":\"" + stop + "\"}"))
             .andExpect(status().isCreated());
+    }
+    @Test
+    void theCampusEditsVehiclesRoutesAndStopsWithoutStrandingAChild() throws Exception {
+        staff("d01", "dev-tr-d01", "campus_admin");
+        staff("d02", "dev-att-d02", "transport_attendant");
+        ownerUpdate("update transport_assignment set status = 'ENDED', ended_on = current_date where student_person_id = '" + ANAYA + "' and status = 'ACTIVE'");
+        String vehicles = "/api/v1/campuses/" + CAMPUS + "/vehicles";
+        String routes = "/api/v1/campuses/" + CAMPUS + "/routes";
+        String vehicle = JsonPath.read(create(vehicles, "dev-tr-d01", "{\"registration\":\"KA01IT0501\",\"capacity\":3}"), "$.id");
+        String spare = JsonPath.read(create(vehicles, "dev-tr-d01", "{\"registration\":\"KA01IT0502\",\"capacity\":1}"), "$.id");
+        String route = JsonPath.read(create(routes, "dev-tr-d01", "{\"name\":\"IT Edit Route\",\"vehicleId\":\"" + vehicle + "\",\"driverName\":\"Ramesh Driver\"}"), "$.id");
+        String stops = "/api/v1/routes/" + route + "/stops";
+        create(stops, "dev-tr-d01", "{\"name\":\"Stop One\",\"pickupTime\":\"07:00\"}");
+        create(stops, "dev-tr-d01", "{\"name\":\"Stop Two\",\"pickupTime\":\"07:10\"}");
+        String body = create(stops, "dev-tr-d01", "{\"name\":\"Stop Three\",\"pickupTime\":\"07:20\"}");
+        String one = JsonPath.read(body, "$.stops[0].id");
+        String two = JsonPath.read(body, "$.stops[1].id");
+        String three = JsonPath.read(body, "$.stops[2].id");
+
+        // Vehicles: only the campus administrator edits; the registration stays unique.
+        mvc.perform(json(put("/api/v1/vehicles/" + vehicle), "dev-att-d02", "{\"registration\":\"KA01IT0501\",\"capacity\":4}")).andExpect(status().isNotFound());
+        mvc.perform(json(put("/api/v1/vehicles/" + vehicle), "dev-tr-d01", "{\"registration\":\"KA01IT0502\",\"capacity\":4}")).andExpect(status().isConflict());
+        mvc.perform(json(put("/api/v1/vehicles/" + vehicle), "dev-tr-d01", "{\"registration\":\"ka01it0501\",\"capacity\":4}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.capacity").value(4));
+
+        // A child on the route: the vehicle cannot shrink below one, the route cannot stop, the stop in use cannot go.
+        String assign = "/api/v1/academic-years/" + YEAR + "/transport-assignments";
+        String assignment = JsonPath.read(create(assign, "dev-tr-d01", "{\"studentId\":\"" + ANAYA + "\",\"routeId\":\"" + route + "\",\"stopId\":\"" + two + "\"}"), "$.id");
+        mvc.perform(json(put("/api/v1/routes/" + route), "dev-tr-d01", "{\"name\":\"IT Edit Route\",\"vehicleId\":\"" + spare + "\",\"driverName\":\"Suresh Driver\",\"driverPhone\":\"9812345678\"}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.driverName").value("Suresh Driver")).andExpect(jsonPath("$.vehicle").value("KA01IT0502"));
+        mvc.perform(json(put("/api/v1/vehicles/" + spare), "dev-tr-d01", "{\"registration\":\"KA01IT0502\",\"capacity\":1}")).andExpect(status().isOk());
+        mvc.perform(json(put("/api/v1/routes/" + route), "dev-tr-d01", "{\"name\":\"IT Edit Route\",\"vehicleId\":\"" + spare + "\",\"driverName\":\"Suresh Driver\"}")).andExpect(status().isOk());
+        mvc.perform(post("/api/v1/vehicles/" + spare + "/retire").header("Authorization", dev("dev-tr-d01"))).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("vehicle_in_use"));
+        mvc.perform(post("/api/v1/routes/" + route + "/retire").header("Authorization", dev("dev-tr-d01"))).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("route_in_use"));
+        mvc.perform(delete("/api/v1/route-stops/" + two).header("Authorization", dev("dev-tr-d01"))).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("stop_in_use"));
+
+        // Stops: rename, retime, reorder, and an unused stop can go (the order closes up).
+        mvc.perform(json(put("/api/v1/route-stops/" + two), "dev-tr-d01", "{\"name\":\"Stop Two (gate)\",\"pickupTime\":\"07:12\"}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.stops[1].name").value("Stop Two (gate)")).andExpect(jsonPath("$.stops[1].pickupTime").value("07:12:00"));
+        mvc.perform(json(put("/api/v1/route-stops/" + two), "dev-att-d02", "{\"name\":\"Nope\",\"pickupTime\":\"07:12\"}")).andExpect(status().isNotFound());
+        mvc.perform(json(post("/api/v1/route-stops/" + three + "/move"), "dev-tr-d01", "{\"direction\":\"UP\"}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.stops[1].id").value(three)).andExpect(jsonPath("$.stops[2].id").value(two));
+        mvc.perform(json(post("/api/v1/route-stops/" + one + "/move"), "dev-tr-d01", "{\"direction\":\"UP\"}")).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("stop_at_end"));
+        mvc.perform(delete("/api/v1/route-stops/" + one).header("Authorization", dev("dev-tr-d01"))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.stops.length()").value(2)).andExpect(jsonPath("$.stops[0].sequence").value(1)).andExpect(jsonPath("$.stops[1].sequence").value(2));
+        assertEquals(1, ownerCount("select count(*) from audit_event where action = 'transport.stop_removed' and resource_id = '" + route + "'"));
+
+        // Once the child's assignment ends, the route and the vehicle can be retired and drop out of the lists.
+        mvc.perform(post("/api/v1/transport-assignments/" + assignment + "/end").header("Authorization", dev("dev-tr-d01"))).andExpect(status().isOk());
+        mvc.perform(post("/api/v1/routes/" + route + "/retire").header("Authorization", dev("dev-tr-d01"))).andExpect(status().isOk());
+        mvc.perform(post("/api/v1/vehicles/" + spare + "/retire").header("Authorization", dev("dev-tr-d01"))).andExpect(status().isOk());
+        mvc.perform(as(get(routes), "dev-tr-d01")).andExpect(status().isOk()).andExpect(jsonPath("$[?(@.id=='" + route + "')]").isEmpty());
+        mvc.perform(as(get(vehicles), "dev-tr-d01")).andExpect(status().isOk()).andExpect(jsonPath("$[?(@.id=='" + spare + "')]").isEmpty());
     }
 }

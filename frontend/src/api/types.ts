@@ -958,6 +958,7 @@ export interface TransportStop {
 export interface TransportRoute {
   id: string;
   name: string;
+  vehicleId: string | null;
   vehicle: string | null;
   capacity: number | null;
   driverName: string;
