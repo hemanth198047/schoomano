@@ -1942,6 +1942,50 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { description: fee_rejected (a head of another campus or one no longer in use), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/academic-years/{yearId}/students/{studentId}/fee-concessions:
+    get:
+      tags: [Fees]
+      summary: A child's concessions this year, running and ended (FEE_MANAGE)
+      parameters:
+        - { name: yearId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: studentId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Concessions, newest first }
+        '404': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [Fees]
+      summary: Add a concession (FEE_MANAGE). A percentage (1 to 100) or a fixed amount, for one fee head or every head, with a reason. Applied to invoices issued from then on; one running concession per child and head
+      parameters:
+        - { name: yearId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: studentId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, reason]
+              properties:
+                feeHeadId: { type: string, format: uuid, nullable: true }
+                kind: { type: string, enum: [PERCENT, FIXED] }
+                percent: { type: integer, minimum: 1, maximum: 100 }
+                amountPaise: { type: integer, format: int64, minimum: 1 }
+                reason: { type: string, minLength: 5, maxLength: 200 }
+      responses:
+        '201': { description: The concession }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: concession_running, or fee_rejected (child not enrolled, head of another campus), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/fee-concessions/{concessionId}/end:
+    post:
+      tags: [Fees]
+      summary: End a concession (FEE_MANAGE). It stops applying to later invoices; invoices already issued are unchanged. A concession ends once and is never edited or deleted
+      parameters:
+        - { name: concessionId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Ended }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
   /api/v1/academic-years/{yearId}/invoices/bulk:
     parameters: [{ $ref: '#/components/parameters/YearId' }]
     post:
@@ -1960,7 +2004,7 @@ paths:
                 batchKey: { type: string, minLength: 8, maxLength: 60 }
                 lines: { type: array, minItems: 1, maxItems: 20, items: { $ref: '#/components/schemas/InvoiceLineRequest' } }
       responses:
-        '201': { description: Counts, content: { application/json: { schema: { type: object, properties: { created: { type: integer }, skipped: { type: integer } } } } } }
+        '201': { description: Counts, content: { application/json: { schema: { type: object, properties: { created: { type: integer }, skipped: { type: integer }, waived: { type: integer, description: Children whose concession covered the whole invoice, so none was issued } } } } } }
         '400': { $ref: '#/components/responses/Problem' }
   /api/v1/students/{studentId}/invoices:
     get:

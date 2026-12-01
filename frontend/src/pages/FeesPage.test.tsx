@@ -184,4 +184,61 @@ describe('FeesPage', () => {
       { feeHeadId: 'h1', description: 'Tuition', amountPaise: 4500000 },
     ]);
   });
+  it('adds a concession for a child and ends it', async () => {
+    let ended = false;
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/students?'))
+        return {
+          body: {
+            students: [{ id: 'st1', displayName: 'Fiona Synthetic', gradeName: 'Grade 7', sectionCode: 'A' }],
+            total: 1,
+          },
+        };
+      if (url.endsWith('/fee-concessions') && init.method === 'POST')
+        return { status: 201, body: { id: 'c1' } };
+      if (url.endsWith('/fee-concessions'))
+        return {
+          body: [
+            {
+              id: 'c1',
+              head: null,
+              kind: 'PERCENT',
+              percent: 25,
+              amountPaise: null,
+              reason: 'Staff child',
+              by: 'Finn',
+              createdAt: '2026-12-01T05:00:00Z',
+              endedAt: ended ? '2026-12-01T06:00:00Z' : null,
+            },
+          ],
+        };
+      if (url.endsWith('/fee-concessions/c1/end')) {
+        ended = true;
+        return { body: { status: 'ENDED' } };
+      }
+      if (url.endsWith('/fee-heads')) return { body: [] };
+      if (url.endsWith('/fee-plans')) return { body: [] };
+      if (url.includes('/invoices')) return { body: [] };
+      if (url.includes('/reconciliation')) return { body: { days: [], exceptions: [], collectedPaise: 0 } };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    renderWithApp(<FeesPage me={base} campuses={campuses} selectedCampusId="n" />);
+    await user.type(await screen.findByLabelText(/Find a child for a concession/), 'Fiona');
+    await user.click(screen.getByRole('form', { name: 'Concession child search' }).querySelector('button')!);
+    await user.click(await screen.findByRole('button', { name: 'Concessions for Fiona Synthetic' }));
+    expect(await screen.findByText(/25% off every fee head/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText(/Percentage off/), '10');
+    await user.type(screen.getByLabelText(/^Reason/), 'Sibling in school');
+    await user.click(screen.getByRole('button', { name: 'Add concession' }));
+    const post = calls.find((c) => c.init.method === 'POST' && c.url.endsWith('/fee-concessions'))!;
+    expect(JSON.parse(String(post.init.body))).toEqual({
+      kind: 'PERCENT',
+      percent: 10,
+      reason: 'Sibling in school',
+    });
+    await user.click(screen.getByRole('button', { name: 'End concession: Staff child' }));
+    expect(await screen.findByText('ended')).toBeInTheDocument();
+  });
 });

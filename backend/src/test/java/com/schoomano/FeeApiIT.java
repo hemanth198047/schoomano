@@ -148,6 +148,41 @@ class FeeApiIT extends ApiITSupport {
     }
 
     @Test
+    void aConcessionLowersTheNextInvoiceAndEndingItStopsThat() throws Exception {
+        fixture();
+        String base = "/api/v1/academic-years/" + NORTH_YEAR + "/students/" + FIONA + "/fee-concessions";
+        String heads = "/api/v1/campuses/" + NORTH + "/fee-heads";
+        String head = JsonPath.read(mvc.perform(json(post(heads), "dev-fin802", "{\"code\":\"CON-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase() + "\",\"name\":\"Concession tuition\"}"))
+            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+        // Only fee staff; the value must fit the kind.
+        mvc.perform(as(get(base), "dev-g811")).andExpect(status().is4xxClientError());
+        mvc.perform(json(post(base), "dev-fin802", "{\"kind\":\"PERCENT\",\"amountPaise\":100,\"reason\":\"Staff child\"}")).andExpect(status().isBadRequest());
+        mvc.perform(json(post(base), "dev-fin802", "{\"kind\":\"PERCENT\",\"percent\":25,\"reason\":\"abc\"}")).andExpect(status().isBadRequest());
+        String concession = JsonPath.read(mvc.perform(json(post(base), "dev-fin802", "{\"kind\":\"PERCENT\",\"percent\":25,\"reason\":\"Staff child\"}"))
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.percent").value(25)).andReturn().getResponse().getContentAsString(), "$.id");
+        mvc.perform(json(post(base), "dev-fin802", "{\"kind\":\"PERCENT\",\"percent\":10,\"reason\":\"Second one\"}")).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("concession_running"));
+        // The next invoice for Fiona is lower by a quarter, and says so on the line.
+        String invoice = issue("[{\"feeHeadId\":\"" + head + "\",\"description\":\"Term fee\",\"amountPaise\":4000000}]");
+        mvc.perform(as(get("/api/v1/invoices/" + invoice), "dev-fin802")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.invoice.totalPaise").value(3000000)).andExpect(jsonPath("$.lines[0].description").value("Term fee (concession applied)"));
+        // Ending it stops it applying to the next one, and it can only end once.
+        mvc.perform(as(post("/api/v1/fee-concessions/" + concession + "/end"), "dev-fin802")).andExpect(status().isOk());
+        mvc.perform(as(post("/api/v1/fee-concessions/" + concession + "/end"), "dev-fin802")).andExpect(status().is4xxClientError());
+        String later = issue("[{\"description\":\"Term fee\",\"amountPaise\":4000000}]");
+        mvc.perform(as(get("/api/v1/invoices/" + later), "dev-fin802")).andExpect(jsonPath("$.invoice.totalPaise").value(4000000));
+        mvc.perform(as(get("/api/v1/invoices/" + invoice), "dev-fin802")).andExpect(jsonPath("$.invoice.totalPaise").value(3000000));
+        mvc.perform(as(get(base), "dev-fin802")).andExpect(jsonPath("$[0].endedAt").exists());
+        // A full waiver issues nothing.
+        mvc.perform(json(post(base), "dev-fin802", "{\"kind\":\"PERCENT\",\"percent\":100,\"reason\":\"Full scholarship\"}")).andExpect(status().isCreated());
+        mvc.perform(json(post("/api/v1/academic-years/" + NORTH_YEAR + "/invoices"), "dev-fin802",
+            "{\"studentId\":\"" + FIONA + "\",\"dueOn\":\"2099-06-30\",\"lines\":[{\"description\":\"Term fee\",\"amountPaise\":4000000}]}"))
+            .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("fully_waived"));
+        mvc.perform(as(get(base), "dev-fin802")).andExpect(status().isOk());
+        ownerUpdate("update fee_concession set revoked_at = now(), revoked_by = '" + FIONA + "' where student_person_id = '" + FIONA + "' and revoked_at is null");
+    }
+
+    @Test
     void counterPaymentsAreIdempotentAndNeverOverpay() throws Exception {
         fixture();
         String inv = issue("[{\"description\":\"Tuition\",\"amountPaise\":100000}]");

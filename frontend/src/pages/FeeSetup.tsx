@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { ApiError, apiRequest } from '../api/client';
-import type { AcademicStructure, GradePlan, StudentPage } from '../api/types';
+import type { AcademicStructure, FeeConcession, GradePlan, StudentPage } from '../api/types';
 import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
@@ -355,6 +355,168 @@ export function FeePlans({
         {message && <p role="status">{message}</p>}
         {error && <p role="alert">{error}</p>}
       </div>
+    </div>
+  );
+}
+
+/** A concession lowers what one child is charged in this year. It applies to invoices issued from then on, and ends when ended. */
+export function Concessions({ yearId, campusId }: { yearId: string; campusId: string }) {
+  const session = useApiSession();
+  const [heads] = useApiResource<FeeHead[]>(`/api/v1/campuses/${campusId}/fee-heads`);
+  const [q, setQ] = useState('');
+  const [search, setSearch] = useState('');
+  const [found] = useApiResource<StudentPage>(
+    search.length >= 2
+      ? `/api/v1/academic-years/${yearId}/students?limit=8&q=${encodeURIComponent(search)}`
+      : null,
+  );
+  const [child, setChild] = useState<{ id: string; name: string } | null>(null);
+  const [list, reload] = useApiResource<FeeConcession[]>(
+    child ? `/api/v1/academic-years/${yearId}/students/${child.id}/fee-concessions` : null,
+  );
+  const [head, setHead] = useState('');
+  const [kind, setKind] = useState<'PERCENT' | 'FIXED'>('PERCENT');
+  const [value, setValue] = useState('');
+  const [reason, setReason] = useState('');
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const percent =
+    /^\d{1,3}$/.test(value) && Number(value) >= 1 && Number(value) <= 100 ? Number(value) : null;
+  const fixed = rupeesToPaise(value);
+  const ready =
+    child !== null && reason.trim().length >= 5 && (kind === 'PERCENT' ? percent !== null : fixed !== null);
+
+  async function add() {
+    if (!child) return;
+    setMessage(null);
+    setError(null);
+    try {
+      await apiRequest(session, `/api/v1/academic-years/${yearId}/students/${child.id}/fee-concessions`, {
+        method: 'POST',
+        body: {
+          feeHeadId: head || undefined,
+          kind,
+          percent: kind === 'PERCENT' ? percent : undefined,
+          amountPaise: kind === 'FIXED' ? fixed : undefined,
+          reason: reason.trim(),
+        },
+      });
+      setMessage('Concession added. It applies to invoices issued from now on.');
+      setValue('');
+      setReason('');
+      reload();
+    } catch (x) {
+      setError(oops(x));
+    }
+  }
+
+  async function end(id: string) {
+    setMessage(null);
+    setError(null);
+    try {
+      await apiRequest(session, `/api/v1/fee-concessions/${id}/end`, { method: 'POST' });
+      setMessage('Concession ended. Invoices already issued are unchanged.');
+      reload();
+    } catch (x) {
+      setError(oops(x));
+    }
+  }
+
+  return (
+    <div>
+      <h3>Concessions</h3>
+      <form
+        className="form form--inline"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setSearch(q.trim());
+        }}
+        aria-label="Concession child search"
+      >
+        <Field label="Find a child for a concession" hint="Name or school number, at least 2 letters.">
+          {(p) => <input {...p} value={q} onChange={(e) => setQ(e.target.value)} />}
+        </Field>
+        <Button type="submit">Search</Button>
+      </form>
+      {found.status === 'ready' && !child && (
+        <ul className="plain-list" aria-label="Children for a concession">
+          {found.data.students.map((st) => (
+            <li key={st.id}>
+              <Button variant="quiet" onClick={() => setChild({ id: st.id, name: st.displayName })}>
+                {`Concessions for ${st.displayName}`}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {child && (
+        <>
+          <p>
+            Concessions for <strong>{child.name}</strong>{' '}
+            <Button variant="quiet" onClick={() => setChild(null)}>
+              Change child
+            </Button>
+          </p>
+          {list.status === 'ready' && list.data.length === 0 && <p className="muted">None yet.</p>}
+          {list.status === 'ready' && list.data.length > 0 && (
+            <ul className="plain-list" aria-label="Concessions">
+              {list.data.map((c) => (
+                <li key={c.id}>
+                  {c.kind === 'PERCENT' ? `${c.percent}%` : formatPaise(c.amountPaise ?? 0)} off{' '}
+                  {c.head ?? 'every fee head'}, {c.reason} <span className="muted">({c.by})</span>{' '}
+                  {c.endedAt ? (
+                    <span className="muted">ended</span>
+                  ) : (
+                    <Button variant="quiet" onClick={() => void end(c.id)}>
+                      {`End concession: ${c.reason}`}
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="form">
+            <Field label="Applies to">
+              {(p) => (
+                <select {...p} value={head} onChange={(e) => setHead(e.target.value)}>
+                  <option value="">Every fee head</option>
+                  {heads.status === 'ready' &&
+                    heads.data
+                      .filter((h) => h.status === 'ACTIVE')
+                      .map((h) => (
+                        <option key={h.id} value={h.id}>
+                          {h.name}
+                        </option>
+                      ))}
+                </select>
+              )}
+            </Field>
+            <Field label="Kind of concession">
+              {(p) => (
+                <select {...p} value={kind} onChange={(e) => setKind(e.target.value as 'PERCENT' | 'FIXED')}>
+                  <option value="PERCENT">A percentage</option>
+                  <option value="FIXED">A fixed amount</option>
+                </select>
+              )}
+            </Field>
+            <Field label={kind === 'PERCENT' ? 'Percentage off (1 to 100)' : 'Amount off (₹)'}>
+              {(p) => (
+                <input {...p} inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} />
+              )}
+            </Field>
+            <Field label="Reason" hint="At least 5 characters. Kept with the concession.">
+              {(p) => (
+                <input {...p} value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} />
+              )}
+            </Field>
+            <Button variant="primary" disabled={!ready} onClick={() => void add()}>
+              Add concession
+            </Button>
+          </div>
+        </>
+      )}
+      {message && <p role="status">{message}</p>}
+      {error && <p role="alert">{error}</p>}
     </div>
   );
 }

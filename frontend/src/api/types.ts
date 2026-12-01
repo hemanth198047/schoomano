@@ -112,6 +112,18 @@ export interface CalendarEvent {
   programmeId: string | null;
 }
 
+export interface FeeConcession {
+  id: string;
+  head: string | null;
+  kind: 'PERCENT' | 'FIXED';
+  percent: number | null;
+  amountPaise: number | null;
+  reason: string;
+  by: string;
+  createdAt: string;
+  endedAt: string | null;
+}
+
 export interface GradePlan {
   gradeLevelId: string;
   grade: string;

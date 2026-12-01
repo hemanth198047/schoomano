@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.schoomano.domain.access.Permission;
 import com.schoomano.domain.access.Resource;
+import com.schoomano.domain.fees.Concessions;
 import com.schoomano.domain.fees.InvoiceRules;
 import com.schoomano.domain.tenancy.ScopePath;
 import com.schoomano.platform.ApiException;
@@ -93,6 +94,14 @@ public class FeeController {
     public record PlanLine(UUID feeHeadId, String head, long amountPaise) { }
 
     public record GradePlan(UUID gradeLevelId, String grade, List<PlanLine> lines) { }
+
+    public record ConcessionRequest(UUID feeHeadId, @NotNull @Pattern(regexp = "PERCENT|FIXED") String kind,
+                                    @Min(1) @jakarta.validation.constraints.Max(100) Integer percent,
+                                    @Min(1) @jakarta.validation.constraints.Max(100000000) Long amountPaise,
+                                    @NotBlank @Size(min = 5, max = 200) String reason) { }
+
+    public record ConcessionView(UUID id, String head, String kind, Integer percent, Long amountPaise, String reason, String by,
+                                 OffsetDateTime createdAt, OffsetDateTime endedAt) { }
 
     public record LineView(String description, long amountPaise) { }
 
@@ -204,6 +213,71 @@ public class FeeController {
         return new GradePlan(gradeId, name, lines);
     }
 
+    // ---- concessions ----------------------------------------------------------------------------------------
+
+    @GetMapping("/academic-years/{yearId}/students/{studentId}/fee-concessions")
+    public List<ConcessionView> concessions(RequestContext ctx, @PathVariable UUID yearId, @PathVariable UUID studentId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            AcademicAccess.Year year = access.loadYear(jdbc, ctx, yearId);
+            requireManage(jdbc, ctx, access.campusPath(jdbc, ctx, year.campusId()));
+            return listConcessions(jdbc, yearId, studentId);
+        });
+    }
+
+    @PostMapping("/academic-years/{yearId}/students/{studentId}/fee-concessions")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ConcessionView addConcession(RequestContext ctx, @PathVariable UUID yearId, @PathVariable UUID studentId,
+                                        @Valid @RequestBody ConcessionRequest req) {
+        boolean percent = "PERCENT".equals(req.kind());
+        if (percent ? req.percent() == null || req.amountPaise() != null : req.amountPaise() == null || req.percent() != null) {
+            throw ApiException.badRequest("invalid_concession", percent ? "Give a percentage, and no amount." : "Give an amount, and no percentage.");
+        }
+        return guarded(() -> tenantTx.run(ctx.tenant(), jdbc -> {
+            AcademicAccess.Year year = access.loadYear(jdbc, ctx, yearId);
+            requireManage(jdbc, ctx, access.campusPath(jdbc, ctx, year.campusId()));
+            UUID id;
+            try {
+                id = jdbc.queryForObject("""
+                    insert into fee_concession (tenant_id, academic_year_id, student_person_id, fee_head_id, kind, percent, amount_paise, reason, created_by)
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
+                    """, UUID.class, ctx.tenant().value(), yearId, studentId, req.feeHeadId(), req.kind(), req.percent(), req.amountPaise(),
+                    req.reason().trim(), ctx.actor().personId());
+            } catch (org.springframework.dao.DuplicateKeyException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "concession_running", "This child already has a running concession for that fee head. End it first.");
+            }
+            audit.write(jdbc, ctx, "fee.concession_added", "fee_concession", id.toString(), "SUCCESS", null,
+                Map.of("studentId", studentId.toString(), "kind", req.kind()));
+            return listConcessions(jdbc, yearId, studentId).stream().filter(c -> c.id().equals(id)).findFirst().orElseThrow(ApiException::notFound);
+        }));
+    }
+
+    /** Ending a concession changes no invoice already issued; it stops applying to the next one. */
+    @PostMapping("/fee-concessions/{concessionId}/end")
+    public Map<String, String> endConcession(RequestContext ctx, @PathVariable UUID concessionId) {
+        return guarded(() -> tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID yearId = jdbc.query("select academic_year_id from fee_concession where id = ?", (rs, i) -> rs.getObject(1, UUID.class), concessionId)
+                .stream().findFirst().orElseThrow(ApiException::notFound);
+            AcademicAccess.Year year = access.loadYear(jdbc, ctx, yearId);
+            requireManage(jdbc, ctx, access.campusPath(jdbc, ctx, year.campusId()));
+            jdbc.update("update fee_concession set revoked_at = now(), revoked_by = ? where id = ?", ctx.actor().personId(), concessionId);
+            audit.write(jdbc, ctx, "fee.concession_ended", "fee_concession", concessionId.toString(), "SUCCESS", null, Map.of());
+            return Map.of("status", "ENDED");
+        }));
+    }
+
+    private List<ConcessionView> listConcessions(JdbcTemplate jdbc, UUID yearId, UUID studentId) {
+        return jdbc.query("""
+            select c.id, h.name, c.kind, c.percent, c.amount_paise, c.reason, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')),
+                   c.created_at, c.revoked_at
+              from fee_concession c
+              left join fee_head h on h.tenant_id = c.tenant_id and h.id = c.fee_head_id
+              join person p on p.tenant_id = c.tenant_id and p.id = c.created_by
+             where c.academic_year_id = ? and c.student_person_id = ? order by c.created_at desc
+            """, (rs, i) -> new ConcessionView(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getObject(4) == null ? null : rs.getInt(4),
+                (Long) rs.getObject(5), rs.getString(6), rs.getString(7), rs.getObject(8, OffsetDateTime.class), rs.getObject(9, OffsetDateTime.class)),
+            yearId, studentId);
+    }
+
     // ---- invoices -------------------------------------------------------------------------------------------
 
     private static final String SUMMARY_SQL = """
@@ -226,6 +300,9 @@ public class FeeController {
             AcademicAccess.Year year = access.loadYear(jdbc, ctx, yearId);
             requireManage(jdbc, ctx, access.campusPath(jdbc, ctx, year.campusId()));
             UUID id = createInvoice(jdbc, ctx, year, req.studentId(), req.dueOn(), req.lines(), null);
+            if (id == null) {
+                throw new ApiException(HttpStatus.CONFLICT, "fully_waived", "This child's concession covers the whole invoice, so none was issued.");
+            }
             audit.write(jdbc, ctx, "fee.invoice_issued", "invoice", id.toString(), "SUCCESS", null,
                 Map.of("studentId", req.studentId().toString(), "lines", req.lines().size()));
             return detail(jdbc, id);
@@ -246,24 +323,39 @@ public class FeeController {
                 """, UUID.class, req.sectionId(), yearId);
             int created = 0;
             int skipped = 0;
+            int waived = 0;
             for (UUID s : students) {
                 boolean exists = jdbc.queryForObject("select count(*) from invoice where batch_key = ? and student_person_id = ?",
                     Integer.class, req.batchKey(), s) > 0;
                 if (exists) {
                     skipped++;
                 } else {
-                    createInvoice(jdbc, ctx, year, s, req.dueOn(), req.lines(), req.batchKey());
-                    created++;
+                    if (createInvoice(jdbc, ctx, year, s, req.dueOn(), req.lines(), req.batchKey()) == null) {
+                        waived++;
+                    } else {
+                        created++;
+                    }
                 }
             }
             audit.write(jdbc, ctx, "fee.invoices_issued_for_class", "class_section", req.sectionId().toString(), "SUCCESS", null,
-                Map.of("created", created, "skipped", skipped, "batchKey", req.batchKey()));
-            return Map.<String, Object>of("created", created, "skipped", skipped);
+                Map.of("created", created, "skipped", skipped, "waived", waived, "batchKey", req.batchKey()));
+            return Map.<String, Object>of("created", created, "skipped", skipped, "waived", waived);
         }));
     }
 
     private UUID createInvoice(JdbcTemplate jdbc, RequestContext ctx, AcademicAccess.Year year, UUID studentId, LocalDate dueOn,
-                               List<LineRequest> lines, String batchKey) {
+                               List<LineRequest> asked, String batchKey) {
+        List<LineRequest> lines = asked;
+        List<Concessions.Concession> running = jdbc.query(
+            "select fee_head_id, percent, amount_paise from fee_concession where academic_year_id = ? and student_person_id = ? and revoked_at is null",
+            (rs, i) -> new Concessions.Concession(rs.getObject(1, UUID.class), rs.getObject(2) == null ? null : rs.getInt(2), (Long) rs.getObject(3)), year.id(), studentId);
+        if (!running.isEmpty()) {
+            var result = Concessions.apply(asked.stream().map(l -> new Concessions.Line(l.feeHeadId(), l.description().trim(), l.amountPaise())).toList(), running);
+            if (result.lines().isEmpty()) {
+                return null;
+            }
+            lines = result.lines().stream().map(l -> new LineRequest(l.feeHeadId(), l.description(), l.amountPaise())).toList();
+        }
         long total = lines.stream().mapToLong(LineRequest::amountPaise).sum();
         String number = jdbc.queryForObject("select fee_next_invoice_number(?)", String.class, year.id());
         UUID id = jdbc.queryForObject("""

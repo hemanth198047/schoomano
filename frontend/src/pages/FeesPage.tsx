@@ -17,7 +17,7 @@ import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
-import { FeeHeads, FeePlans, IssueToChild } from './FeeSetup';
+import { Concessions, FeeHeads, FeePlans, IssueToChild } from './FeeSetup';
 import { formatDay, formatPaise, rupeesToPaise } from '../lib/format';
 
 const FEE_STAFF = ['group_admin', 'campus_admin', 'finance_officer'];
@@ -197,6 +197,7 @@ function OfficeFees({
           {manage && <IssueToClass key={planRev} yearId={year.id} structure={structure.data} />}
           {manage && <IssueToChild yearId={year.id} campusId={campusId} />}
           {manage && <FeeHeads campusId={campusId} />}
+          {manage && <Concessions yearId={year.id} campusId={campusId} />}
           {manage && (
             <FeePlans
               yearId={year.id}
@@ -442,7 +443,7 @@ function IssueToClass({ yearId, structure }: { yearId: string; structure: Academ
     setMessage(null);
     setError(null);
     try {
-      const r = await apiRequest<{ created: number; skipped: number }>(
+      const r = await apiRequest<{ created: number; skipped: number; waived?: number }>(
         session,
         `/api/v1/academic-years/${yearId}/invoices/bulk`,
         {
@@ -461,7 +462,9 @@ function IssueToClass({ yearId, structure }: { yearId: string; structure: Academ
           },
         },
       );
-      setMessage(`Issued ${r.created} invoice${r.created === 1 ? '' : 's'}; ${r.skipped} already had one.`);
+      setMessage(
+        `Issued ${r.created} invoice${r.created === 1 ? '' : 's'}; ${r.skipped} already had one${r.waived ? `; ${r.waived} fully waived by a concession` : ''}.`,
+      );
       setBatchKey(`batch-${crypto.randomUUID().slice(0, 8)}`);
     } catch (err) {
       setError(oops(err));
