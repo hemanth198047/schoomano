@@ -19,6 +19,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -54,8 +56,14 @@ public class NoticeController {
     public record NoticeRequest(@NotBlank @Size(min = 3, max = 120) String title, @NotBlank @Size(max = 2000) String body,
                                 UUID sectionId) { }
 
-    public record SentNotice(UUID id, String title, String audience, OffsetDateTime createdAt, int people, int smsSent,
+    public record SentNotice(UUID id, String title, String audience, OffsetDateTime createdAt, int people, int read, int smsSent,
                              int smsWaiting, int smsFailed, int smsSkipped) { }
+
+    public record TemplateRequest(@NotBlank @Size(min = 3, max = 120) String title, @NotBlank @Size(max = 2000) String body) { }
+
+    public record Template(UUID id, String title, String body, String by) { }
+
+    public record Receipt(String name, OffsetDateTime readAt) { }
 
     public record InboxItem(UUID id, String kind, String title, String body, OffsetDateTime receivedAt, boolean read) { }
 
@@ -143,6 +151,7 @@ public class NoticeController {
             return jdbc.query("""
                 select n.id, n.title, coalesce(g.name || ' ' || s.code, 'Whole campus'), n.created_at,
                        count(*) filter (where d.channel = 'IN_APP'),
+                       count(*) filter (where d.channel = 'IN_APP' and d.read_at is not null),
                        count(*) filter (where d.channel = 'SMS' and d.status = 'SENT'),
                        count(*) filter (where d.channel = 'SMS' and d.status = 'PENDING'),
                        count(*) filter (where d.channel = 'SMS' and d.status = 'FAILED'),
@@ -155,8 +164,87 @@ public class NoticeController {
                  group by n.id, g.name, s.code
                  order by n.created_at desc limit 50
                 """, (rs, i) -> new SentNotice(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
-                    rs.getObject(4, OffsetDateTime.class), rs.getInt(5), rs.getInt(6), rs.getInt(7), rs.getInt(8), rs.getInt(9)),
+                    rs.getObject(4, OffsetDateTime.class), rs.getInt(5), rs.getInt(6), rs.getInt(7), rs.getInt(8), rs.getInt(9), rs.getInt(10)),
                 campusId);
+        });
+    }
+
+    /** Saved wording for this campus, for everyone who may send notices there. */
+    @GetMapping("/campuses/{campusId}/notice-templates")
+    public List<Template> templates(RequestContext ctx, @PathVariable UUID campusId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireSender(jdbc, ctx, campusId);
+            return listTemplates(jdbc, campusId);
+        });
+    }
+
+    @PostMapping("/campuses/{campusId}/notice-templates")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Template saveTemplate(RequestContext ctx, @PathVariable UUID campusId, @Valid @RequestBody TemplateRequest req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireSender(jdbc, ctx, campusId);
+            UUID id;
+            try {
+                id = jdbc.queryForObject("insert into notice_template (tenant_id, campus_id, title, body, created_by) values (?, ?, ?, ?, ?) returning id",
+                    UUID.class, ctx.tenant().value(), campusId, req.title().trim(), req.body().trim(), ctx.actor().personId());
+            } catch (org.springframework.dao.DuplicateKeyException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "duplicate_template", "This campus already has a template with that title.");
+            }
+            audit.write(jdbc, ctx, "notice.template_saved", "notice_template", id.toString(), "SUCCESS", null, Map.of("campusId", campusId.toString()));
+            return listTemplates(jdbc, campusId).stream().filter(t -> t.id().equals(id)).findFirst().orElseThrow(ApiException::notFound);
+        });
+    }
+
+    /** The person who saved a template, or the office, can remove it. */
+    @DeleteMapping("/notice-templates/{templateId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteTemplate(RequestContext ctx, @PathVariable UUID templateId) {
+        tenantTx.run(ctx.tenant(), jdbc -> {
+            List<Map<String, Object>> row = jdbc.queryForList("select campus_id, created_by from notice_template where id = ?", templateId);
+            if (row.isEmpty()) {
+                throw ApiException.notFound();
+            }
+            UUID campusId = (UUID) row.get(0).get("campus_id");
+            requireSender(jdbc, ctx, campusId);
+            boolean mine = ctx.actor().personId().equals(row.get(0).get("created_by"));
+            if (!mine && ctx.actor().grants().stream().noneMatch(g -> OFFICE_ROLES.contains(g.roleKey()))) {
+                throw ApiException.forbidden("Only the person who saved a template, or the office, can remove it.");
+            }
+            jdbc.update("delete from notice_template where id = ?", templateId);
+            audit.write(jdbc, ctx, "notice.template_removed", "notice_template", templateId.toString(), "SUCCESS", null, Map.of());
+            return null;
+        });
+    }
+
+    private void requireSender(JdbcTemplate jdbc, RequestContext ctx, UUID campusId) {
+        ScopePath path = access.campusPath(jdbc, ctx, campusId);
+        authz.requireOrNotFound(jdbc, ctx, Permission.CAMPUS_READ, Resource.ordinary("notice", campusId, path, null));
+        authz.requireOrForbidden(jdbc, ctx, Permission.NOTICE_SEND, Resource.ordinary("notice", campusId, path, null));
+    }
+
+    private List<Template> listTemplates(JdbcTemplate jdbc, UUID campusId) {
+        return jdbc.query("""
+            select t.id, t.title, t.body, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, ''))
+              from notice_template t join person p on p.tenant_id = t.tenant_id and p.id = t.created_by
+             where t.campus_id = ? order by t.title
+            """, (rs, i) -> new Template(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4)), campusId);
+    }
+
+    /** Who has opened an announcement and who has not, for the people allowed to send to that campus. Unread first. */
+    @GetMapping("/notices/{noticeId}/receipts")
+    public List<Receipt> receipts(RequestContext ctx, @PathVariable UUID noticeId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID campusId = jdbc.query("select campus_id from notice where id = ? and kind = 'ANNOUNCEMENT'", (rs, i) -> rs.getObject(1, UUID.class), noticeId)
+                .stream().findFirst().orElseThrow(ApiException::notFound);
+            ScopePath path = access.campusPath(jdbc, ctx, campusId);
+            authz.requireOrNotFound(jdbc, ctx, Permission.CAMPUS_READ, Resource.ordinary("notice", campusId, path, null));
+            authz.requireOrForbidden(jdbc, ctx, Permission.NOTICE_SEND, Resource.ordinary("notice", campusId, path, null));
+            return jdbc.query("""
+                select trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), d.read_at
+                  from notice_delivery d join person p on p.tenant_id = d.tenant_id and p.id = d.recipient_person_id
+                 where d.notice_id = ? and d.channel = 'IN_APP'
+                 order by (d.read_at is not null), 1 limit 500
+                """, (rs, i) -> new Receipt(rs.getString(1), rs.getObject(2, OffsetDateTime.class)), noticeId);
         });
     }
 

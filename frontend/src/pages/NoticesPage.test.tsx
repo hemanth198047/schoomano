@@ -111,4 +111,65 @@ describe('NoticesPage', () => {
     const post = calls.find((c) => c.init.method === 'POST')!;
     expect(JSON.parse(String(post.init.body))).toMatchObject({ title: 'Sports day moved', sectionId: 's5a' });
   });
+  it('shows how many have read a sent notice and who has not', async () => {
+    stubFetch((url) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/notices/mine')) return { body: [] };
+      if (url.endsWith('/n1/receipts'))
+        return {
+          body: [
+            { name: 'Meena Rao', readAt: null },
+            { name: 'Kiran Shah', readAt: '2026-11-30T05:00:00Z' },
+          ],
+        };
+      if (url.endsWith('/notices'))
+        return {
+          body: [
+            {
+              id: 'n1',
+              title: 'Sports day moved',
+              audience: 'Grade 5 A',
+              createdAt: '2026-11-30T04:00:00Z',
+              people: 2,
+              read: 1,
+              smsSent: 0,
+              smsWaiting: 0,
+              smsFailed: 0,
+              smsSkipped: 0,
+            },
+          ],
+        };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    renderWithApp(<NoticesPage me={teacher} campuses={campuses} selectedCampusId="n" />);
+    expect(await screen.findByText(/read by\s*1/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Who has read Sports day moved' }));
+    const readers = await screen.findByRole('list', { name: 'Readers of Sports day moved' });
+    expect(readers.textContent).toContain('Meena Rao: not read yet');
+    expect(readers.textContent).toContain('Kiran Shah: read');
+  });
+  it('starts a notice from a saved template and saves new wording', async () => {
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/notices/mine')) return { body: [] };
+      if (url.endsWith('/notice-templates') && init.method === 'POST')
+        return { status: 201, body: { id: 't2', title: 'Fee reminder', body: 'Fees are due.', by: 'Ravi' } };
+      if (url.endsWith('/notice-templates'))
+        return {
+          body: [{ id: 't1', title: 'Holiday notice', body: 'School is closed tomorrow.', by: 'Asha' }],
+        };
+      if (url.endsWith('/notices')) return { body: [] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    renderWithApp(<NoticesPage me={teacher} campuses={campuses} selectedCampusId="n" />);
+    await userEvent.selectOptions(await screen.findByLabelText(/Start from a template/), 't1');
+    expect(screen.getByLabelText(/^Title/)).toHaveValue('Holiday notice');
+    expect(screen.getByLabelText(/^Message/)).toHaveValue('School is closed tomorrow.');
+    await userEvent.clear(screen.getByLabelText(/^Title/));
+    await userEvent.type(screen.getByLabelText(/^Title/), 'Fee reminder');
+    await userEvent.click(screen.getByRole('button', { name: 'Save as a template' }));
+    const post = calls.find((c) => c.init.method === 'POST' && c.url.endsWith('/notice-templates'))!;
+    expect(JSON.parse(String(post.init.body))).toMatchObject({ title: 'Fee reminder' });
+    expect(await screen.findByText('Saved as a template.')).toBeInTheDocument();
+  });
 });

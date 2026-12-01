@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { ApiError, apiRequest } from '../api/client';
-import type { AcademicStructure, Campus, InboxItem, Me, SentNotice } from '../api/types';
+import type { AcademicStructure, Campus, InboxItem, Me, NoticeTemplate, SentNotice } from '../api/types';
 import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
@@ -83,6 +83,30 @@ function Inbox() {
   );
 }
 
+function Receipts({ noticeId, title }: { noticeId: string; title: string }) {
+  const [open, setOpen] = useState(false);
+  const [list] = useApiResource<{ name: string; readAt: string | null }[]>(
+    open ? `/api/v1/notices/${noticeId}/receipts` : null,
+  );
+  return (
+    <>
+      {' '}
+      <Button variant="quiet" onClick={() => setOpen(!open)}>
+        {open ? 'Hide readers of' : 'Who has read'} {title}
+      </Button>
+      {open && list.status === 'ready' && (
+        <ul aria-label={`Readers of ${title}`}>
+          {list.data.map((r, i) => (
+            <li key={i}>
+              {r.name}: {r.readAt ? `read ${formatDateTime(r.readAt)}` : 'not read yet'}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
 function Compose({
   me,
   campuses,
@@ -101,6 +125,10 @@ function Compose({
   const [sent, reloadSent] = useApiResource<SentNotice[]>(
     campusId ? `/api/v1/campuses/${campusId}/notices` : null,
   );
+  const [templates, reloadTemplates] = useApiResource<NoticeTemplate[]>(
+    campusId ? `/api/v1/campuses/${campusId}/notice-templates` : null,
+  );
+  const [templateId, setTemplateId] = useState('');
   const [sectionId, setSectionId] = useState('');
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
@@ -115,6 +143,19 @@ function Compose({
         )
       : [];
   const ready = title.trim().length >= 3 && body.trim().length > 0 && (office || sectionId !== '');
+
+  async function templateAction(path: string, method: 'POST' | 'DELETE', body?: unknown) {
+    setMessage(null);
+    setError(null);
+    try {
+      await apiRequest(session, path, { method, body });
+      setMessage(method === 'POST' ? 'Saved as a template.' : 'Template removed.');
+      setTemplateId('');
+      reloadTemplates();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.detail : 'Something went wrong. Try again.');
+    }
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -177,6 +218,31 @@ function Compose({
             </select>
           )}
         </Field>
+        {templates.status === 'ready' && templates.data.length > 0 && (
+          <Field label="Start from a template" hint="Fills in the title and message; you can change them">
+            {(p) => (
+              <select
+                {...p}
+                value={templateId}
+                onChange={(e) => {
+                  setTemplateId(e.target.value);
+                  const t = templates.data.find((x) => x.id === e.target.value);
+                  if (t) {
+                    setTitle(t.title);
+                    setBody(t.body);
+                  }
+                }}
+              >
+                <option value="">Write from scratch</option>
+                {templates.data.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.title}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+        )}
         <Field label="Title" hint="Also sent by SMS, so keep it short and do not name a child." required>
           {(p) => <input {...p} value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} />}
         </Field>
@@ -191,6 +257,28 @@ function Compose({
             />
           )}
         </Field>
+        <p className="form__actions">
+          <Button
+            variant="quiet"
+            disabled={title.trim().length < 3 || body.trim().length === 0}
+            onClick={() =>
+              void templateAction(`/api/v1/campuses/${campusId}/notice-templates`, 'POST', {
+                title: title.trim(),
+                body: body.trim(),
+              })
+            }
+          >
+            Save as a template
+          </Button>{' '}
+          {templateId !== '' && (
+            <Button
+              variant="quiet"
+              onClick={() => void templateAction(`/api/v1/notice-templates/${templateId}`, 'DELETE')}
+            >
+              Remove this template
+            </Button>
+          )}
+        </p>
         <p className="muted">Text messages are not sent between 9 pm and 7 am; they wait until morning.</p>
         <Button type="submit" variant="primary" busy={busy} disabled={!ready}>
           Send notice
@@ -205,10 +293,11 @@ function Compose({
             {sent.data.map((n) => (
               <li key={n.id}>
                 <strong>{n.title}</strong>, {n.audience}: {n.people} {n.people === 1 ? 'person' : 'people'},
-                text messages sent {n.smsSent}
+                read by {n.read}, text messages sent {n.smsSent}
                 {n.smsWaiting > 0 && `, waiting ${n.smsWaiting}`}
                 {n.smsFailed > 0 && `, failed ${n.smsFailed}`}
                 {n.smsSkipped > 0 && `, no number ${n.smsSkipped}`}
+                <Receipts noticeId={n.id} title={n.title} />
               </li>
             ))}
           </ul>

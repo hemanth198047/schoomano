@@ -6,6 +6,7 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -119,6 +120,23 @@ class NoticeApiIT extends ApiITSupport {
         mvc.perform(as(post("/api/v1/notices/" + delivery + "/read"), "dev-g712")).andExpect(status().isNotFound());
         mvc.perform(as(post("/api/v1/notices/" + delivery + "/read"), "dev-g711")).andExpect(status().isNoContent());
         mvc.perform(as(get("/api/v1/notices/mine"), "dev-g711")).andExpect(jsonPath("$[?(@.id=='" + delivery + "')].read").value(hasItem(true)));
+        // B109: the sender sees who has read it, unread first; the sent list counts reads; parents cannot look.
+        mvc.perform(as(get("/api/v1/notices/" + notice + "/receipts"), "dev-ravi")).andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(2)))
+            .andExpect(jsonPath("$[0].readAt").doesNotExist()).andExpect(jsonPath("$[1].readAt").exists());
+        mvc.perform(as(get(url), "dev-ravi")).andExpect(jsonPath("$[?(@.id=='" + notice + "')].read").value(hasItem(1)))
+            .andExpect(jsonPath("$[?(@.id=='" + notice + "')].people").value(hasItem(2)));
+        mvc.perform(as(get("/api/v1/notices/" + notice + "/receipts"), "dev-g711")).andExpect(status().isNotFound());
+
+        // B110: saved wording is shared by the campus's senders, one per title, and removable by its author.
+        String templates = "/api/v1/campuses/" + NORTH + "/notice-templates";
+        String template = JsonPath.read(mvc.perform(json(post(templates), "dev-ravi", "{\"title\":\"Holiday notice\",\"body\":\"School is closed tomorrow.\"}"))
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.by").isNotEmpty()).andReturn().getResponse().getContentAsString(), "$.id");
+        mvc.perform(json(post(templates), "dev-ravi", "{\"title\":\"holiday NOTICE\",\"body\":\"Again\"}")).andExpect(status().isConflict());
+        mvc.perform(as(get(templates), "dev-ravi")).andExpect(jsonPath("$[?(@.id=='" + template + "')].title").value(hasItem("Holiday notice")));
+        mvc.perform(as(get(templates), "dev-g711")).andExpect(status().isNotFound());
+        mvc.perform(as(delete("/api/v1/notice-templates/" + template), "dev-g711")).andExpect(status().isNotFound());
+        mvc.perform(as(delete("/api/v1/notice-templates/" + template), "dev-ravi")).andExpect(status().isNoContent());
+        mvc.perform(as(get(templates), "dev-ravi")).andExpect(jsonPath("$[?(@.id=='" + template + "')]", hasSize(0)));
 
         // SMS goes out through the dispatcher (back-dated past any quiet hours) and names no child.
         ownerUpdate("update notice_delivery set send_after = now() - interval '1 minute' where channel = 'SMS' and status = 'PENDING'");

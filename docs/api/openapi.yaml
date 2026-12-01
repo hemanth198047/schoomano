@@ -1794,6 +1794,54 @@ paths:
       summary: The signed-in person's own notices, newest first
       responses:
         '200': { description: Inbox, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/InboxItem' } } } } }
+  /api/v1/notices/{noticeId}/receipts:
+    get:
+      tags: [Notices]
+      summary: Who has opened an announcement and who has not, unread first (NOTICE_SEND on the campus; others get 404 or 403)
+      parameters:
+        - { name: noticeId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 'Recipients, each with name and readAt (null if unread)' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/campuses/{campusId}/notice-templates:
+    get:
+      tags: [Notices]
+      summary: Saved notice wording for the campus (NOTICE_SEND)
+      parameters:
+        - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Templates by title }
+        '404': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [Notices]
+      summary: Save wording as a template (NOTICE_SEND). One template per title per campus (duplicate_template)
+      parameters:
+        - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, body]
+              properties:
+                title: { type: string, minLength: 3, maxLength: 120 }
+                body: { type: string, maxLength: 2000 }
+      responses:
+        '201': { description: The template }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: duplicate_template, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/notice-templates/{templateId}:
+    delete:
+      tags: [Notices]
+      summary: Remove a template. Only the person who saved it, or the office
+      parameters:
+        - { name: templateId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Removed }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
   /api/v1/notices/{deliveryId}/read:
     post:
       tags: [Notices]
@@ -5461,6 +5509,7 @@ components:
         audience: { type: string, description: Class label or "Whole campus" }
         createdAt: { type: string, format: date-time }
         people: { type: integer }
+        read: { type: integer, description: People who have opened it in the app }
         smsSent: { type: integer }
         smsWaiting: { type: integer }
         smsFailed: { type: integer }

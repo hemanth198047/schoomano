@@ -384,12 +384,20 @@ export interface InboxItem {
   read: boolean;
 }
 
+export interface NoticeTemplate {
+  id: string;
+  title: string;
+  body: string;
+  by: string;
+}
+
 export interface SentNotice {
   id: string;
   title: string;
   audience: string;
   createdAt: string;
   people: number;
+  read: number;
   smsSent: number;
   smsWaiting: number;
   smsFailed: number;
