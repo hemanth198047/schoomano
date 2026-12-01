@@ -132,7 +132,7 @@ class FacilityApiIT extends ApiITSupport {
         // A clash in the second week stops the whole series: nothing from it is booked, and the answer names the date.
         mvc.perform(json(post(weekly), "dev-fc-a03", "{\"purpose\":\"Clash weekly\",\"weeks\":3," + slot(base.minusDays(7), 1, 2) + "}"))
             .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("room_booked"))
-            .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("Nothing was booked")));
+            .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("Nothing was booked")));
         String list = "/api/v1/campuses/" + CAMPUS + "/bookings?from=" + base.toLocalDate().minusDays(9) + "&to=" + base.toLocalDate().plusDays(16);
         mvc.perform(as(get(list), "dev-fc-a02")).andExpect(status().isOk())
             .andExpect(jsonPath("$[?(@.purpose=='Clash weekly')]").isEmpty())
