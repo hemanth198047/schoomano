@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ApiError, apiRequest } from '../api/client';
-import type { Campus, ExpectedVisit, Me, Visit, VisitHost } from '../api/types';
+import type { Campus, ExpectedVisit, IdKind, Me, Visit, VisitHost } from '../api/types';
 import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
@@ -269,7 +269,8 @@ function VisitRow({ v, canRecord, onChanged }: { v: Visit; canRecord: boolean; o
           {v.purpose}
           {v.host ? `, to see ${v.host}` : ''}
           {v.organisation ? `, ${v.organisation}` : ''}
-          {v.badgeNo ? `, badge ${v.badgeNo}` : ''}, in {formatDateTime(v.checkedInAt)}
+          {v.badgeNo ? `, badge ${v.badgeNo}` : ''}
+          {v.idChecked ? `, ID seen: ${ID_LABEL[v.idChecked]}` : ''}, in {formatDateTime(v.checkedInAt)}
           {v.checkedOutAt ? `, out ${formatDateTime(v.checkedOutAt)}` : ''}
         </span>
         {v.inside && canRecord && (
@@ -284,6 +285,16 @@ function VisitRow({ v, canRecord, onChanged }: { v: Visit; canRecord: boolean; o
   );
 }
 
+const ID_LABEL: Record<IdKind, string> = {
+  AADHAAR: 'Aadhaar',
+  PASSPORT: 'Passport',
+  DRIVING_LICENCE: 'Driving licence',
+  VOTER_ID: 'Voter ID',
+  PAN: 'PAN card',
+  EMPLOYEE_ID: 'Employee ID',
+  OTHER: 'Other photo ID',
+};
+
 function CheckIn({ campusId, onSaved }: { campusId: string; onSaved: () => void }) {
   const session = useApiSession();
   const [staff] = useApiResource<VisitHost[]>(`/api/v1/campuses/${campusId}/visit-hosts`);
@@ -293,6 +304,7 @@ function CheckIn({ campusId, onSaved }: { campusId: string; onSaved: () => void 
   const [purpose, setPurpose] = useState('');
   const [host, setHost] = useState('');
   const [badge, setBadge] = useState('');
+  const [idChecked, setIdChecked] = useState('');
   const [error, setError] = useState<string | null>(null);
   async function save() {
     setError(null);
@@ -306,8 +318,10 @@ function CheckIn({ campusId, onSaved }: { campusId: string; onSaved: () => void 
           purpose: purpose.trim(),
           hostPersonId: host || undefined,
           badgeNo: badge.trim() || undefined,
+          idChecked: idChecked || undefined,
         },
       });
+      setIdChecked('');
       setName('');
       setOrganisation('');
       setPhone('');
@@ -350,6 +364,18 @@ function CheckIn({ campusId, onSaved }: { campusId: string; onSaved: () => void 
         </Field>
         <Field label="Badge number" hint="Optional">
           {(p) => <input {...p} value={badge} onChange={(e) => setBadge(e.target.value)} />}
+        </Field>
+        <Field label="Photo ID seen" hint="Optional. Only the kind is kept, never the number">
+          {(p) => (
+            <select {...p} value={idChecked} onChange={(e) => setIdChecked(e.target.value)}>
+              <option value="">Not checked</option>
+              {(Object.keys(ID_LABEL) as IdKind[]).map((k) => (
+                <option key={k} value={k}>
+                  {ID_LABEL[k]}
+                </option>
+              ))}
+            </select>
+          )}
         </Field>
         {error && <p role="alert">{error}</p>}
         <Button onClick={() => void save()} disabled={name.trim().length < 2 || purpose.trim().length < 2}>

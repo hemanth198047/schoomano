@@ -182,5 +182,18 @@ class TransportApiIT extends ApiITSupport {
         mvc.perform(post("/api/v1/vehicles/" + spare + "/retire").header("Authorization", dev("dev-tr-d01"))).andExpect(status().isOk());
         mvc.perform(as(get(routes), "dev-tr-d01")).andExpect(status().isOk()).andExpect(jsonPath("$[?(@.id=='" + route + "')]").isEmpty());
         mvc.perform(as(get(vehicles), "dev-tr-d01")).andExpect(status().isOk()).andExpect(jsonPath("$[?(@.id=='" + spare + "')]").isEmpty());
+
+        // B107: retired things are listed for the office only, and come back in the right order (the vehicle first).
+        String retired = "/api/v1/campuses/" + CAMPUS + "/retired-transport";
+        mvc.perform(as(get(retired), "dev-att-d02")).andExpect(status().isNotFound());
+        mvc.perform(as(get(retired), "dev-tr-d01")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.routes[?(@.id=='" + route + "')].name").value(hasItem("IT Edit Route")))
+            .andExpect(jsonPath("$.vehicles[?(@.id=='" + spare + "')].registration").value(hasItem("KA01IT0502")));
+        mvc.perform(post("/api/v1/routes/" + route + "/restore").header("Authorization", dev("dev-att-d02"))).andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/routes/" + route + "/restore").header("Authorization", dev("dev-tr-d01"))).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("vehicle_retired"));
+        mvc.perform(post("/api/v1/vehicles/" + spare + "/restore").header("Authorization", dev("dev-tr-d01"))).andExpect(status().isOk());
+        mvc.perform(post("/api/v1/routes/" + route + "/restore").header("Authorization", dev("dev-tr-d01"))).andExpect(status().isOk());
+        mvc.perform(as(get(routes), "dev-tr-d01")).andExpect(jsonPath("$[?(@.id=='" + route + "')].name").value(hasItem("IT Edit Route")));
     }
 }

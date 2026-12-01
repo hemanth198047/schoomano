@@ -3542,6 +3542,34 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { description: duplicate_vehicle or vehicle_too_small, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/campuses/{campusId}/retired-transport:
+    get:
+      tags: [Transport]
+      summary: Retired vehicles and routes, for bringing them back (TRANSPORT_MANAGE)
+      parameters:
+        - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: The retired vehicles and routes }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/vehicles/{vehicleId}/restore:
+    post:
+      tags: [Transport]
+      summary: Bring a retired vehicle back (TRANSPORT_MANAGE)
+      parameters:
+        - { name: vehicleId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Active }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/routes/{routeId}/restore:
+    post:
+      tags: [Transport]
+      summary: Bring a retired route back (TRANSPORT_MANAGE). Its vehicle, if any, must be running (vehicle_retired)
+      parameters:
+        - { name: routeId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Active }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: vehicle_retired, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/vehicles/{vehicleId}/retire:
     post:
       tags: [Transport]
@@ -4879,7 +4907,7 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
     post:
       tags: [Facilities]
-      summary: Check a visitor in (VISITOR_RECORD). A badge number can be on only one person inside at a time
+      summary: Check a visitor in (VISITOR_RECORD). A badge number can be on only one person inside at a time. idChecked records the kind of photo ID seen (never the number); the host is told on arrival
       parameters:
         - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
       requestBody:
@@ -4974,7 +5002,7 @@ paths:
   /api/v1/visits/{id}/checkout:
     post:
       tags: [Facilities]
-      summary: Check a visitor out (VISITOR_RECORD). Happens once; entries are never edited or deleted
+      summary: Check a visitor out (VISITOR_RECORD). Happens once; entries are never edited or deleted. The host, if the visitor named one, is told they have left
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
@@ -6287,6 +6315,7 @@ components:
         checkedInBy: { type: string }
         checkedOutAt: { type: string, format: date-time, nullable: true }
         inside: { type: boolean }
+        idChecked: { type: string, enum: [AADHAAR, PASSPORT, DRIVING_LICENCE, VOTER_ID, PAN, EMPLOYEE_ID, OTHER], nullable: true, description: The kind of photo ID the gate saw. Never the number }
     ComplianceItem:
       type: object
       properties:

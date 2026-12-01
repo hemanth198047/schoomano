@@ -79,4 +79,21 @@ do $$ begin
   delete from route_stop where id = '1c100000-0000-4000-8000-000000000022';
   raise notice 'TE4 pass: stops edit, and only unused ones go';
 end $$;
+
+-- TE5: a retired route comes back only with a running vehicle; once the vehicle is back, it does.
+do $$ begin
+  update transport_route set vehicle_id = null where id = '1c100000-0000-4000-8000-000000000011';
+  update transport_route set active = true where id = '1c100000-0000-4000-8000-000000000011';
+  update transport_route set active = false where id = '1c100000-0000-4000-8000-000000000011';
+  update vehicle set active = true where id = '1c100000-0000-4000-8000-000000000001';
+  update transport_route set vehicle_id = '1c100000-0000-4000-8000-000000000001' where id = '1c100000-0000-4000-8000-000000000011';
+  update transport_route set active = false where id = '1c100000-0000-4000-8000-000000000011';
+  update vehicle set active = false where id = '1c100000-0000-4000-8000-000000000001';
+  begin update transport_route set active = true where id = '1c100000-0000-4000-8000-000000000011';
+    raise exception 'TE5 failed: route restored onto a retired vehicle';
+  exception when check_violation then null; end;
+  update vehicle set active = true where id = '1c100000-0000-4000-8000-000000000001';
+  update transport_route set active = true where id = '1c100000-0000-4000-8000-000000000011';
+  raise notice 'TE5 pass: routes come back only with a running vehicle';
+end $$;
 rollback;

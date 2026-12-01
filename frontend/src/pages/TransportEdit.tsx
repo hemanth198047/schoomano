@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { ApiError, apiRequest } from '../api/client';
-import type { TransportRoute, TransportStop, Vehicle } from '../api/types';
+import type { RetiredTransport, TransportRoute, TransportStop, Vehicle } from '../api/types';
 import { useApiSession } from '../app/session';
+import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
 import { Field } from '../components/Field';
 
@@ -182,6 +183,50 @@ export function RouteEditor({
       )}
       <Problem error={error} />
     </div>
+  );
+}
+
+/** Retired vehicles and routes, with a way to bring each back. A route needs its vehicle running again first. */
+export function RetiredList({ campusId, onSaved }: { campusId: string; onSaved: () => void }) {
+  const [retired, reload] = useApiResource<RetiredTransport>(
+    `/api/v1/campuses/${campusId}/retired-transport`,
+  );
+  const { error, run } = useChange(() => {
+    reload();
+    onSaved();
+  });
+  if (retired.status !== 'ready') return null;
+  const { vehicles, routes } = retired.data;
+  if (vehicles.length === 0 && routes.length === 0) return null;
+  return (
+    <section aria-labelledby="retired-h">
+      <h2 id="retired-h">Retired</h2>
+      <ul className="plain-list" aria-label="Retired vehicles and routes">
+        {vehicles.map((v) => (
+          <li key={v.id}>
+            Vehicle {v.registration}{' '}
+            <Button
+              variant="quiet"
+              onClick={() => void run(`/api/v1/vehicles/${v.id}/restore`, 'POST', undefined)}
+            >
+              Bring back {v.registration}
+            </Button>
+          </li>
+        ))}
+        {routes.map((r) => (
+          <li key={r.id}>
+            Route {r.name}{' '}
+            <Button
+              variant="quiet"
+              onClick={() => void run(`/api/v1/routes/${r.id}/restore`, 'POST', undefined)}
+            >
+              Bring back {r.name}
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <Problem error={error} />
+    </section>
   );
 }
 

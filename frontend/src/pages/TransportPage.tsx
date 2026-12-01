@@ -15,7 +15,7 @@ import { Button } from '../components/Button';
 import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
-import { RouteEditor, StopRow, VehicleList } from './TransportEdit';
+import { RetiredList, RouteEditor, StopRow, VehicleList } from './TransportEdit';
 
 const has = (me: Me, ...keys: string[]) => me.roles.some((r) => keys.includes(r.roleKey));
 export const canManageTransport = (me: Me) => has(me, 'campus_admin', 'principal', 'group_admin');
@@ -84,6 +84,12 @@ export function TransportPage({
 function Body({ me, campusId, yearId }: { me: Me; campusId: string; yearId: string }) {
   const [routes, reloadRoutes] = useApiResource<TransportRoute[]>(`/api/v1/campuses/${campusId}/routes`);
   const [vehicles, reloadVehicles] = useApiResource<Vehicle[]>(`/api/v1/campuses/${campusId}/vehicles`);
+  const [retiredKey, setRetiredKey] = useState(0);
+  const refresh = () => {
+    reloadRoutes();
+    reloadVehicles();
+    setRetiredKey((k) => k + 1);
+  };
   return (
     <>
       <section aria-labelledby="routes-h">
@@ -126,10 +132,7 @@ function Body({ me, campusId, yearId }: { me: Me; campusId: string; yearId: stri
                     <RouteEditor
                       route={r}
                       vehicles={vehicles.status === 'ready' ? vehicles.data : []}
-                      onSaved={() => {
-                        reloadRoutes();
-                        reloadVehicles();
-                      }}
+                      onSaved={refresh}
                     />
                   )}
                   {canManageTransport(me) && <StopForm route={r} onSaved={reloadRoutes} />}
@@ -141,15 +144,8 @@ function Body({ me, campusId, yearId }: { me: Me; campusId: string; yearId: stri
       </section>
       {canManageTransport(me) && (
         <>
-          {vehicles.status === 'ready' && (
-            <VehicleList
-              vehicles={vehicles.data}
-              onSaved={() => {
-                reloadVehicles();
-                reloadRoutes();
-              }}
-            />
-          )}
+          {vehicles.status === 'ready' && <VehicleList vehicles={vehicles.data} onSaved={refresh} />}
+          <RetiredList key={retiredKey} campusId={campusId} onSaved={refresh} />
           <VehicleForm campusId={campusId} onSaved={reloadVehicles} />
           <RouteForm
             campusId={campusId}

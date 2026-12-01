@@ -112,6 +112,7 @@ jobs:
           $P -f backend/db/tests/leave_workflow_test.sql
           $P -f backend/db/tests/leave_half_day_test.sql
           $P -f backend/db/tests/visitors_test.sql
+          $P -f backend/db/tests/visitor_id_test.sql
           $P -f backend/db/tests/approval_notices_test.sql
           $P -f backend/db/tests/expected_visitors_test.sql
           $P -f backend/db/tests/api_keys_test.sql

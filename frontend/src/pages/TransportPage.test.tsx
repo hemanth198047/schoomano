@@ -122,6 +122,28 @@ describe('TransportPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('on a running route');
   });
 
+  it('lists what was retired and brings it back', async () => {
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.endsWith('/retired-transport'))
+        return {
+          body: {
+            vehicles: [],
+            routes: [{ id: 'r9', name: 'Old East', vehicle: null, driverName: 'Imran' }],
+          },
+        };
+      if (url.endsWith('/routes/r9/restore') && init.method === 'POST') return { body: { status: 'ACTIVE' } };
+      if (url.endsWith('/routes')) return { body: [route] };
+      if (url.endsWith('/vehicles'))
+        return { body: [{ id: 'v1', registration: 'KA01AB1234', capacity: 30 }] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    renderWithApp(<TransportPage me={person('campus_admin')} campuses={campuses} selectedCampusId="n" />);
+    await user.click(await screen.findByRole('button', { name: 'Bring back Old East' }));
+    expect(calls.some((c) => c.url.endsWith('/routes/r9/restore') && c.init.method === 'POST')).toBe(true);
+  });
+
   it('lets the attendant mark a child on and off the bus', async () => {
     const calls = stubFetch((url, init) => {
       if (url.includes('/academic-structure')) return { body: structure };

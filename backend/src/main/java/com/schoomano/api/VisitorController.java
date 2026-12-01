@@ -54,10 +54,11 @@ public class VisitorController {
 
     public record VisitCreate(@NotBlank @Size(min = 2, max = 120) String visitorName, @Size(max = 120) String organisation,
                               @Pattern(regexp = "^[0-9+ -]{6,20}$") String phone, @NotBlank @Size(min = 2, max = 200) String purpose,
-                              UUID hostPersonId, @Pattern(regexp = "^[A-Za-z0-9-]{1,12}$") String badgeNo) { }
+                              UUID hostPersonId, @Pattern(regexp = "^[A-Za-z0-9-]{1,12}$") String badgeNo,
+                              @Pattern(regexp = "AADHAAR|PASSPORT|DRIVING_LICENCE|VOTER_ID|PAN|EMPLOYEE_ID|OTHER") String idChecked) { }
 
     public record VisitView(UUID id, String visitorName, String organisation, String phone, String purpose, String host, String badgeNo,
-                            OffsetDateTime checkedInAt, String checkedInBy, OffsetDateTime checkedOutAt, boolean inside) { }
+                            OffsetDateTime checkedInAt, String checkedInBy, OffsetDateTime checkedOutAt, boolean inside, String idChecked) { }
 
     public record ExpectedCreate(@NotBlank @Size(min = 2, max = 120) String visitorName, @Size(max = 120) String organisation,
                                  @NotBlank @Size(min = 2, max = 200) String purpose, @NotNull LocalDate expectedOn) { }
@@ -77,10 +78,10 @@ public class VisitorController {
             }
             try {
                 UUID id = jdbc.queryForObject("""
-                    insert into visitor_visit (tenant_id, campus_id, visitor_name, organisation, phone, purpose, host_person_id, badge_no, checked_in_by)
-                    values (?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
+                    insert into visitor_visit (tenant_id, campus_id, visitor_name, organisation, phone, purpose, host_person_id, badge_no, checked_in_by, id_checked)
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
                     """, UUID.class, ctx.tenant().value(), campusId, req.visitorName().trim(), blank(req.organisation()), blank(req.phone()),
-                    req.purpose().trim(), req.hostPersonId(), blank(req.badgeNo()), ctx.actor().personId());
+                    req.purpose().trim(), req.hostPersonId(), blank(req.badgeNo()), ctx.actor().personId(), req.idChecked());
                 audit.write(jdbc, ctx, "visitor.checked_in", "visitor_visit", id.toString(), "SUCCESS", null, Map.of());
                 if (req.hostPersonId() != null) {
                     jdbc.queryForObject("select notice_tell_staff('VISITOR', ?, ?, ?, ?::uuid[], null)", Integer.class, campusId,
@@ -135,6 +136,11 @@ public class VisitorController {
                 throw new ApiException(HttpStatus.CONFLICT, "already_out", "This visitor has already checked out.");
             }
             audit.write(jdbc, ctx, "visitor.checked_out", "visitor_visit", id.toString(), "SUCCESS", null, Map.of());
+            // Whoever the visitor came to see is told they have gone, so they are not left waiting for them.
+            jdbc.query("select visitor_name, host_person_id from visitor_visit where id = ? and host_person_id is not null", rs -> {
+                jdbc.queryForObject("select notice_tell_staff('VISITOR', ?, ?, ?, ?::uuid[], null)", Integer.class, campusId,
+                    "Visitor has left: " + rs.getString(1), rs.getString(1) + " has checked out at the gate.", "{" + rs.getObject(2, UUID.class) + "}");
+            }, id);
             return visits(jdbc, "v.id = ?", id).get(0);
         });
     }
@@ -250,14 +256,14 @@ public class VisitorController {
     private List<VisitView> visits(JdbcTemplate jdbc, String where, Object... args) {
         return jdbc.query("""
             select v.id, v.visitor_name, v.organisation, v.phone, v.purpose, trim(coalesce(h.given_name, '') || ' ' || coalesce(h.family_name, '')),
-                   v.badge_no, v.checked_in_at, trim(coalesce(b.given_name, '') || ' ' || coalesce(b.family_name, '')), v.checked_out_at
+                   v.badge_no, v.checked_in_at, trim(coalesce(b.given_name, '') || ' ' || coalesce(b.family_name, '')), v.checked_out_at, v.id_checked
               from visitor_visit v
               left join person h on h.tenant_id = v.tenant_id and h.id = v.host_person_id
               left join person b on b.tenant_id = v.tenant_id and b.id = v.checked_in_by
              where """ + " " + where + " order by v.checked_in_at desc limit 300",
             (rs, i) -> new VisitView(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5),
                 rs.getString(6) == null || rs.getString(6).isBlank() ? null : rs.getString(6), rs.getString(7), rs.getObject(8, OffsetDateTime.class),
-                rs.getString(9), rs.getObject(10, OffsetDateTime.class), rs.getObject(10, OffsetDateTime.class) == null), args);
+                rs.getString(9), rs.getObject(10, OffsetDateTime.class), rs.getObject(10, OffsetDateTime.class) == null, rs.getString(11)), args);
     }
 
     private static String blank(String s) {

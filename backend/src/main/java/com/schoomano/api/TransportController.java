@@ -231,6 +231,52 @@ public class TransportController {
         });
     }
 
+    public record Retired(List<VehicleView> vehicles, List<RetiredRoute> routes) { }
+
+    public record RetiredRoute(UUID id, String name, String vehicle, String driverName) { }
+
+    /** What was retired, so the office can bring it back. */
+    @GetMapping("/campuses/{campusId}/retired-transport")
+    public Retired retired(RequestContext ctx, @PathVariable UUID campusId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            manage(jdbc, ctx, campusId);
+            return new Retired(
+                jdbc.query("select id, registration, capacity from vehicle where campus_id = ? and not active order by registration",
+                    (rs, i) -> new VehicleView(rs.getObject(1, UUID.class), rs.getString(2), rs.getInt(3)), campusId),
+                jdbc.query("""
+                    select r.id, r.name, v.registration, r.driver_name from transport_route r
+                      left join vehicle v on v.tenant_id = r.tenant_id and v.id = r.vehicle_id
+                     where r.campus_id = ? and not r.active order by r.name
+                    """, (rs, i) -> new RetiredRoute(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4)), campusId));
+        });
+    }
+
+    @PostMapping("/vehicles/{vehicleId}/restore")
+    public Map<String, String> restoreVehicle(RequestContext ctx, @PathVariable UUID vehicleId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID campusId = jdbc.query("select campus_id from vehicle where id = ?", (rs, i) -> rs.getObject(1, UUID.class), vehicleId)
+                .stream().findFirst().orElseThrow(ApiException::notFound);
+            manage(jdbc, ctx, campusId);
+            jdbc.update("update vehicle set active = true where id = ?", vehicleId);
+            audit.write(jdbc, ctx, "transport.vehicle_restored", "vehicle", vehicleId.toString(), "SUCCESS", null, Map.of());
+            return Map.of("status", "ACTIVE");
+        });
+    }
+
+    @PostMapping("/routes/{routeId}/restore")
+    public Map<String, String> restoreRoute(RequestContext ctx, @PathVariable UUID routeId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            manage(jdbc, ctx, routeCampus(jdbc, routeId));
+            try {
+                jdbc.update("update transport_route set active = true where id = ?", routeId);
+            } catch (DataIntegrityViolationException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "vehicle_retired", "This route's vehicle is retired. Bring the vehicle back first.");
+            }
+            audit.write(jdbc, ctx, "transport.route_restored", "route", routeId.toString(), "SUCCESS", null, Map.of());
+            return Map.of("status", "ACTIVE");
+        });
+    }
+
     @PutMapping("/route-stops/{stopId}")
     public RouteView editStop(RequestContext ctx, @PathVariable UUID stopId, @Valid @RequestBody StopEdit req) {
         return tenantTx.run(ctx.tenant(), jdbc -> {

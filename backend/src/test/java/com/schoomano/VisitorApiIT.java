@@ -61,8 +61,10 @@ class VisitorApiIT extends ApiITSupport {
             "{\"employeeNo\":\"E-IT-D42\",\"designation\":\"Teacher\",\"employmentType\":\"FULL_TIME\",\"joinedOn\":\"2020-04-01\"}")).andExpect(status().isOk());
         mvc.perform(json(post(visits), "dev-vs-d41", body.replace("Book fair", "x"))).andExpect(status().isBadRequest());
         mvc.perform(json(post(visits), "dev-vs-d41", body.replace("9800000001", "abc"))).andExpect(status().isBadRequest());
-        String created = mvc.perform(json(post(visits), "dev-vs-d41", body.replace("}", ",\"hostPersonId\":\"" + host + "\"}")))
-            .andExpect(status().isCreated()).andExpect(jsonPath("$.inside").value(true)).andExpect(jsonPath("$.host").value("dev-vs-d42 Staff"))
+        // B108: only a known kind of ID can be recorded, never a number.
+        mvc.perform(json(post(visits), "dev-vs-d41", body.replace("}", ",\"idChecked\":\"1234 5678 9012\"}"))).andExpect(status().isBadRequest());
+        String created = mvc.perform(json(post(visits), "dev-vs-d41", body.replace("}", ",\"hostPersonId\":\"" + host + "\",\"idChecked\":\"PASSPORT\"}")))
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.idChecked").value("PASSPORT")).andExpect(jsonPath("$.inside").value(true)).andExpect(jsonPath("$.host").value("dev-vs-d42 Staff"))
             .andReturn().getResponse().getContentAsString();
         String id = JsonPath.read(created, "$.id");
         assertEquals(1, ownerCount("select count(*) from notice_delivery d join notice n on n.id = d.notice_id where n.kind = 'VISITOR' and d.channel = 'IN_APP'"
@@ -75,6 +77,9 @@ class VisitorApiIT extends ApiITSupport {
         mvc.perform(json(post("/api/v1/visits/" + id + "/checkout"), "dev-vs-d42", "{}")).andExpect(status().isNotFound());
         mvc.perform(json(post("/api/v1/visits/" + id + "/checkout"), "dev-vs-d41", "{}")).andExpect(status().isOk()).andExpect(jsonPath("$.inside").value(false));
         mvc.perform(json(post("/api/v1/visits/" + id + "/checkout"), "dev-vs-d41", "{}")).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("already_out"));
+        // The host is told once that the visitor has left.
+        assertEquals(1, ownerCount("select count(*) from notice_delivery d join notice n on n.id = d.notice_id where n.kind = 'VISITOR' and d.channel = 'IN_APP'"
+            + " and n.title = 'Visitor has left: IT Visitor' and d.recipient_person_id = '" + host + "'"));
         mvc.perform(as(get(visits), "dev-vs-d43")).andExpect(jsonPath("$[?(@.id=='" + id + "')]").isEmpty());
         mvc.perform(as(get(visits + "?view=today"), "dev-vs-d43")).andExpect(jsonPath("$[?(@.id=='" + id + "')].inside").value(false));
         mvc.perform(as(get(visits + "?view=week"), "dev-vs-d43")).andExpect(status().isBadRequest());

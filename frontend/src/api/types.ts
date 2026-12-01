@@ -967,6 +967,11 @@ export interface TransportRoute {
   stops: TransportStop[];
 }
 
+export interface RetiredTransport {
+  vehicles: Vehicle[];
+  routes: { id: string; name: string; vehicle: string | null; driverName: string }[];
+}
+
 export interface Vehicle {
   id: string;
   registration: string;
@@ -1215,7 +1220,11 @@ export interface Visit {
   checkedInBy: string;
   checkedOutAt: string | null;
   inside: boolean;
+  idChecked: IdKind | null;
 }
+
+export type IdKind =
+  'AADHAAR' | 'PASSPORT' | 'DRIVING_LICENCE' | 'VOTER_ID' | 'PAN' | 'EMPLOYEE_ID' | 'OTHER';
 
 export interface VisitHost {
   personId: string;

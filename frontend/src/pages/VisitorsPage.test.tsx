@@ -28,6 +28,7 @@ const visit = {
   checkedInBy: 'Front desk',
   checkedOutAt: null,
   inside: true,
+  idChecked: 'AADHAAR',
 };
 const guest = {
   id: 'e1',
@@ -73,6 +74,7 @@ describe('VisitorsPage', () => {
     await user.type(screen.getByLabelText('Visitor name'), 'Meena Iyer');
     await user.type(screen.getByLabelText('Purpose of visit'), 'Parent meeting');
     await user.selectOptions(await screen.findByLabelText(/Here to see/), 'p2');
+    await user.selectOptions(screen.getByLabelText(/Photo ID seen/), 'PASSPORT');
     await user.click(screen.getByRole('button', { name: 'Check in' }));
     expect(
       JSON.parse(String(calls.find((c) => c.init.method === 'POST' && c.url.endsWith('/visits'))?.init.body)),
@@ -80,7 +82,9 @@ describe('VisitorsPage', () => {
       visitorName: 'Meena Iyer',
       purpose: 'Parent meeting',
       hostPersonId: 'p2',
+      idChecked: 'PASSPORT',
     });
+    expect(screen.getByText(/ID seen: Aadhaar/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Check out Asha Rao' }));
     expect(calls.some((c) => c.url.endsWith('/visits/v1/checkout'))).toBe(true);
   });
