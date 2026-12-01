@@ -1904,6 +1904,44 @@ paths:
         '201': { description: Issued, content: { application/json: { schema: { $ref: '#/components/schemas/InvoiceDetail' } } } }
         '400': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/academic-years/{yearId}/fee-plans:
+    get:
+      tags: [Fees]
+      summary: What each grade is normally charged this year; grades with no plan are left out (fee staff)
+      parameters:
+        - { name: yearId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Plans by grade, each with its fee heads and amounts in paise }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/academic-years/{yearId}/grades/{gradeId}/fee-plan:
+    put:
+      tags: [Fees]
+      summary: Replace a grade's fee plan (FEE_MANAGE). Up to 10 lines, each fee head once; an empty list clears the plan. A plan issues nothing by itself
+      parameters:
+        - { name: yearId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: gradeId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lines]
+              properties:
+                lines:
+                  type: array
+                  maxItems: 10
+                  items:
+                    type: object
+                    required: [feeHeadId, amountPaise]
+                    properties:
+                      feeHeadId: { type: string, format: uuid }
+                      amountPaise: { type: integer, format: int64, minimum: 1 }
+      responses:
+        '200': { description: The grade's plan }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: fee_rejected (a head of another campus or one no longer in use), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/academic-years/{yearId}/invoices/bulk:
     parameters: [{ $ref: '#/components/parameters/YearId' }]
     post:

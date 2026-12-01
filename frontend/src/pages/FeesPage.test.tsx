@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { Campus, Me } from '../api/types';
@@ -118,5 +118,70 @@ describe('FeesPage', () => {
       method: 'CHEQUE',
       reference: '000123',
     });
+  });
+  it('saves a grade fee plan and issues a class invoice from it', async () => {
+    const withGrades = {
+      ...structure,
+      programmes: [
+        {
+          id: 'pr',
+          code: 'CBSE',
+          name: 'CBSE',
+          board: 'CBSE',
+          boardDetail: null,
+          subjects: [],
+          terms: [],
+          grades: [
+            {
+              id: 'g7',
+              code: '7',
+              name: 'Grade 7',
+              ordinal: 7,
+              sections: [{ id: 's7a', code: 'A', capacity: null }],
+            },
+          ],
+        },
+      ],
+    };
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: withGrades };
+      if (url.endsWith('/fee-heads'))
+        return { body: [{ id: 'h1', code: 'TUI', name: 'Tuition', status: 'ACTIVE' }] };
+      if (url.endsWith('/fee-plan') && init.method === 'PUT') return { body: {} };
+      if (url.endsWith('/fee-plans'))
+        return {
+          body: [
+            {
+              gradeLevelId: 'g7',
+              grade: 'Grade 7',
+              lines: [{ feeHeadId: 'h1', head: 'Tuition', amountPaise: 4500000 }],
+            },
+          ],
+        };
+      if (url.endsWith('/invoices/bulk')) return { status: 201, body: { created: 3, skipped: 0 } };
+      if (url.includes('/invoices')) return { body: [] };
+      if (url.includes('/reconciliation')) return { body: { days: [], exceptions: [], collectedPaise: 0 } };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    renderWithApp(<FeesPage me={base} campuses={campuses} selectedCampusId="n" />);
+    await user.selectOptions(await screen.findByLabelText('Plan for grade'), 'g7');
+    expect(screen.getByLabelText('Amount 1 (₹)')).toHaveValue('45000');
+    await user.clear(screen.getByLabelText('Amount 1 (₹)'));
+    await user.type(screen.getByLabelText('Amount 1 (₹)'), '48000');
+    await user.click(screen.getByRole('button', { name: 'Save plan' }));
+    const put = calls.find((c) => c.init.method === 'PUT')!;
+    expect(JSON.parse(String(put.init.body))).toEqual({ lines: [{ feeHeadId: 'h1', amountPaise: 4800000 }] });
+
+    const form = screen.getByRole('form', { name: 'Issue invoices to a class' });
+    await user.selectOptions(within(form).getByLabelText(/^Class/), 's7a');
+    await user.click(await within(form).findByLabelText(/Use the fee plan for Grade 7/));
+    expect(within(form).queryByLabelText(/Amount per child/)).not.toBeInTheDocument();
+    await user.type(within(form).getByLabelText(/^Due on/), '2099-06-30');
+    await user.click(within(form).getByRole('button', { name: 'Issue invoices' }));
+    const bulk = calls.find((c) => c.url.endsWith('/invoices/bulk'))!;
+    expect(JSON.parse(String(bulk.init.body)).lines).toEqual([
+      { feeHeadId: 'h1', description: 'Tuition', amountPaise: 4500000 },
+    ]);
   });
 });

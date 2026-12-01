@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { ApiError, apiRequest } from '../api/client';
 import type {
   AcademicStructure,
+  GradePlan,
   Campus,
   InvoiceDetail,
   InvoiceSummary,
@@ -16,7 +17,7 @@ import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
-import { FeeHeads, IssueToChild } from './FeeSetup';
+import { FeeHeads, FeePlans, IssueToChild } from './FeeSetup';
 import { formatDay, formatPaise, rupeesToPaise } from '../lib/format';
 
 const FEE_STAFF = ['group_admin', 'campus_admin', 'finance_officer'];
@@ -161,6 +162,7 @@ function OfficeFees({
 }) {
   const [chosen, setChosen] = useState<string | null>(null);
   const campusId = selectedCampusId ?? chosen ?? campuses[0]?.id ?? null;
+  const [planRev, setPlanRev] = useState(0);
   const [structure] = useApiResource<AcademicStructure>(
     campusId === null ? null : `/api/v1/campuses/${campusId}/academic-structure`,
   );
@@ -192,9 +194,17 @@ function OfficeFees({
       {structure.status === 'ready' && year !== null && campusId !== null && (
         <>
           <Invoices yearId={year.id} manage={manage} />
-          {manage && <IssueToClass yearId={year.id} structure={structure.data} />}
+          {manage && <IssueToClass key={planRev} yearId={year.id} structure={structure.data} />}
           {manage && <IssueToChild yearId={year.id} campusId={campusId} />}
           {manage && <FeeHeads campusId={campusId} />}
+          {manage && (
+            <FeePlans
+              yearId={year.id}
+              campusId={campusId}
+              structure={structure.data}
+              onChanged={() => setPlanRev((n) => n + 1)}
+            />
+          )}
           <ReconciliationPanel campusId={campusId} />
         </>
       )}
@@ -406,18 +416,28 @@ function IssueToClass({ yearId, structure }: { yearId: string; structure: Academ
   const [amount, setAmount] = useState('');
   const [dueOn, setDueOn] = useState('');
   const [batchKey, setBatchKey] = useState(() => `batch-${crypto.randomUUID().slice(0, 8)}`);
+  const [usePlan, setUsePlan] = useState(false);
+  const [plans] = useApiResource<GradePlan[]>(`/api/v1/academic-years/${yearId}/fee-plans`);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const sections = structure.programmes.flatMap((p) =>
-    p.grades.flatMap((g) => g.sections.map((s) => ({ id: s.id, label: `${g.name} ${s.code}` }))),
+    p.grades.flatMap((g) =>
+      g.sections.map((s) => ({ id: s.id, label: `${g.name} ${s.code}`, gradeId: g.id })),
+    ),
   );
+  const plan =
+    plans.status === 'ready'
+      ? plans.data.find((p) => p.gradeLevelId === sections.find((s) => s.id === sectionId)?.gradeId)
+      : undefined;
+  const planned = usePlan && plan !== undefined;
   const paise = rupeesToPaise(amount);
-  const ready = sectionId !== '' && description.trim().length >= 2 && paise !== null && dueOn !== '';
+  const ready =
+    sectionId !== '' && dueOn !== '' && (planned || (description.trim().length >= 2 && paise !== null));
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (paise === null) return;
+    if (!planned && paise === null) return;
     setBusy(true);
     setMessage(null);
     setError(null);
@@ -431,7 +451,13 @@ function IssueToClass({ yearId, structure }: { yearId: string; structure: Academ
             sectionId,
             dueOn,
             batchKey,
-            lines: [{ description: description.trim(), amountPaise: paise }],
+            lines: planned
+              ? plan.lines.map((l) => ({
+                  feeHeadId: l.feeHeadId,
+                  description: l.head,
+                  amountPaise: l.amountPaise,
+                }))
+              : [{ description: description.trim(), amountPaise: paise }],
           },
         },
       );
@@ -460,21 +486,37 @@ function IssueToClass({ yearId, structure }: { yearId: string; structure: Academ
             </select>
           )}
         </Field>
-        <Field label="What is it for" required>
-          {(p) => (
-            <input
-              {...p}
-              value={description}
-              maxLength={120}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-          )}
-        </Field>
-        <Field label="Amount per child (₹)" required>
-          {(p) => (
-            <input {...p} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
-          )}
-        </Field>
+        {plan !== undefined && (
+          <label>
+            <input type="checkbox" checked={usePlan} onChange={(e) => setUsePlan(e.target.checked)} /> Use the
+            fee plan for {plan.grade} (
+            {plan.lines.map((l) => `${l.head} ${formatPaise(l.amountPaise)}`).join(', ')})
+          </label>
+        )}
+        {!planned && (
+          <>
+            <Field label="What is it for" required>
+              {(p) => (
+                <input
+                  {...p}
+                  value={description}
+                  maxLength={120}
+                  onChange={(e) => setDescription(e.target.value)}
+                />
+              )}
+            </Field>
+            <Field label="Amount per child (₹)" required>
+              {(p) => (
+                <input
+                  {...p}
+                  inputMode="decimal"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                />
+              )}
+            </Field>
+          </>
+        )}
         <Field label="Due on" required>
           {(p) => <input {...p} type="date" value={dueOn} onChange={(e) => setDueOn(e.target.value)} />}
         </Field>

@@ -5,6 +5,7 @@ import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -114,6 +115,36 @@ class FeeApiIT extends ApiITSupport {
         int created = JsonPath.read(first, "$.created");
         mvc.perform(json(post(url), "dev-fin802", body)).andExpect(status().isCreated())
             .andExpect(jsonPath("$.created").value(0)).andExpect(jsonPath("$.skipped").value(created));
+    }
+
+    @Test
+    void aGradeHasAFeePlanThatTheOfficeSetsAndReplaces() throws Exception {
+        fixture();
+        String grade = ownerString("select grade_level_id::text from class_section where id = md5('section-CBSE-K12-7-A')::uuid");
+        String heads = "/api/v1/campuses/" + NORTH + "/fee-heads";
+        String tuition = JsonPath.read(mvc.perform(json(post(heads), "dev-fin802", "{\"code\":\"PLAN-T\",\"name\":\"Plan tuition\"}"))
+            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+        String bus = JsonPath.read(mvc.perform(json(post(heads), "dev-fin802", "{\"code\":\"PLAN-B\",\"name\":\"Plan bus\"}"))
+            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+        String put = "/api/v1/academic-years/" + NORTH_YEAR + "/grades/" + grade + "/fee-plan";
+        String plans = "/api/v1/academic-years/" + NORTH_YEAR + "/fee-plans";
+        mvc.perform(json(put(put), "dev-fin802", "{\"lines\":[{\"feeHeadId\":\"" + tuition + "\",\"amountPaise\":4500000},{\"feeHeadId\":\"" + bus + "\",\"amountPaise\":600000}]}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.lines.length()").value(2));
+        mvc.perform(as(get(plans), "dev-fin802")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[?(@.gradeLevelId=='" + grade + "')].lines.length()").value(org.hamcrest.Matchers.hasItem(2)));
+        // Replacing, not adding to; a head only once; guardians can neither read nor change it.
+        mvc.perform(json(put(put), "dev-fin802", "{\"lines\":[{\"feeHeadId\":\"" + tuition + "\",\"amountPaise\":5000000}]}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.lines.length()").value(1)).andExpect(jsonPath("$.lines[0].amountPaise").value(5000000));
+        mvc.perform(json(put(put), "dev-fin802", "{\"lines\":[{\"feeHeadId\":\"" + tuition + "\",\"amountPaise\":1},{\"feeHeadId\":\"" + tuition + "\",\"amountPaise\":2}]}"))
+            .andExpect(status().isBadRequest());
+        mvc.perform(json(put(put), "dev-fin802", "{\"lines\":[{\"feeHeadId\":\"" + UUID.randomUUID() + "\",\"amountPaise\":100}]}"))
+            .andExpect(status().is4xxClientError());
+        mvc.perform(json(put(put), "dev-g811", "{\"lines\":[]}")).andExpect(status().is4xxClientError());
+        mvc.perform(as(get(plans), "dev-g811")).andExpect(status().is4xxClientError());
+        mvc.perform(json(put("/api/v1/academic-years/" + NORTH_YEAR + "/grades/" + UUID.randomUUID() + "/fee-plan"), "dev-fin802", "{\"lines\":[]}"))
+            .andExpect(status().isNotFound());
+        mvc.perform(json(put(put), "dev-fin802", "{\"lines\":[]}")).andExpect(status().isOk()).andExpect(jsonPath("$.lines.length()").value(0));
+        mvc.perform(as(get(plans), "dev-fin802")).andExpect(jsonPath("$[?(@.gradeLevelId=='" + grade + "')]", org.hamcrest.Matchers.hasSize(0)));
     }
 
     @Test

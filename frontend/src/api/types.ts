@@ -112,6 +112,12 @@ export interface CalendarEvent {
   programmeId: string | null;
 }
 
+export interface GradePlan {
+  gradeLevelId: string;
+  grade: string;
+  lines: { feeHeadId: string; head: string; amountPaise: number }[];
+}
+
 export interface AcademicStructure {
   campusId: string;
   campusName: string;

@@ -1,12 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import { ApiError, apiRequest } from '../api/client';
-import type { StudentPage } from '../api/types';
+import type { AcademicStructure, GradePlan, StudentPage } from '../api/types';
 import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
 import { Field } from '../components/Field';
 import { ErrorState, LoadingState } from '../components/States';
-import { rupeesToPaise } from '../lib/format';
+import { formatPaise, rupeesToPaise } from '../lib/format';
 
 interface FeeHead {
   id: string;
@@ -221,6 +221,140 @@ export function IssueToChild({ yearId, campusId }: { yearId: string; campusId: s
           </Button>
         </div>
       </form>
+    </div>
+  );
+}
+
+/** What each grade is normally charged this year. A plan raises nothing; "Issue invoices to a class" can start from it. */
+export function FeePlans({
+  yearId,
+  campusId,
+  structure,
+  onChanged,
+}: {
+  yearId: string;
+  campusId: string;
+  structure: AcademicStructure;
+  onChanged: () => void;
+}) {
+  const session = useApiSession();
+  const [heads] = useApiResource<FeeHead[]>(`/api/v1/campuses/${campusId}/fee-heads`);
+  const [plans, reload] = useApiResource<GradePlan[]>(`/api/v1/academic-years/${yearId}/fee-plans`);
+  const grades = structure.programmes.flatMap((p) => p.grades);
+  const [gradeId, setGradeId] = useState('');
+  const [rows, setRows] = useState<{ headId: string; amount: string }[]>([]);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const parsed = rows.map((r) => ({ headId: r.headId, paise: rupeesToPaise(r.amount) }));
+  const valid =
+    gradeId !== '' &&
+    parsed.every((r) => r.headId !== '' && r.paise !== null) &&
+    new Set(parsed.map((r) => r.headId)).size === parsed.length;
+
+  function choose(id: string) {
+    setGradeId(id);
+    setMessage(null);
+    setError(null);
+    const existing = plans.status === 'ready' ? plans.data.find((p) => p.gradeLevelId === id) : undefined;
+    setRows(
+      (existing?.lines ?? []).map((l) => ({ headId: l.feeHeadId, amount: String(l.amountPaise / 100) })),
+    );
+  }
+
+  async function save() {
+    setMessage(null);
+    setError(null);
+    try {
+      await apiRequest(session, `/api/v1/academic-years/${yearId}/grades/${gradeId}/fee-plan`, {
+        method: 'PUT',
+        body: { lines: parsed.map((r) => ({ feeHeadId: r.headId, amountPaise: r.paise })) },
+      });
+      setMessage('Plan saved.');
+      reload();
+      onChanged();
+    } catch (x) {
+      setError(oops(x));
+    }
+  }
+
+  const active = heads.status === 'ready' ? heads.data.filter((h) => h.status === 'ACTIVE') : [];
+  return (
+    <div>
+      <h3>Fee plans</h3>
+      {plans.status === 'ready' && plans.data.length > 0 && (
+        <ul className="plain-list" aria-label="Fee plans">
+          {plans.data.map((p) => (
+            <li key={p.gradeLevelId}>
+              <strong>{p.grade}</strong>:{' '}
+              {p.lines.map((l) => `${l.head} ${formatPaise(l.amountPaise)}`).join(', ')}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="form">
+        <Field label="Plan for grade">
+          {(p) => (
+            <select {...p} value={gradeId} onChange={(e) => choose(e.target.value)}>
+              <option value="">Choose a grade</option>
+              {grades.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+        {gradeId !== '' &&
+          rows.map((r, i) => (
+            <div key={i} className="form form--inline">
+              <Field label={`Fee head ${i + 1}`}>
+                {(p) => (
+                  <select
+                    {...p}
+                    value={r.headId}
+                    onChange={(e) =>
+                      setRows(rows.map((x, j) => (j === i ? { ...x, headId: e.target.value } : x)))
+                    }
+                  >
+                    <option value="">Choose a fee head</option>
+                    {active.map((h) => (
+                      <option key={h.id} value={h.id}>
+                        {h.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </Field>
+              <Field label={`Amount ${i + 1} (₹)`}>
+                {(p) => (
+                  <input
+                    {...p}
+                    inputMode="decimal"
+                    value={r.amount}
+                    onChange={(e) =>
+                      setRows(rows.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x)))
+                    }
+                  />
+                )}
+              </Field>
+              <Button variant="quiet" onClick={() => setRows(rows.filter((_, j) => j !== i))}>
+                Remove line {i + 1}
+              </Button>
+            </div>
+          ))}
+        {gradeId !== '' && rows.length < 10 && (
+          <Button variant="quiet" onClick={() => setRows([...rows, { headId: '', amount: '' }])}>
+            Add a fee head to the plan
+          </Button>
+        )}
+        {gradeId !== '' && (
+          <Button variant="primary" disabled={!valid} onClick={() => void save()}>
+            Save plan
+          </Button>
+        )}
+        {message && <p role="status">{message}</p>}
+        {error && <p role="alert">{error}</p>}
+      </div>
     </div>
   );
 }

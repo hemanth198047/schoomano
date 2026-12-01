@@ -35,6 +35,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -85,6 +86,14 @@ public class FeeController {
     public record BulkRequest(@NotNull UUID sectionId, @NotNull LocalDate dueOn, @NotBlank @Size(min = 8, max = 60) String batchKey,
                               @NotNull @Size(min = 1, max = InvoiceRules.MAX_LINES) List<@Valid LineRequest> lines) { }
 
+    public record PlanLineRequest(@NotNull UUID feeHeadId, @Min(1) @jakarta.validation.constraints.Max(100000000) long amountPaise) { }
+
+    public record PlanRequest(@NotNull @Size(max = 10) List<@Valid PlanLineRequest> lines) { }
+
+    public record PlanLine(UUID feeHeadId, String head, long amountPaise) { }
+
+    public record GradePlan(UUID gradeLevelId, String grade, List<PlanLine> lines) { }
+
     public record LineView(String description, long amountPaise) { }
 
     public record PaymentView(UUID id, long amountPaise, String method, String status, String reference, OffsetDateTime createdAt,
@@ -133,6 +142,66 @@ public class FeeController {
             audit.write(jdbc, ctx, "fee.head_created", "fee_head", id.toString(), "SUCCESS", null, Map.of("code", req.code()));
             return new FeeHeadView(id, req.code(), req.name().trim(), "ACTIVE");
         }));
+    }
+
+    /** What each grade is normally charged this year (grades with no plan are left out). */
+    @GetMapping("/academic-years/{yearId}/fee-plans")
+    public List<GradePlan> plans(RequestContext ctx, @PathVariable UUID yearId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            AcademicAccess.Year year = access.loadYear(jdbc, ctx, yearId);
+            requireStaffRead(jdbc, ctx, access.campusPath(jdbc, ctx, year.campusId()));
+            Map<UUID, GradePlan> byGrade = new java.util.LinkedHashMap<>();
+            jdbc.query("""
+                select g.id, g.name, h.id, h.name, l.amount_paise
+                  from fee_plan_line l join grade_level g on g.id = l.grade_level_id join fee_head h on h.id = l.fee_head_id
+                 where l.academic_year_id = ? order by g.ordinal, h.code
+                """, rs -> {
+                GradePlan plan = byGrade.computeIfAbsent(rs.getObject(1, UUID.class), k -> {
+                    try {
+                        return new GradePlan(k, rs.getString(2), new java.util.ArrayList<>());
+                    } catch (java.sql.SQLException e) {
+                        throw new IllegalStateException(e);
+                    }
+                });
+                plan.lines().add(new PlanLine(rs.getObject(3, UUID.class), rs.getString(4), rs.getLong(5)));
+            }, yearId);
+            return List.copyOf(byGrade.values());
+        });
+    }
+
+    /** Replace a grade's plan. An empty list clears it. */
+    @PutMapping("/academic-years/{yearId}/grades/{gradeId}/fee-plan")
+    public GradePlan setPlan(RequestContext ctx, @PathVariable UUID yearId, @PathVariable UUID gradeId, @Valid @RequestBody PlanRequest req) {
+        if (req.lines().stream().map(PlanLineRequest::feeHeadId).distinct().count() != req.lines().size()) {
+            throw ApiException.badRequest("duplicate_head", "Each fee head can appear once in a plan.");
+        }
+        return guarded(() -> tenantTx.run(ctx.tenant(), jdbc -> {
+            AcademicAccess.Year year = access.loadYear(jdbc, ctx, yearId);
+            requireManage(jdbc, ctx, access.campusPath(jdbc, ctx, year.campusId()));
+            Integer ok = jdbc.queryForObject("""
+                select count(*) from grade_level g join programme p on p.id = g.programme_id where g.id = ? and p.campus_id = ?
+                """, Integer.class, gradeId, year.campusId());
+            if (ok == null || ok == 0) {
+                throw ApiException.notFound();
+            }
+            jdbc.update("delete from fee_plan_line where academic_year_id = ? and grade_level_id = ?", yearId, gradeId);
+            for (PlanLineRequest l : req.lines()) {
+                jdbc.update("insert into fee_plan_line (tenant_id, academic_year_id, grade_level_id, fee_head_id, amount_paise, created_by) values (?, ?, ?, ?, ?, ?)",
+                    ctx.tenant().value(), yearId, gradeId, l.feeHeadId(), l.amountPaise(), ctx.actor().personId());
+            }
+            audit.write(jdbc, ctx, "fee.plan_set", "grade_level", gradeId.toString(), "SUCCESS", null,
+                Map.of("yearId", yearId.toString(), "lines", req.lines().size()));
+            return plans(jdbc, yearId, gradeId);
+        }));
+    }
+
+    private GradePlan plans(JdbcTemplate jdbc, UUID yearId, UUID gradeId) {
+        List<PlanLine> lines = jdbc.query("""
+            select h.id, h.name, l.amount_paise from fee_plan_line l join fee_head h on h.id = l.fee_head_id
+             where l.academic_year_id = ? and l.grade_level_id = ? order by h.code
+            """, (rs, i) -> new PlanLine(rs.getObject(1, UUID.class), rs.getString(2), rs.getLong(3)), yearId, gradeId);
+        String name = jdbc.queryForObject("select name from grade_level where id = ?", String.class, gradeId);
+        return new GradePlan(gradeId, name, lines);
     }
 
     // ---- invoices -------------------------------------------------------------------------------------------
