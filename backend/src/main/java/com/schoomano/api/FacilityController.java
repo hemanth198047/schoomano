@@ -343,7 +343,7 @@ public class FacilityController {
         if (person.equals(ctx.actor().personId())) {
             return;
         }
-        String what = decided.size() > 1 ? decided.size() + " weekly bookings of " + row.get("name") : row.get("name") + " on " + formatIst((OffsetDateTime) row.get("starts_at"));
+        String what = decided.size() > 1 ? decided.size() + " weekly bookings of " + row.get("name") : row.get("name") + " on " + formatIst(((java.sql.Timestamp) row.get("starts_at")).toInstant().atOffset(java.time.ZoneOffset.UTC));
         boolean yes = "BOOKED".equals(outcome);
         String note = req == null || req.note() == null || req.note().isBlank() ? "" : " Note: " + req.note().trim();
         jdbc.queryForObject("select notice_tell_staff('OPERATIONS', ?, ?, ?, ?::uuid[], null)", Integer.class, row.get("campus_id"),
