@@ -264,7 +264,7 @@ public class FacilityController {
     public BookingView approve(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody(required = false) Decision req) {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             requireDecider(jdbc, ctx, "b.id = ?", id);
-            decide(jdbc, ctx, "b.id = ?", id, "BOOKED", req);
+            tellBooker(jdbc, ctx, decide(jdbc, ctx, "b.id = ?", id, "BOOKED", req), "BOOKED", req);
             audit.write(jdbc, ctx, "facility.booking_approved", "room_booking", id.toString(), "SUCCESS", null, Map.of());
             return bookings(jdbc, ctx, "b.id = ?", id).get(0);
         });
@@ -274,7 +274,7 @@ public class FacilityController {
     public BookingView reject(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody(required = false) Decision req) {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             requireDecider(jdbc, ctx, "b.id = ?", id);
-            decide(jdbc, ctx, "b.id = ?", id, "REJECTED", req);
+            tellBooker(jdbc, ctx, decide(jdbc, ctx, "b.id = ?", id, "REJECTED", req), "REJECTED", req);
             audit.write(jdbc, ctx, "facility.booking_rejected", "room_booking", id.toString(), "SUCCESS", null, Map.of());
             return bookings(jdbc, ctx, "b.id = ?", id).get(0);
         });
@@ -285,7 +285,9 @@ public class FacilityController {
     public Decided approveSeries(RequestContext ctx, @PathVariable UUID seriesId, @Valid @RequestBody(required = false) Decision req) {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             requireDecider(jdbc, ctx, "b.series_id = ?", seriesId);
-            int n = decide(jdbc, ctx, "b.series_id = ?", seriesId, "BOOKED", req);
+            List<UUID> done = decide(jdbc, ctx, "b.series_id = ?", seriesId, "BOOKED", req);
+            tellBooker(jdbc, ctx, done, "BOOKED", req);
+            int n = done.size();
             audit.write(jdbc, ctx, "facility.series_approved", "room_booking", seriesId.toString(), "SUCCESS", null, Map.of("approved", String.valueOf(n)));
             return new Decided(n);
         });
@@ -295,7 +297,9 @@ public class FacilityController {
     public Decided rejectSeries(RequestContext ctx, @PathVariable UUID seriesId, @Valid @RequestBody(required = false) Decision req) {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             requireDecider(jdbc, ctx, "b.series_id = ?", seriesId);
-            int n = decide(jdbc, ctx, "b.series_id = ?", seriesId, "REJECTED", req);
+            List<UUID> done = decide(jdbc, ctx, "b.series_id = ?", seriesId, "REJECTED", req);
+            tellBooker(jdbc, ctx, done, "REJECTED", req);
+            int n = done.size();
             audit.write(jdbc, ctx, "facility.series_rejected", "room_booking", seriesId.toString(), "SUCCESS", null, Map.of("rejected", String.valueOf(n)));
             return new Decided(n);
         });
@@ -307,7 +311,7 @@ public class FacilityController {
         require(jdbc, ctx, Permission.FACILITY_MANAGE, campusId);
     }
 
-    private int decide(JdbcTemplate jdbc, RequestContext ctx, String where, UUID id, String outcome, Decision req) {
+    private List<UUID> decide(JdbcTemplate jdbc, RequestContext ctx, String where, UUID id, String outcome, Decision req) {
         String note = req == null || req.note() == null || req.note().isBlank() ? null : req.note().trim();
         List<UUID> waiting = jdbc.query("select b.id from room_booking b where " + where + " and b.status = 'PENDING' order by b.starts_at",
             (rs, i) -> rs.getObject(1, UUID.class), id);
@@ -326,7 +330,29 @@ public class FacilityController {
                 throw new ApiException(HttpStatus.CONFLICT, "booking_started", "That booking has already started, so it cannot be approved.");
             }
         }
-        return waiting.size();
+        return waiting;
+    }
+
+    /** One notice to whoever asked, for a single booking or a whole series. The office is not told about its own decision. */
+    private void tellBooker(JdbcTemplate jdbc, RequestContext ctx, List<UUID> decided, String outcome, Decision req) {
+        Map<String, Object> row = jdbc.queryForMap("""
+            select r.campus_id, b.booked_by, b.purpose, r.name, b.starts_at from room_booking b join room r on r.tenant_id = b.tenant_id and r.id = b.room_id
+             where b.id = ? order by b.starts_at
+            """, decided.get(0));
+        UUID person = (UUID) row.get("booked_by");
+        if (person.equals(ctx.actor().personId())) {
+            return;
+        }
+        String what = decided.size() > 1 ? decided.size() + " weekly bookings of " + row.get("name") : row.get("name") + " on " + formatIst((OffsetDateTime) row.get("starts_at"));
+        boolean yes = "BOOKED".equals(outcome);
+        String note = req == null || req.note() == null || req.note().isBlank() ? "" : " Note: " + req.note().trim();
+        jdbc.queryForObject("select notice_tell_staff('OPERATIONS', ?, ?, ?, ?::uuid[], null)", Integer.class, row.get("campus_id"),
+            (yes ? "Booking approved: " : "Booking not approved: ") + row.get("purpose"),
+            (yes ? "Approved: " : "Not approved: ") + what + "." + note, "{" + person + "}");
+    }
+
+    private static String formatIst(OffsetDateTime t) {
+        return t.atZoneSameInstant(IST).format(java.time.format.DateTimeFormatter.ofPattern("d MMM, h:mm a"));
     }
 
     /** A booking of a room that needs approval waits, unless the person can manage facilities. */

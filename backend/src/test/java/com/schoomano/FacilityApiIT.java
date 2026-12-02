@@ -186,6 +186,9 @@ class FacilityApiIT extends ApiITSupport {
             .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REJECTED")).andExpect(jsonPath("$.decisionNote").value("Taken"));
         mvc.perform(json(post("/api/v1/bookings/" + rival + "/reject"), "dev-fc-a01", "{}")).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("not_pending"));
         mvc.perform(as(get(list), "dev-fc-a02")).andExpect(jsonPath("$[?(@.purpose=='Rival')]").isEmpty());
+        String told = "select count(*) from notice n join notice_delivery d on d.notice_id = n.id where n.kind = 'OPERATIONS' and d.channel = 'IN_APP' and d.recipient_person_id = '13000000-0000-4000-8000-000000000%s' and n.title = '%s'";
+        org.junit.jupiter.api.Assertions.assertEquals(1, ownerCount(told.formatted("a02", "Booking approved: Talk")));
+        org.junit.jupiter.api.Assertions.assertEquals(1, ownerCount(told.formatted("a03", "Booking not approved: Rival")));
 
         // A weekly request waits as a whole and is decided as a whole.
         String made = create("/api/v1/rooms/" + room + "/bookings/recurring", "dev-fc-a02", "{\"purpose\":\"Weekly\",\"weeks\":2," + slot(base, 48, 2) + "}");
@@ -193,6 +196,7 @@ class FacilityApiIT extends ApiITSupport {
         assertEquals("PENDING", JsonPath.read(made, "$.bookings[1].status"));
         mvc.perform(post("/api/v1/booking-series/" + series + "/approve").header("Authorization", dev("dev-fc-a02")).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isNotFound());
         mvc.perform(json(post("/api/v1/booking-series/" + series + "/approve"), "dev-fc-a01", "{}")).andExpect(status().isOk()).andExpect(jsonPath("$.decided").value(2));
+        org.junit.jupiter.api.Assertions.assertEquals(1, ownerCount(told.formatted("a02", "Booking approved: Weekly")));
         mvc.perform(as(get(list), "dev-fc-a02")).andExpect(jsonPath("$[?(@.seriesId=='" + series + "')].status").value(org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.is("BOOKED"))));
 
         // A waiting booking can be withdrawn by whoever asked; then the rule is switched off again.
