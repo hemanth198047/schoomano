@@ -26,7 +26,7 @@ public final class OperationsChecks {
             smsFailed + " failed in the last 7 days, " + smsWaiting + " due to go out."));
 
         long stale = count(jdbc, "select count(*) from payment where status = 'PENDING' and created_at < now() - interval '1 day'");
-        long refunds = count(jdbc, "select count(*) from payment where status = 'NEEDS_REFUND'");
+        long refunds = count(jdbc, "select count(*) from payment p where p.status = 'NEEDS_REFUND' and p.amount_paise > coalesce((select sum(r.amount_paise) from payment_refund r where r.payment_id = p.id), 0)");
         checks.add(new SupportController.Check("payments", "Online payments", stale + refunds > 0 ? "ATTENTION" : "OK",
             refunds + " need a refund, " + stale + " started over a day ago and never confirmed."));
 

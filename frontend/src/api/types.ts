@@ -442,12 +442,25 @@ export interface InvoicePayment {
   reference: string | null;
   createdAt: string;
   completedAt: string | null;
+  refundedPaise: number;
+}
+
+export interface InvoiceRefund {
+  id: string;
+  paymentId: string;
+  amountPaise: number;
+  method: string;
+  reference: string | null;
+  reason: string;
+  by: string;
+  at: string;
 }
 
 export interface InvoiceDetail {
   invoice: InvoiceSummary;
   lines: { description: string; amountPaise: number }[];
   payments: InvoicePayment[];
+  refunds: InvoiceRefund[];
 }
 
 export interface PaymentOrder {

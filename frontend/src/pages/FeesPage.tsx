@@ -256,6 +256,47 @@ function Invoices({ yearId, manage }: { yearId: string; manage: boolean }) {
     }
   }
 
+  const [refunding, setRefunding] = useState<string | null>(null);
+  const [rAmount, setRAmount] = useState('');
+  const [rMethod, setRMethod] = useState('CASH');
+  const [rReference, setRReference] = useState('');
+  const [rReason, setRReason] = useState('');
+  const rPaise = rupeesToPaise(rAmount);
+  const rReady =
+    rPaise !== null &&
+    rReason.trim().length >= 3 &&
+    !((rMethod === 'CHEQUE' || rMethod === 'BANK_TRANSFER') && rReference.trim() === '');
+
+  async function refund(e: FormEvent) {
+    e.preventDefault();
+    if (!refunding || rPaise === null) return;
+    setBusy(true);
+    setMessage(null);
+    setError(null);
+    try {
+      await apiRequest(session, `/api/v1/payments/${refunding}/refunds`, {
+        method: 'POST',
+        body: {
+          amountPaise: rPaise,
+          method: rMethod,
+          reference: rReference.trim() || null,
+          reason: rReason.trim(),
+        },
+      });
+      setMessage(`Refunded ${formatPaise(rPaise)}.`);
+      setRefunding(null);
+      setRAmount('');
+      setRReference('');
+      setRReason('');
+      reload();
+      reloadDetail();
+    } catch (err) {
+      setError(oops(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function cancel() {
     if (!open) return;
     const reason = window.prompt('Why is this invoice being cancelled?');
@@ -353,9 +394,91 @@ function Invoices({ yearId, manage }: { yearId: string; manage: boolean }) {
                   {formatPaise(p.amountPaise)} by {p.method.replace('_', ' ').toLowerCase()},{' '}
                   {p.status.replace('_', ' ').toLowerCase()}
                   {p.reference ? ` (${p.reference})` : ''}
+                  {p.refundedPaise > 0 ? `, ${formatPaise(p.refundedPaise)} refunded` : ''}
+                  {manage &&
+                    (p.status === 'SUCCEEDED' || p.status === 'NEEDS_REFUND') &&
+                    p.refundedPaise < p.amountPaise && (
+                      <>
+                        {' '}
+                        <Button
+                          variant="quiet"
+                          onClick={() => {
+                            setRefunding(p.id);
+                            setRAmount(((p.amountPaise - p.refundedPaise) / 100).toFixed(2));
+                          }}
+                        >
+                          {`Refund ${formatPaise(p.amountPaise)} payment`}
+                        </Button>
+                      </>
+                    )}
                 </li>
               ))}
             </ul>
+          )}
+          {detail.data.refunds.length > 0 && (
+            <ul className="plain-list" aria-label="Refunds">
+              {detail.data.refunds.map((r) => (
+                <li key={r.id}>
+                  Refunded {formatPaise(r.amountPaise)} by {r.method.replace('_', ' ').toLowerCase()}
+                  {r.reference ? ` (${r.reference})` : ''}: {r.reason} ({r.by})
+                </li>
+              ))}
+            </ul>
+          )}
+          {manage && refunding && (
+            <form className="form" onSubmit={refund} aria-label="Refund a payment">
+              <Field label="Refund amount (₹)" required>
+                {(p) => (
+                  <input
+                    {...p}
+                    inputMode="decimal"
+                    value={rAmount}
+                    onChange={(e) => setRAmount(e.target.value)}
+                  />
+                )}
+              </Field>
+              <Field label="Refund method" required>
+                {(p) => (
+                  <select {...p} value={rMethod} onChange={(e) => setRMethod(e.target.value)}>
+                    <option value="CASH">Cash</option>
+                    <option value="CHEQUE">Cheque</option>
+                    <option value="BANK_TRANSFER">Bank transfer</option>
+                    <option value="UPI_OFFICE">UPI from the office</option>
+                    <option value="ORIGINAL_METHOD">Back to the original method</option>
+                  </select>
+                )}
+              </Field>
+              <Field
+                label="Refund reference"
+                hint="Cheque number or transfer reference."
+                required={rMethod === 'CHEQUE' || rMethod === 'BANK_TRANSFER'}
+              >
+                {(p) => (
+                  <input
+                    {...p}
+                    value={rReference}
+                    maxLength={100}
+                    onChange={(e) => setRReference(e.target.value)}
+                  />
+                )}
+              </Field>
+              <Field label="Reason for refund" required>
+                {(p) => (
+                  <input
+                    {...p}
+                    value={rReason}
+                    maxLength={200}
+                    onChange={(e) => setRReason(e.target.value)}
+                  />
+                )}
+              </Field>
+              <Button type="submit" variant="primary" busy={busy} disabled={!rReady}>
+                Record refund
+              </Button>
+              <Button variant="quiet" onClick={() => setRefunding(null)}>
+                Cancel refund
+              </Button>
+            </form>
           )}
           {manage &&
             (detail.data.invoice.status === 'ISSUED' || detail.data.invoice.status === 'PARTIALLY_PAID') && (
@@ -396,7 +519,7 @@ function Invoices({ yearId, manage }: { yearId: string; manage: boolean }) {
                 <Button type="submit" variant="primary" busy={busy} disabled={!ready}>
                   Record payment
                 </Button>
-                {detail.data.payments.every((p) => p.status !== 'SUCCEEDED') && (
+                {detail.data.invoice.paidPaise === 0 && (
                   <Button variant="quiet" onClick={() => void cancel()}>
                     Cancel invoice
                   </Button>

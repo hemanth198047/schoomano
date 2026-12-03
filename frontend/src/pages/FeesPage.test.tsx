@@ -90,6 +90,7 @@ describe('FeesPage', () => {
       invoice,
       lines: [{ description: 'Tuition', amountPaise: 3000000 }],
       payments: [],
+      refunds: [],
     };
     const calls = stubFetch((url, init) => {
       if (url.includes('/academic-structure')) return { body: structure };
@@ -119,6 +120,70 @@ describe('FeesPage', () => {
       reference: '000123',
     });
   });
+  it('lets the office refund part of a payment and shows what went back', async () => {
+    const paid = {
+      invoice: { ...invoice, status: 'PARTIALLY_PAID', paidPaise: 500000 },
+      lines: [{ description: 'Tuition', amountPaise: 3000000 }],
+      payments: [
+        {
+          id: 'pay1',
+          amountPaise: 500000,
+          method: 'CASH',
+          status: 'SUCCEEDED',
+          reference: null,
+          createdAt: '2026-12-01T05:00:00Z',
+          completedAt: '2026-12-01T05:00:00Z',
+          refundedPaise: 100000,
+        },
+      ],
+      refunds: [
+        {
+          id: 'r0',
+          paymentId: 'pay1',
+          amountPaise: 100000,
+          method: 'CASH',
+          reference: null,
+          reason: 'Fee waived',
+          by: 'Asha Rao',
+          at: '2026-12-02T05:00:00Z',
+        },
+      ],
+    };
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/fees/reconciliation'))
+        return { body: { days: [], exceptions: [], collectedPaise: 0 } };
+      if (url.endsWith('/payments/pay1/refunds') && init.method === 'POST')
+        return { status: 201, body: paid };
+      if (url.endsWith('/invoices/i1')) return { body: paid };
+      if (url.includes('/invoices')) return { body: [invoice] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const { container } = renderWithApp(<FeesPage me={base} campuses={campuses} selectedCampusId="n" />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Open INV-2026-27-000001' }));
+    expect(await screen.findByText(/Fee waived/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Refund ₹5,000\.00 payment/ }));
+    expect(screen.getByLabelText(/^Refund amount/)).toHaveValue('4000.00');
+    const record = screen.getByRole('button', { name: 'Record refund' });
+    expect(record).toBeDisabled();
+    await userEvent.clear(screen.getByLabelText(/^Refund amount/));
+    await userEvent.type(screen.getByLabelText(/^Refund amount/), '1,500');
+    await userEvent.selectOptions(screen.getByLabelText(/^Refund method/), 'BANK_TRANSFER');
+    await userEvent.type(screen.getByLabelText(/^Reason for refund/), 'Child left');
+    expect(record).toBeDisabled();
+    await userEvent.type(screen.getByLabelText(/^Refund reference/), 'UTR99');
+    expect(await axeViolations(container)).toEqual([]);
+    await userEvent.click(record);
+    expect(await screen.findByText('Refunded ₹1,500.00.')).toBeInTheDocument();
+    const post = calls.find((c) => c.url.endsWith('/payments/pay1/refunds'))!;
+    expect(JSON.parse(String(post.init.body))).toEqual({
+      amountPaise: 150000,
+      method: 'BANK_TRANSFER',
+      reference: 'UTR99',
+      reason: 'Child left',
+    });
+  });
+
   it('saves a grade fee plan and issues a class invoice from it', async () => {
     const withGrades = {
       ...structure,

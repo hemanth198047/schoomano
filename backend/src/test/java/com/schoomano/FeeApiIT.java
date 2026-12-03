@@ -286,6 +286,48 @@ class FeeApiIT extends ApiITSupport {
     }
 
     @Test
+    void moneyCanBeHandedBackAgainstAPaymentAndTheInvoiceAndLedgerFollow() throws Exception {
+        fixture();
+        String inv = issue("[{\"description\":\"Refund tuition\",\"amountPaise\":100000}]");
+        String number = JsonPath.read(mvc.perform(as(get("/api/v1/invoices/" + inv), "dev-fin802")).andReturn().getResponse().getContentAsString(), "$.invoice.number");
+        String paid = mvc.perform(json(post("/api/v1/invoices/" + inv + "/payments/offline"), "dev-fin802",
+            "{\"amountPaise\":100000,\"method\":\"CASH\"}").header("Idempotency-Key", key())).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String pay = JsonPath.read(paid, "$.payments[0].id");
+        String refund = "/api/v1/payments/" + pay + "/refunds";
+
+        // Fee staff only; a cheque needs its number; the reason is required.
+        mvc.perform(json(post(refund), "dev-g811", "{\"amountPaise\":1000,\"method\":\"CASH\",\"reason\":\"Left school\"}")).andExpect(status().is4xxClientError());
+        mvc.perform(json(post(refund), "dev-fin802", "{\"amountPaise\":1000,\"method\":\"CHEQUE\",\"reason\":\"Left school\"}")).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("reference_required"));
+        mvc.perform(json(post(refund), "dev-fin802", "{\"amountPaise\":1000,\"method\":\"CASH\",\"reason\":\"x\"}")).andExpect(status().isBadRequest());
+
+        // Part of it goes back: the invoice shows less paid, and the payment shows what was refunded.
+        mvc.perform(json(post(refund), "dev-fin802", "{\"amountPaise\":30000,\"method\":\"BANK_TRANSFER\",\"reference\":\"UTR123456\",\"reason\":\"Left school\"}"))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.invoice.status").value("PARTIALLY_PAID")).andExpect(jsonPath("$.invoice.paidPaise").value(70000))
+            .andExpect(jsonPath("$.payments[0].refundedPaise").value(30000))
+            .andExpect(jsonPath("$.refunds[0].reason").value("Left school"));
+
+        // No more than the payment can go back.
+        mvc.perform(json(post(refund), "dev-fin802", "{\"amountPaise\":70001,\"method\":\"CASH\",\"reason\":\"Too much\"}")).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("refund_rejected"));
+        mvc.perform(json(post("/api/v1/payments/1f000000-0000-4000-8000-0000000000ff/refunds"), "dev-fin802",
+            "{\"amountPaise\":1,\"method\":\"CASH\",\"reason\":\"Nothing there\"}")).andExpect(status().isNotFound());
+
+        // The ledger shows the money going back as a negative line.
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+        String csv = mvc.perform(as(get("/api/v1/campuses/" + NORTH + "/fees/ledger?from=" + today.minusDays(1) + "&to=" + today.plusDays(1)), "dev-fin802"))
+            .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        org.junit.jupiter.api.Assertions.assertTrue(java.util.Arrays.stream(csv.split("\r\n")).anyMatch(l -> l.contains(number) && l.contains(",-300.00,REFUNDED")), csv);
+
+        // Refund the rest: the invoice is unpaid again and, being unpaid, can now be cancelled.
+        mvc.perform(json(post(refund), "dev-fin802", "{\"amountPaise\":70000,\"method\":\"CASH\",\"reason\":\"Rest of it\"}")).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.invoice.status").value("ISSUED")).andExpect(jsonPath("$.invoice.paidPaise").value(0));
+        mvc.perform(json(post("/api/v1/invoices/" + inv + "/cancel"), "dev-fin802", "{\"reason\":\"Child left\"}")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.invoice.status").value("CANCELLED"));
+    }
+
+    @Test
     void counterPaymentsAreIdempotentAndNeverOverpay() throws Exception {
         fixture();
         String inv = issue("[{\"description\":\"Tuition\",\"amountPaise\":100000}]");

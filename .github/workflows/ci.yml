@@ -111,6 +111,7 @@ jobs:
           $P -f backend/db/tests/maintenance_plan_test.sql
           $P -f backend/db/tests/fee_late_rule_test.sql
           $P -f backend/db/tests/booking_approval_test.sql
+          $P -f backend/db/tests/payment_refund_test.sql
           $P -f backend/db/tests/compliance_test.sql
           $P -f backend/db/tests/compliance_evidence_file_test.sql
           $P -f backend/db/tests/workflow_test.sql

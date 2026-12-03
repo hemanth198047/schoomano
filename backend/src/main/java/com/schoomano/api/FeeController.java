@@ -122,12 +122,18 @@ public class FeeController {
     public record LineView(String description, long amountPaise) { }
 
     public record PaymentView(UUID id, long amountPaise, String method, String status, String reference, OffsetDateTime createdAt,
-                              OffsetDateTime completedAt) { }
+                              OffsetDateTime completedAt, long refundedPaise) { }
+
+    public record RefundView(UUID id, UUID paymentId, long amountPaise, String method, String reference, String reason, String by,
+                             OffsetDateTime at) { }
+
+    public record RefundRequest(@Min(1) long amountPaise, @NotNull @Pattern(regexp = "CASH|CHEQUE|BANK_TRANSFER|UPI_OFFICE|ORIGINAL_METHOD") String method,
+                                @Size(max = 100) String reference, @NotBlank @Size(min = 3, max = 200) String reason) { }
 
     public record InvoiceSummary(UUID id, String number, String status, UUID studentId, String studentName, LocalDate dueOn,
                                  long totalPaise, long paidPaise, boolean overdue) { }
 
-    public record InvoiceView(InvoiceSummary invoice, List<LineView> lines, List<PaymentView> payments) { }
+    public record InvoiceView(InvoiceSummary invoice, List<LineView> lines, List<PaymentView> payments, List<RefundView> refunds) { }
 
     public record OfflinePayment(@Min(1) long amountPaise, @NotNull @Pattern(regexp = "CASH|CHEQUE|UPI_OFFICE") String method,
                                  @Size(max = 60) String reference) { }
@@ -574,6 +580,42 @@ public class FeeController {
 
     // ---- payments -------------------------------------------------------------------------------------------
 
+    /**
+     * Records money handed back against a payment, in part or in full. The invoice shows less paid afterwards, and money that was
+     * held as needs-refund is settled the same way. The refunds of a payment never add up to more than it.
+     */
+    @PostMapping("/payments/{paymentId}/refunds")
+    @ResponseStatus(HttpStatus.CREATED)
+    public InvoiceView refund(RequestContext ctx, @PathVariable UUID paymentId, @Valid @RequestBody RefundRequest req) {
+        if (("CHEQUE".equals(req.method()) || "BANK_TRANSFER".equals(req.method())) && (req.reference() == null || req.reference().isBlank())) {
+            throw ApiException.badRequest("reference_required", "Enter the cheque number or the transfer reference.");
+        }
+        return guarded(() -> tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID invoiceId = jdbc.query("select invoice_id from payment where id = ?", (rs, i) -> rs.getObject(1, UUID.class), paymentId)
+                .stream().findFirst().orElseThrow(ApiException::notFound);
+            Inv inv = load(jdbc, ctx, invoiceId);
+            authz.requireOrNotFound(jdbc, ctx, Permission.FEE_READ, inv.resource());
+            authz.requireOrForbidden(jdbc, ctx, Permission.FEE_MANAGE, inv.resource());
+            try {
+                UUID id = jdbc.queryForObject("""
+                    insert into payment_refund (tenant_id, payment_id, invoice_id, amount_paise, method, reference, reason, refunded_by)
+                    values (?, ?, ?, ?, ?, ?, ?, ?) returning id
+                    """, UUID.class, ctx.tenant().value(), paymentId, invoiceId, req.amountPaise(), req.method(),
+                    req.reference() == null || req.reference().isBlank() ? null : req.reference().trim(), req.reason().trim(), ctx.actor().personId());
+                audit.write(jdbc, ctx, "fee.payment_refunded", "payment", paymentId.toString(), "SUCCESS", req.reason().trim(),
+                    Map.of("invoice", inv.number(), "refundId", id.toString(), "amountPaise", req.amountPaise(), "method", req.method()));
+            } catch (DataIntegrityViolationException e) {
+                String m = String.valueOf(e.getMostSpecificCause().getMessage());
+                if (m.contains("exceed") || m.contains("only money")) {
+                    throw new ApiException(HttpStatus.CONFLICT, "refund_rejected", m.contains("exceed")
+                        ? "That is more than is left to refund on this payment." : "Only money that was taken can be refunded.");
+                }
+                throw e;
+            }
+            return detail(jdbc, invoiceId);
+        }));
+    }
+
     /** Cash, cheque or office UPI taken at the counter. Repeating the Idempotency-Key returns the first payment. */
     @PostMapping("/invoices/{invoiceId}/payments/offline")
     @ResponseStatus(HttpStatus.CREATED)
@@ -724,8 +766,10 @@ public class FeeController {
                 """, (rs, i) -> new DayTotal(rs.getObject(1, LocalDate.class), rs.getString(2), rs.getInt(3), rs.getLong(4)), campusId, from, to);
             List<ExceptionItem> ex = new ArrayList<>();
             ex.addAll(jdbc.query("""
-                select i.number, p.amount_paise, p.completed_at, 'Money was taken but the invoice could not accept it. Refund it.'
-                  from payment p join invoice i on i.id = p.invoice_id where i.campus_id = ? and p.status = 'NEEDS_REFUND' order by p.completed_at
+                select i.number, p.amount_paise - coalesce((select sum(r.amount_paise) from payment_refund r where r.payment_id = p.id), 0),
+                       p.completed_at, 'Money was taken but the invoice could not accept it. Refund it.'
+                  from payment p join invoice i on i.id = p.invoice_id where i.campus_id = ? and p.status = 'NEEDS_REFUND'
+                   and p.amount_paise > coalesce((select sum(r.amount_paise) from payment_refund r where r.payment_id = p.id), 0) order by p.completed_at
                 """, (rs, i) -> new ExceptionItem("REFUND_DUE", rs.getString(1), rs.getLong(2), rs.getObject(3, OffsetDateTime.class), rs.getString(4)), campusId));
             ex.addAll(jdbc.query("""
                 select i.number, p.amount_paise, e.received_at, 'The provider reported ' || e.amount_paise || ' paise for an order of ' || p.amount_paise || '. Check with the provider.'
@@ -754,19 +798,26 @@ public class FeeController {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             requireStaffRead(jdbc, ctx, access.campusPath(jdbc, ctx, campusId));
             List<List<String>> rows = jdbc.query("""
-                select (p.completed_at at time zone 'Asia/Kolkata')::date, to_char(p.completed_at at time zone 'Asia/Kolkata', 'HH24:MI'),
-                       p.id, i.number, trim(coalesce(s.given_name, '') || ' ' || coalesce(s.family_name, '')), coalesce(s.school_ref, ''),
-                       p.method, coalesce(p.reference, coalesce(p.gateway_payment_id, '')), p.amount_paise, p.status
-                  from payment p join invoice i on i.tenant_id = p.tenant_id and i.id = p.invoice_id
+                select (t.at at time zone 'Asia/Kolkata')::date, to_char(t.at at time zone 'Asia/Kolkata', 'HH24:MI'),
+                       t.id, i.number, trim(coalesce(s.given_name, '') || ' ' || coalesce(s.family_name, '')), coalesce(s.school_ref, ''),
+                       t.method, t.ref, t.amount_paise, t.status
+                  from (select p.id, p.invoice_id, p.completed_at as at, p.method, coalesce(p.reference, coalesce(p.gateway_payment_id, '')) as ref,
+                               p.amount_paise, p.status
+                          from payment p where p.status in ('SUCCEEDED', 'NEEDS_REFUND')
+                        union all
+                        select r.id, r.invoice_id, r.created_at, r.method, coalesce(r.reference, ''), -r.amount_paise, 'REFUNDED'
+                          from payment_refund r) t
+                       join invoice i on i.id = t.invoice_id
                        join person s on s.tenant_id = i.tenant_id and s.id = i.student_person_id
-                 where i.campus_id = ? and p.status in ('SUCCEEDED', 'NEEDS_REFUND')
-                   and (p.completed_at at time zone 'Asia/Kolkata')::date between ? and ?
-                 order by p.completed_at, p.id limit 10001
+                 where i.campus_id = ? and (t.at at time zone 'Asia/Kolkata')::date between ? and ?
+                 order by t.at, t.id limit 10001
                 """, (rs, n) -> {
                     long paise = rs.getLong(9);
+                    String status = rs.getString(10);
+                    long abs = Math.abs(paise);
                     return List.of(rs.getObject(1, LocalDate.class).toString(), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5),
-                        rs.getString(6), rs.getString(7), rs.getString(8), (paise / 100) + "." + String.format("%02d", paise % 100),
-                        "NEEDS_REFUND".equals(rs.getString(10)) ? "REFUND DUE" : "RECEIVED");
+                        rs.getString(6), rs.getString(7), rs.getString(8), (paise < 0 ? "-" : "") + (abs / 100) + "." + String.format("%02d", abs % 100),
+                        "NEEDS_REFUND".equals(status) ? "REFUND DUE" : "REFUNDED".equals(status) ? "REFUNDED" : "RECEIVED");
                 }, campusId, from, to);
             boolean truncated = rows.size() > 10000;
             List<List<String>> kept = truncated ? rows.subList(0, 10000) : rows;
@@ -810,10 +861,19 @@ public class FeeController {
         List<LineView> lines = jdbc.query("select description, amount_paise from invoice_line where invoice_id = ? order by id",
             (rs, i) -> new LineView(rs.getString(1), rs.getLong(2)), id);
         List<PaymentView> payments = jdbc.query("""
-            select id, amount_paise, method, status, reference, created_at, completed_at from payment where invoice_id = ? order by created_at
+            select p.id, p.amount_paise, p.method, p.status, p.reference, p.created_at, p.completed_at,
+                   coalesce((select sum(r.amount_paise) from payment_refund r where r.payment_id = p.id), 0)
+              from payment p where p.invoice_id = ? order by p.created_at
             """, (rs, i) -> new PaymentView(rs.getObject(1, UUID.class), rs.getLong(2), rs.getString(3), rs.getString(4), rs.getString(5),
-            rs.getObject(6, OffsetDateTime.class), rs.getObject(7, OffsetDateTime.class)), id);
-        return new InvoiceView(s, lines, payments);
+            rs.getObject(6, OffsetDateTime.class), rs.getObject(7, OffsetDateTime.class), rs.getLong(8)), id);
+        List<RefundView> refunds = jdbc.query("""
+            select r.id, r.payment_id, r.amount_paise, r.method, r.reference, r.reason,
+                   trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), r.created_at
+              from payment_refund r join person p on p.tenant_id = r.tenant_id and p.id = r.refunded_by
+             where r.invoice_id = ? order by r.created_at, r.id
+            """, (rs, i) -> new RefundView(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getLong(3), rs.getString(4), rs.getString(5),
+            rs.getString(6), rs.getString(7), rs.getObject(8, OffsetDateTime.class)), id);
+        return new InvoiceView(s, lines, payments, refunds);
     }
 
     private void requireStaffRead(JdbcTemplate jdbc, RequestContext ctx, ScopePath path) {

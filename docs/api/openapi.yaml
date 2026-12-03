@@ -4824,6 +4824,30 @@ paths:
         '200': { description: Cancelled, content: { application/json: { schema: { $ref: '#/components/schemas/InvoiceDetail' } } } }
         '403': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+  /api/v1/payments/{paymentId}/refunds:
+    post:
+      tags: [Fees]
+      summary: Record money handed back against a payment (FEE_MANAGE). The invoice shows less paid afterwards; the total never exceeds the payment.
+      parameters:
+        - { name: paymentId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amountPaise, method, reason]
+              properties:
+                amountPaise: { type: integer, format: int64, minimum: 1 }
+                method: { type: string, enum: [CASH, CHEQUE, BANK_TRANSFER, UPI_OFFICE, ORIGINAL_METHOD] }
+                reference: { type: string, maxLength: 100, description: Required for CHEQUE and BANK_TRANSFER }
+                reason: { type: string, minLength: 3, maxLength: 200 }
+      responses:
+        '201': { description: The invoice with the refund, content: { application/json: { schema: { $ref: '#/components/schemas/InvoiceDetail' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: refund_rejected, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/invoices/{invoiceId}/payments/offline:
     post:
       tags: [Fees]
@@ -6496,6 +6520,20 @@ components:
               reference: { type: string, nullable: true }
               createdAt: { type: string, format: date-time }
               completedAt: { type: string, format: date-time, nullable: true }
+              refundedPaise: { type: integer, format: int64, description: Money handed back against this payment so far }
+        refunds:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              paymentId: { type: string, format: uuid }
+              amountPaise: { type: integer, format: int64 }
+              method: { type: string, enum: [CASH, CHEQUE, BANK_TRANSFER, UPI_OFFICE, ORIGINAL_METHOD] }
+              reference: { type: string, nullable: true }
+              reason: { type: string }
+              by: { type: string }
+              at: { type: string, format: date-time }
     PaymentOrder:
       type: object
       properties:
