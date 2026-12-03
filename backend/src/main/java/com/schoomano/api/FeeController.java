@@ -824,7 +824,7 @@ public class FeeController {
             StringBuilder csv = new StringBuilder(CsvCells.line(List.of("date", "time", "payment_id", "invoice", "student", "student_ref",
                 "method", "reference", "amount_inr", "status")));
             for (List<String> r : kept) {
-                csv.append(CsvCells.line(r));
+                csv.append(CsvCells.lineWithAmount(r, 8));
             }
             audit.write(jdbc, ctx, "fee.ledger_exported", "campus", campusId.toString(), "SUCCESS", null,
                 Map.of("from", from.toString(), "to", to.toString(), "rows", kept.size()));

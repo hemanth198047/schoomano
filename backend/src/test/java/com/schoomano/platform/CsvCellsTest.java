@@ -15,6 +15,9 @@ class CsvCellsTest {
         assertEquals("'=1+1", CsvCells.cell("=1+1"));
         assertEquals("'@SUM(A1)", CsvCells.cell("@SUM(A1)"));
         assertEquals("'-5", CsvCells.cell("-5"));
+        assertEquals("a,-300.00,b\r\n", CsvCells.lineWithAmount(java.util.List.of("a", "-300.00", "b"), 1));
+        assertEquals("a,'-300,b\r\n", CsvCells.lineWithAmount(java.util.List.of("a", "-300", "b"), 1));
+        assertEquals("'-1.00,'=x\r\n", CsvCells.lineWithAmount(java.util.List.of("-1.00", "=x"), 1));
         assertEquals("'+91", CsvCells.cell("+91"));
         assertEquals("\"a,b\"", CsvCells.cell("a,b"));
         assertEquals("\"say \"\"hi\"\"\"", CsvCells.cell("say \"hi\""));

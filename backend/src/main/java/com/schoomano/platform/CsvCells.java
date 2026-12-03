@@ -25,6 +25,22 @@ public final class CsvCells {
         return v;
     }
 
+    /** Like {@link #line(List)}, but the cell at {@code amountColumn}, when it is a plain decimal such as -300.00, stays a number. */
+    public static String lineWithAmount(List<String> cells, int amountColumn) {
+        String amount = cells.get(amountColumn);
+        if (!amount.matches("-?\\d{1,15}\\.\\d{2}")) {
+            return line(cells);
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < cells.size(); i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append(i == amountColumn ? amount : cell(cells.get(i)));
+        }
+        return sb.append("\r\n").toString();
+    }
+
     public static String line(List<String> cells) {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < cells.size(); i++) {
