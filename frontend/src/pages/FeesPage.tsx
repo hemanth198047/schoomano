@@ -297,6 +297,21 @@ function Invoices({ yearId, manage }: { yearId: string; manage: boolean }) {
     }
   }
 
+  async function receipt(paymentId: string, invoiceNumber: string) {
+    setError(null);
+    try {
+      const blob = await apiBlob(session, `/api/v1/payments/${paymentId}/receipt.pdf`);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `receipt-${invoiceNumber}.pdf`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(oops(err));
+    }
+  }
+
   async function cancel() {
     if (!open) return;
     const reason = window.prompt('Why is this invoice being cancelled?');
@@ -395,6 +410,14 @@ function Invoices({ yearId, manage }: { yearId: string; manage: boolean }) {
                   {p.status.replace('_', ' ').toLowerCase()}
                   {p.reference ? ` (${p.reference})` : ''}
                   {p.refundedPaise > 0 ? `, ${formatPaise(p.refundedPaise)} refunded` : ''}
+                  {(p.status === 'SUCCEEDED' || p.status === 'NEEDS_REFUND') && (
+                    <>
+                      {' '}
+                      <Button variant="quiet" onClick={() => void receipt(p.id, detail.data.invoice.number)}>
+                        {`Receipt for ${formatPaise(p.amountPaise)} payment`}
+                      </Button>
+                    </>
+                  )}
                   {manage &&
                     (p.status === 'SUCCEEDED' || p.status === 'NEEDS_REFUND') &&
                     p.refundedPaise < p.amountPaise && (

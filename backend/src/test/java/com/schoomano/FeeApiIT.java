@@ -320,6 +320,17 @@ class FeeApiIT extends ApiITSupport {
             .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         org.junit.jupiter.api.Assertions.assertTrue(java.util.Arrays.stream(csv.split("\r\n")).anyMatch(l -> l.contains(number) && l.contains(",-300.00,REFUNDED")), csv);
 
+        // A receipt is a PDF for fee staff; it shows the refund; an unknown payment has none.
+        byte[] pdf = mvc.perform(as(get("/api/v1/payments/" + pay + "/receipt.pdf"), "dev-fin802")).andExpect(status().isOk())
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Content-Disposition", org.hamcrest.Matchers.startsWith("attachment")))
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Cache-Control", "no-store"))
+            .andReturn().getResponse().getContentAsByteArray();
+        String text = new String(pdf, java.nio.charset.StandardCharsets.ISO_8859_1);
+        org.junit.jupiter.api.Assertions.assertTrue(text.startsWith("%PDF-1.4"));
+        org.junit.jupiter.api.Assertions.assertTrue(text.contains(number) && text.contains("Rs. 1000.00") && text.contains("Refunded since: Rs. 300.00"), text);
+        mvc.perform(as(get("/api/v1/payments/1f000000-0000-4000-8000-0000000000ff/receipt.pdf"), "dev-fin802")).andExpect(status().isNotFound());
+        mvc.perform(as(get("/api/v1/payments/" + pay + "/receipt.pdf"), "dev-g811")).andExpect(status().is4xxClientError());
+
         // Refund the rest: the invoice is unpaid again and, being unpaid, can now be cancelled.
         mvc.perform(json(post(refund), "dev-fin802", "{\"amountPaise\":70000,\"method\":\"CASH\",\"reason\":\"Rest of it\"}")).andExpect(status().isCreated())
             .andExpect(jsonPath("$.invoice.status").value("ISSUED")).andExpect(jsonPath("$.invoice.paidPaise").value(0));

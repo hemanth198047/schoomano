@@ -153,6 +153,7 @@ describe('FeesPage', () => {
       if (url.includes('/academic-structure')) return { body: structure };
       if (url.includes('/fees/reconciliation'))
         return { body: { days: [], exceptions: [], collectedPaise: 0 } };
+      if (url.endsWith('/payments/pay1/receipt.pdf')) return { body: 'pdf' };
       if (url.endsWith('/payments/pay1/refunds') && init.method === 'POST')
         return { status: 201, body: paid };
       if (url.endsWith('/invoices/i1')) return { body: paid };
@@ -162,6 +163,17 @@ describe('FeesPage', () => {
     const { container } = renderWithApp(<FeesPage me={base} campuses={campuses} selectedCampusId="n" />);
     await userEvent.click(await screen.findByRole('button', { name: 'Open INV-2026-27-000001' }));
     expect(await screen.findByText(/Fee waived/)).toBeInTheDocument();
+    const made: Blob[] = [];
+    Object.assign(URL, {
+      createObjectURL: (b: Blob) => {
+        made.push(b);
+        return 'blob:receipt';
+      },
+      revokeObjectURL: () => undefined,
+    });
+    await userEvent.click(screen.getByRole('button', { name: /Receipt for ₹5,000\.00 payment/ }));
+    await vi.waitFor(() => expect(made).toHaveLength(1));
+    expect(calls.some((c) => c.url.endsWith('/payments/pay1/receipt.pdf'))).toBe(true);
     await userEvent.click(screen.getByRole('button', { name: /Refund ₹5,000\.00 payment/ }));
     expect(screen.getByLabelText(/^Refund amount/)).toHaveValue('4000.00');
     const record = screen.getByRole('button', { name: 'Record refund' });

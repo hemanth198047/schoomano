@@ -839,6 +839,65 @@ public class FeeController {
         });
     }
 
+    /** A receipt for money taken, as a one-page PDF. Fee staff and the child's guardians may download it. */
+    @GetMapping("/payments/{paymentId}/receipt.pdf")
+    public ResponseEntity<byte[]> receipt(RequestContext ctx, @PathVariable UUID paymentId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Object[] pay = jdbc.query("select invoice_id, amount_paise, method, reference, status, completed_at from payment where id = ?",
+                (rs, i) -> new Object[] {rs.getObject(1, UUID.class), rs.getLong(2), rs.getString(3), rs.getString(4), rs.getString(5),
+                    rs.getObject(6, OffsetDateTime.class)}, paymentId).stream().findFirst().orElseThrow(ApiException::notFound);
+            UUID invoiceId = (UUID) pay[0];
+            Inv inv = load(jdbc, ctx, invoiceId);
+            authz.requireOrNotFound(jdbc, ctx, Permission.FEE_READ, inv.resource());
+            if (!"SUCCEEDED".equals(pay[4]) && !"NEEDS_REFUND".equals(pay[4])) {
+                throw new ApiException(HttpStatus.CONFLICT, "no_receipt", "A receipt is given once the money has been taken.");
+            }
+            Object[] who = jdbc.queryForObject("""
+                select le.name, c.name, trim(coalesce(s.given_name, '') || ' ' || coalesce(s.family_name, '')), i.due_on
+                  from invoice i join campus c on c.tenant_id = i.tenant_id and c.id = i.campus_id
+                  join legal_entity le on le.tenant_id = c.tenant_id and le.id = c.legal_entity_id
+                  join person s on s.tenant_id = i.tenant_id and s.id = i.student_person_id where i.id = ?
+                """, (rs, i) -> new Object[] {rs.getString(1), rs.getString(2), rs.getString(3), rs.getObject(4, LocalDate.class)}, invoiceId);
+            long refunded = jdbc.queryForObject("select coalesce(sum(amount_paise), 0) from payment_refund where payment_id = ?", Long.class, paymentId);
+            long amount = (long) pay[1];
+            String when = pay[5] == null ? "" : ((OffsetDateTime) pay[5]).atZoneSameInstant(java.time.ZoneId.of("Asia/Kolkata"))
+                .format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, h:mm a")) + " IST";
+            String number = "R-" + paymentId.toString().substring(0, 8).toUpperCase(java.util.Locale.ROOT);
+            var lines = new java.util.ArrayList<com.schoomano.domain.fees.SimplePdf.Line>();
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line((String) who[0], 16, true));
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line((String) who[1], 11, false));
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("", 10, false));
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("PAYMENT RECEIPT " + number, 14, true));
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("", 10, false));
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("Student: " + who[2], 11, false));
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("Invoice: " + inv.number(), 11, false));
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("Received: " + when, 11, false));
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("Amount: Rs. " + rupees(amount), 12, true));
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("Method: " + ((String) pay[2]).replace('_', ' ').toLowerCase(java.util.Locale.ROOT)
+                + (pay[3] == null ? "" : " (" + pay[3] + ")"), 11, false));
+            if (refunded > 0) {
+                lines.add(new com.schoomano.domain.fees.SimplePdf.Line("Refunded since: Rs. " + rupees(refunded), 11, false));
+            }
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("", 10, false));
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("Invoice total: Rs. " + rupees(inv.total()), 11, false));
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("Paid so far: Rs. " + rupees(inv.paid()), 11, false));
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("Balance: Rs. " + rupees(inv.total() - inv.paid()), 11, false));
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("", 10, false));
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("This is a computer-generated receipt.", 9, false));
+            audit.write(jdbc, ctx, "fee.receipt_downloaded", "payment", paymentId.toString(), "SUCCESS", null, Map.of("invoice", inv.number()));
+            return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_PDF)
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"receipt-" + number + ".pdf\"")
+                .header("X-Content-Type-Options", "nosniff")
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(com.schoomano.domain.fees.SimplePdf.page(lines));
+        });
+    }
+
+    private static String rupees(long paise) {
+        return (paise < 0 ? "-" : "") + (Math.abs(paise) / 100) + "." + String.format("%02d", Math.abs(paise) % 100);
+    }
+
     // ---- helpers --------------------------------------------------------------------------------------------
 
     private record Inv(UUID id, String number, String status, long total, long paid, UUID studentId, ScopePath path) {

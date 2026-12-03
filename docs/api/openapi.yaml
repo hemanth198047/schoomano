@@ -4824,6 +4824,16 @@ paths:
         '200': { description: Cancelled, content: { application/json: { schema: { $ref: '#/components/schemas/InvoiceDetail' } } } }
         '403': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+  /api/v1/payments/{paymentId}/receipt.pdf:
+    get:
+      tags: [Fees]
+      summary: One-page PDF receipt for money taken (FEE_READ for staff and the child's guardians)
+      parameters:
+        - { name: paymentId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: The receipt, content: { application/pdf: { schema: { type: string, format: binary } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: no_receipt (the money was not taken), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/payments/{paymentId}/refunds:
     post:
       tags: [Fees]
