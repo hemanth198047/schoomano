@@ -269,6 +269,98 @@ public class HealthController {
         });
     }
 
+    public record MedicationCreate(@NotBlank @Size(min = 2, max = 80) String medicine, @NotBlank @Size(min = 1, max = 60) String dose,
+                                   @NotBlank @Size(min = 2, max = 200) String schedule, @NotNull java.time.LocalDate startOn, java.time.LocalDate endOn,
+                                   @NotBlank @Size(min = 5, max = 300) String consentNote) { }
+
+    public record DoseCreate(@NotNull @Pattern(regexp = "^(GIVEN|REFUSED|MISSED)$") String outcome, @Size(max = 300) String note) { }
+
+    public record StopRequest(@NotBlank @Size(min = 5, max = 300) String reason) { }
+
+    public record DoseView(UUID id, OffsetDateTime givenAt, String outcome, String note, String recordedBy) { }
+
+    public record MedicationView(UUID id, String medicine, String dose, String schedule, java.time.LocalDate startOn, java.time.LocalDate endOn,
+                                 String consentNote, String status, String recordedBy, String stopReason, List<DoseView> doses) { }
+
+    private List<MedicationView> medications(JdbcTemplate jdbc, String where, Object arg) {
+        return jdbc.query("""
+            select m.id, m.medicine, m.dose, m.schedule, m.start_on, m.end_on, m.consent_note, m.status,
+                   trim(coalesce(r.given_name, '') || ' ' || coalesce(r.family_name, '')), m.stop_reason
+              from health_medication m join person r on r.tenant_id = m.tenant_id and r.id = m.recorded_by
+             where %s order by m.status, m.start_on desc
+            """.formatted(where), (rs, i) -> new MedicationView(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4),
+                rs.getObject(5, java.time.LocalDate.class), rs.getObject(6, java.time.LocalDate.class), rs.getString(7), rs.getString(8), rs.getString(9),
+                rs.getString(10), jdbc.query("""
+                    select d.id, d.given_at, d.outcome, d.note, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, ''))
+                      from health_medication_dose d join person p on p.tenant_id = d.tenant_id and p.id = d.recorded_by
+                     where d.medication_id = ? order by d.given_at desc limit 20
+                    """, (r2, j) -> new DoseView(r2.getObject(1, UUID.class), r2.getObject(2, OffsetDateTime.class), r2.getString(3), r2.getString(4), r2.getString(5)),
+                    rs.getObject(1, UUID.class))), arg);
+    }
+
+    private UUID medicationStudent(JdbcTemplate jdbc, UUID medicationId) {
+        return jdbc.query("select student_person_id from health_medication where id = ?", (rs, i) -> rs.getObject(1, UUID.class), medicationId)
+            .stream().findFirst().orElseThrow(ApiException::notFound);
+    }
+
+    @GetMapping("/students/{studentId}/medications")
+    public List<MedicationView> listMedications(RequestContext ctx, @PathVariable UUID studentId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireRestricted(jdbc, ctx, studentId);
+            audit.write(jdbc, ctx, "health.medications_viewed", "student", studentId.toString(), "SUCCESS", null, Map.of());
+            return medications(jdbc, "m.student_person_id = ?", studentId);
+        });
+    }
+
+    @PostMapping("/students/{studentId}/medications")
+    @ResponseStatus(HttpStatus.CREATED)
+    public MedicationView addMedication(RequestContext ctx, @PathVariable UUID studentId, @Valid @RequestBody MedicationCreate req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireRestricted(jdbc, ctx, studentId);
+            UUID id;
+            try {
+                id = jdbc.queryForObject("""
+                    insert into health_medication (tenant_id, student_person_id, medicine, dose, schedule, start_on, end_on, consent_note, recorded_by)
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
+                    """, UUID.class, ctx.tenant().value(), studentId, req.medicine().trim(), req.dose().trim(), req.schedule().trim(), req.startOn(),
+                    req.endOn(), req.consentNote().trim(), ctx.actor().personId());
+            } catch (DataIntegrityViolationException e) {
+                throw ApiException.badRequest("invalid_medication", "A medication needs an enrolled child, the family's consent noted, and an end date that is not before the start.");
+            }
+            audit.write(jdbc, ctx, "health.medication_recorded", "health_medication", id.toString(), "SUCCESS", null, Map.of("studentId", studentId.toString()));
+            return medications(jdbc, "m.id = ?", id).get(0);
+        });
+    }
+
+    @PostMapping("/medications/{id}/doses")
+    @ResponseStatus(HttpStatus.CREATED)
+    public MedicationView recordDose(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody DoseCreate req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireRestricted(jdbc, ctx, medicationStudent(jdbc, id));
+            try {
+                jdbc.update("insert into health_medication_dose (tenant_id, medication_id, outcome, note, recorded_by) values (?, ?, ?, ?, ?)",
+                    ctx.tenant().value(), id, req.outcome(), blankToNull(req.note()), ctx.actor().personId());
+            } catch (DataIntegrityViolationException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "not_due", "This medication is stopped or outside its dates.");
+            }
+            audit.write(jdbc, ctx, "health.dose_recorded", "health_medication", id.toString(), "SUCCESS", null, Map.of("outcome", req.outcome()));
+            return medications(jdbc, "m.id = ?", id).get(0);
+        });
+    }
+
+    @PostMapping("/medications/{id}/stop")
+    public MedicationView stopMedication(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody StopRequest req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireRestricted(jdbc, ctx, medicationStudent(jdbc, id));
+            if (jdbc.update("update health_medication set status = 'STOPPED', stopped_by = ?, stopped_at = now(), stop_reason = ? where id = ? and status = 'ACTIVE'",
+                ctx.actor().personId(), req.reason().trim(), id) == 0) {
+                throw new ApiException(HttpStatus.CONFLICT, "already_stopped", "This medication is already stopped.");
+            }
+            audit.write(jdbc, ctx, "health.medication_stopped", "health_medication", id.toString(), "SUCCESS", req.reason().trim(), Map.of());
+            return medications(jdbc, "m.id = ?", id).get(0);
+        });
+    }
+
     /** The only health information teachers and other operational staff may see: one short emergency line. */
     @GetMapping("/students/{studentId}/health-flag")
     public Flag flag(RequestContext ctx, @PathVariable UUID studentId) {

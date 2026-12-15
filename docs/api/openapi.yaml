@@ -4451,6 +4451,70 @@ paths:
       responses:
         '200': { description: Retired }
         '409': { description: already_retired, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/students/{studentId}/medications:
+    get:
+      tags: [Health]
+      summary: A child's medication at school with recent doses; the read is audited (nurse or case team)
+      parameters:
+        - { name: studentId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Medications, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Medication' } } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [Health]
+      summary: Record a medication with the family's consent noted
+      parameters:
+        - { name: studentId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [medicine, dose, schedule, startOn, consentNote]
+              properties:
+                medicine: { type: string, minLength: 2, maxLength: 80 }
+                dose: { type: string, maxLength: 60 }
+                schedule: { type: string, minLength: 2, maxLength: 200 }
+                startOn: { type: string, format: date }
+                endOn: { type: string, format: date }
+                consentNote: { type: string, minLength: 5, maxLength: 300 }
+      responses:
+        '201': { description: The medication, content: { application/json: { schema: { $ref: '#/components/schemas/Medication' } } } }
+        '400': { description: invalid_medication, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/medications/{id}/doses:
+    post:
+      tags: [Health]
+      summary: Record a dose as given, refused or missed
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [outcome]
+              properties:
+                outcome: { type: string, enum: [GIVEN, REFUSED, MISSED] }
+                note: { type: string, maxLength: 300 }
+      responses:
+        '201': { description: The medication with its doses, content: { application/json: { schema: { $ref: '#/components/schemas/Medication' } } } }
+        '409': { description: not_due, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/medications/{id}/stop:
+    post:
+      tags: [Health]
+      summary: Stop a medication, once, with a reason
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 5, maxLength: 300 } } }
+      responses:
+        '200': { description: The medication, content: { application/json: { schema: { $ref: '#/components/schemas/Medication' } } } }
+        '409': { description: already_stopped, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
@@ -6968,6 +7032,29 @@ components:
         relation: { type: string }
         phone: { type: string, nullable: true }
         addedBy: { type: string }
+    Medication:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        medicine: { type: string }
+        dose: { type: string }
+        schedule: { type: string }
+        startOn: { type: string, format: date }
+        endOn: { type: string, format: date, nullable: true }
+        consentNote: { type: string }
+        status: { type: string, enum: [ACTIVE, STOPPED] }
+        recordedBy: { type: string }
+        stopReason: { type: string, nullable: true }
+        doses:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              givenAt: { type: string, format: date-time }
+              outcome: { type: string, enum: [GIVEN, REFUSED, MISSED] }
+              note: { type: string, nullable: true }
+              recordedBy: { type: string }
     TripReadiness:
       type: object
       properties:

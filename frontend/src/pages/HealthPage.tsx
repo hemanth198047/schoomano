@@ -11,6 +11,7 @@ import type {
 } from '../api/types';
 import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
+import { Medications } from './Medications';
 import { Screenings } from './Screenings';
 import { Vaccinations } from './Vaccinations';
 import { Button } from '../components/Button';
@@ -338,6 +339,7 @@ function Child({ student }: { student: StudentListItem }) {
       <VisitForm studentId={student.id} onSaved={reload} />
       <Vaccinations studentId={student.id} />
       <Screenings studentId={student.id} />
+      <Medications studentId={student.id} />
       <h4>Infirmary visits</h4>
       {record.data.visits.length === 0 ? (
         <p className="muted">No visits recorded.</p>
