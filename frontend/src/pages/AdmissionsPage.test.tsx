@@ -97,6 +97,52 @@ describe('AdmissionsPage', () => {
     expect(JSON.parse(String(post.init.body))).toMatchObject({ to: 'OFFERED', overrideSeats: false });
   });
 
+  it('schedules a follow-up and records what came of it', async () => {
+    let followUps: unknown[] = [];
+    const fu = {
+      id: 'f1',
+      applicationId: 'a1',
+      childName: 'Aarav Applicant',
+      guardianName: 'Parent Aarav',
+      guardianMobile: '+919845011101',
+      applicationStatus: 'APPLIED',
+      dueOn: '2026-12-10',
+      action: 'Call the family',
+      status: 'OPEN',
+      outcome: null,
+      overdue: true,
+    };
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.endsWith('/admissions/a1/follow-ups') && init.method === 'POST') {
+        followUps = [fu];
+        return { status: 201, body: fu };
+      }
+      if (url.endsWith('/admission-follow-ups/f1/done')) {
+        followUps = [];
+        return { body: { ...fu, status: 'DONE' } };
+      }
+      if (url.includes('/admission-follow-ups')) return { body: followUps };
+      if (url.includes('/admissions')) return { body: { items: [app('APPLIED')], seats } };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    renderWithApp(<AdmissionsPage me={admin} campuses={campuses} selectedCampusId="n" />);
+    await user.type(
+      await screen.findByLabelText("Follow up with Aarav Applicant's family"),
+      'Call the family',
+    );
+    await user.type(screen.getByLabelText('Due on for Aarav Applicant'), '2026-12-10');
+    await user.click(screen.getByRole('button', { name: 'Schedule follow-up for Aarav Applicant' }));
+    const post = calls.find((c) => c.url.endsWith('/admissions/a1/follow-ups'))!;
+    expect(JSON.parse(String(post.init.body))).toEqual({ dueOn: '2026-12-10', action: 'Call the family' });
+    expect(await screen.findByText('Overdue')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('What came of it: Aarav Applicant'), 'Visit booked');
+    await user.click(screen.getByRole('button', { name: 'Mark done: Aarav Applicant' }));
+    expect(calls.some((c) => c.url.endsWith('/admission-follow-ups/f1/done'))).toBe(true);
+    expect(await screen.findByText('Aarav Applicant', { selector: 'strong' })).toBeInTheDocument();
+  });
+
   it('asks for a reason before ending an application, and hides actions from a principal', async () => {
     const calls = stubFetch((url, init) => {
       if (url.includes('/academic-structure')) return { body: structure };

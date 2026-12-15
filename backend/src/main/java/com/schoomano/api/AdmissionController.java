@@ -161,6 +161,88 @@ public class AdmissionController {
         });
     }
 
+    // ---- follow-up tasks -------------------------------------------------------------------------------------
+
+    public record FollowUpCreate(@NotNull LocalDate dueOn, @NotBlank @Size(min = 3, max = 200) String action) { }
+
+    public record FollowUpClose(@NotBlank @Size(min = 3, max = 500) String outcome) { }
+
+    public record FollowUpView(UUID id, UUID applicationId, String childName, String guardianName, String guardianMobile, String applicationStatus,
+                               LocalDate dueOn, String action, String status, String outcome, boolean overdue) { }
+
+    private static final String FOLLOWUP_SQL = """
+        select f.id, f.application_id, trim(a.child_given_name || ' ' || coalesce(a.child_family_name, '')),
+               trim(a.guardian_given_name || ' ' || coalesce(a.guardian_family_name, '')), a.guardian_mobile_e164, a.status,
+               f.due_on, f.action, f.status, f.outcome, f.status = 'OPEN' and f.due_on < (now() at time zone 'Asia/Kolkata')::date
+          from admission_followup f join admission_application a on a.tenant_id = f.tenant_id and a.id = f.application_id
+        """;
+
+    private static FollowUpView followUpRow(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new FollowUpView(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6),
+            rs.getObject(7, LocalDate.class), rs.getString(8), rs.getString(9), rs.getString(10), rs.getBoolean(11));
+    }
+
+    @PostMapping("/admissions/{id}/follow-ups")
+    @ResponseStatus(HttpStatus.CREATED)
+    public FollowUpView addFollowUp(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody FollowUpCreate req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Application a = loadOrNotFound(jdbc, id);
+            requireManage(jdbc, ctx, campusOf(jdbc, ctx, a.yearId()), id);
+            UUID fid;
+            try {
+                fid = jdbc.queryForObject("insert into admission_followup (tenant_id, application_id, due_on, action, created_by) values (?, ?, ?, ?, ?) returning id",
+                    UUID.class, ctx.tenant().value(), id, req.dueOn(), req.action().trim(), ctx.actor().personId());
+            } catch (org.springframework.dao.DataIntegrityViolationException e) {
+                String m = String.valueOf(e.getMostSpecificCause().getMessage());
+                if (m.contains("closed")) {
+                    throw new ApiException(HttpStatus.CONFLICT, "application_closed", "This application is closed.");
+                }
+                throw ApiException.badRequest("invalid_due", "The due date must be today or within the next 180 days.");
+            }
+            audit.write(jdbc, ctx, "admission.followup_added", "admission_application", id.toString(), "SUCCESS", null, Map.of("dueOn", req.dueOn().toString()));
+            return jdbc.query(FOLLOWUP_SQL + " where f.id = ?", (rs, i) -> followUpRow(rs), fid).get(0);
+        });
+    }
+
+    /** Open follow-ups of live applications, the earliest due first; {@code scope=due} keeps those due today or earlier. */
+    @GetMapping("/academic-years/{yearId}/admission-follow-ups")
+    public List<FollowUpView> followUps(RequestContext ctx, @PathVariable UUID yearId, @RequestParam(required = false, defaultValue = "all") String scope) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            AcademicAccess.Year year = access.loadYear(jdbc, ctx, yearId);
+            requireRead(jdbc, ctx, access.campusPath(jdbc, ctx, year.campusId()), null);
+            return jdbc.query(FOLLOWUP_SQL + """
+                 where a.academic_year_id = ? and f.status = 'OPEN' and a.status in ('ENQUIRY','APPLIED','OFFERED','ACCEPTED')
+                   and (? <> 'due' or f.due_on <= (now() at time zone 'Asia/Kolkata')::date)
+                 order by f.due_on, f.created_at limit 200
+                """, (rs, i) -> followUpRow(rs), yearId, scope);
+        });
+    }
+
+    @PostMapping("/admission-follow-ups/{id}/done")
+    public FollowUpView doneFollowUp(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody FollowUpClose req) {
+        return closeFollowUp(ctx, id, "DONE", req.outcome().trim());
+    }
+
+    @PostMapping("/admission-follow-ups/{id}/cancel")
+    public FollowUpView cancelFollowUp(RequestContext ctx, @PathVariable UUID id) {
+        return closeFollowUp(ctx, id, "CANCELLED", null);
+    }
+
+    private FollowUpView closeFollowUp(RequestContext ctx, UUID id, String to, String outcome) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID app = jdbc.query("select application_id from admission_followup where id = ?", (rs, i) -> rs.getObject(1, UUID.class), id)
+                .stream().findFirst().orElseThrow(ApiException::notFound);
+            Application a = loadOrNotFound(jdbc, app);
+            requireManage(jdbc, ctx, campusOf(jdbc, ctx, a.yearId()), app);
+            if (jdbc.update("update admission_followup set status = ?, outcome = ?, closed_by = ?, closed_at = now() where id = ? and status = 'OPEN'",
+                to, outcome, ctx.actor().personId(), id) == 0) {
+                throw new ApiException(HttpStatus.CONFLICT, "already_closed", "This follow-up is already closed.");
+            }
+            audit.write(jdbc, ctx, "admission.followup_" + to.toLowerCase(), "admission_application", app.toString(), "SUCCESS", null, Map.of());
+            return jdbc.query(FOLLOWUP_SQL + " where f.id = ?", (rs, i) -> followUpRow(rs), id).get(0);
+        });
+    }
+
     // ---- moves ----------------------------------------------------------------------------------------------
 
     @PostMapping("/admissions/{id}/transition")

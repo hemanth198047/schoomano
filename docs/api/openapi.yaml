@@ -4537,6 +4537,58 @@ paths:
         '201': { description: Carried }
         '400': { description: invalid_carry, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '409': { description: no_previous_year, exceeds_unused or already_carried, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/admissions/{id}/follow-ups:
+    post:
+      tags: [Admissions]
+      summary: Schedule a follow-up for a live application (ADMISSION_MANAGE)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [dueOn, action]
+              properties:
+                dueOn: { type: string, format: date, description: Today to 180 days ahead }
+                action: { type: string, minLength: 3, maxLength: 200 }
+      responses:
+        '201': { description: The follow-up, content: { application/json: { schema: { $ref: '#/components/schemas/AdmissionFollowUp' } } } }
+        '400': { description: invalid_due, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: application_closed, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/academic-years/{yearId}/admission-follow-ups:
+    get:
+      tags: [Admissions]
+      summary: Open follow-ups of live applications, earliest due first (ADMISSION_READ)
+      parameters:
+        - { name: yearId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: scope, in: query, required: false, schema: { type: string, enum: [all, due], default: all }, description: due keeps those due today or earlier }
+      responses:
+        '200': { description: Follow-ups, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/AdmissionFollowUp' } } } } }
+  /api/v1/admission-follow-ups/{id}/done:
+    post:
+      tags: [Admissions]
+      summary: Close a follow-up as done, with what came of it (ADMISSION_MANAGE)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [outcome], properties: { outcome: { type: string, minLength: 3, maxLength: 500 } } }
+      responses:
+        '200': { description: The follow-up, content: { application/json: { schema: { $ref: '#/components/schemas/AdmissionFollowUp' } } } }
+        '409': { description: already_closed, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/admission-follow-ups/{id}/cancel:
+    post:
+      tags: [Admissions]
+      summary: Cancel a follow-up (ADMISSION_MANAGE)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: The follow-up, content: { application/json: { schema: { $ref: '#/components/schemas/AdmissionFollowUp' } } } }
+        '409': { description: already_closed, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
@@ -7078,6 +7130,20 @@ components:
               outcome: { type: string, enum: [GIVEN, REFUSED, MISSED] }
               note: { type: string, nullable: true }
               recordedBy: { type: string }
+    AdmissionFollowUp:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        applicationId: { type: string, format: uuid }
+        childName: { type: string }
+        guardianName: { type: string }
+        guardianMobile: { type: string }
+        applicationStatus: { type: string }
+        dueOn: { type: string, format: date }
+        action: { type: string }
+        status: { type: string, enum: [OPEN, DONE, CANCELLED] }
+        outcome: { type: string, nullable: true }
+        overdue: { type: boolean }
     TripReadiness:
       type: object
       properties:

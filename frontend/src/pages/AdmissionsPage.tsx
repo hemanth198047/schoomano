@@ -15,6 +15,7 @@ import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
+import { AddFollowUp, FollowUps } from './AdmissionFollowUps';
 
 /** The server enforces ADMISSION_MANAGE regardless; this only decides whether to show the buttons. */
 export const canManageAdmissions = (me: Me) =>
@@ -116,6 +117,7 @@ export function AdmissionsPage({
 }
 
 function Funnel({ me, structure, yearId }: { me: Me; structure: AcademicStructure; yearId: string }) {
+  const [followKey, setFollowKey] = useState(0);
   const [filter, setFilter] = useState('');
   const [listing, reload] = useApiResource<AdmissionListing>(
     `/api/v1/academic-years/${yearId}/admissions${filter ? `?status=${filter}` : ''}`,
@@ -159,6 +161,7 @@ function Funnel({ me, structure, yearId }: { me: Me; structure: AcademicStructur
         </section>
       )}
       {canManageAdmissions(me) && <NewEnquiry yearId={yearId} grades={grades} onCreated={reload} />}
+      <FollowUps key={followKey} yearId={yearId} canManage={canManageAdmissions(me)} />
       <section aria-labelledby="apps-h">
         <h2 id="apps-h">Applications</h2>
         <div className="form form--inline">
@@ -182,7 +185,14 @@ function Funnel({ me, structure, yearId }: { me: Me; structure: AcademicStructur
         ) : (
           <ul className="plain-list">
             {items.map((a) => (
-              <Row key={a.id} me={me} item={a} grades={grades} onChanged={reload} />
+              <Row
+                key={a.id}
+                me={me}
+                item={a}
+                grades={grades}
+                onChanged={reload}
+                onFollowUp={() => setFollowKey((k) => k + 1)}
+              />
             ))}
           </ul>
         )}
@@ -296,6 +306,7 @@ function Row({
   item,
   grades,
   onChanged,
+  onFollowUp,
 }: {
   me: Me;
   item: AdmissionItem;
@@ -304,6 +315,7 @@ function Row({
     sections: { id: string; code: string; capacity: number | null; students: number }[];
   }[];
   onChanged: () => void;
+  onFollowUp: () => void;
 }) {
   const session = useApiSession();
   const [reason, setReason] = useState('');
@@ -394,6 +406,9 @@ function Row({
             </Button>
           ))}
         </p>
+      )}
+      {manage && ['ENQUIRY', 'APPLIED', 'OFFERED', 'ACCEPTED'].includes(item.status) && (
+        <AddFollowUp applicationId={item.id} childName={item.childName} onAdded={onFollowUp} />
       )}
       {(ending !== null || override) && (
         <>

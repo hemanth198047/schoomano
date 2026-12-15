@@ -1472,3 +1472,17 @@ export interface AuthorisedCollector {
   phone: string | null;
   addedBy: string;
 }
+
+export interface AdmissionFollowUp {
+  id: string;
+  applicationId: string;
+  childName: string;
+  guardianName: string;
+  guardianMobile: string;
+  applicationStatus: string;
+  dueOn: string;
+  action: string;
+  status: 'OPEN' | 'DONE' | 'CANCELLED';
+  outcome: string | null;
+  overdue: boolean;
+}
