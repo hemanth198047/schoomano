@@ -156,7 +156,7 @@ public class VisitorController {
               from gate_pass p join person s on s.tenant_id = p.tenant_id and s.id = p.student_person_id
               join person i on i.tenant_id = p.tenant_id and i.id = p.issued_by
               left join person r on r.tenant_id = p.tenant_id and r.id = p.released_by
-             where """ + where + " order by p.valid_on, p.issued_at",
+             where """ + " " + where + " order by p.valid_on, p.issued_at",
             (rs, n) -> new PassView(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getObject(4, LocalDate.class), rs.getString(5),
                 rs.getString(6), rs.getString(7), rs.getString(8), rs.getString(9), rs.getString(10), rs.getObject(11, OffsetDateTime.class),
                 rs.getString(12) == null || rs.getString(12).isEmpty() ? null : rs.getString(12)), args);

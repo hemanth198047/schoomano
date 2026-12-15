@@ -16,6 +16,7 @@ import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { Achievements, EditActivity } from './ActivityExtras';
+import { Houses } from './Houses';
 
 const has = (me: Me, ...keys: string[]) => me.roles.some((r) => keys.includes(r.roleKey));
 export const canManageActivities = (me: Me) => has(me, 'campus_admin', 'group_admin');
@@ -80,7 +81,7 @@ export function ActivitiesPage({
             <EmptyState title="No academic year yet" />
           )}
           {structure.status === 'ready' && structure.data.year && (
-            <Body key={structure.data.year.id} me={me} yearId={structure.data.year.id} />
+            <Body key={structure.data.year.id} me={me} campusId={campusId!} yearId={structure.data.year.id} />
           )}
         </>
       )}
@@ -88,7 +89,7 @@ export function ActivitiesPage({
   );
 }
 
-function Body({ me, yearId }: { me: Me; yearId: string }) {
+function Body({ me, campusId, yearId }: { me: Me; campusId: string; yearId: string }) {
   const [activities, reload] = useApiResource<Activity[]>(`/api/v1/academic-years/${yearId}/activities`);
   const [openId, setOpenId] = useState<string | null>(null);
   return (
@@ -123,6 +124,7 @@ function Body({ me, yearId }: { me: Me; yearId: string }) {
           ))}
       </section>
       {canManageActivities(me) && <CreateForm yearId={yearId} onSaved={reload} />}
+      <Houses campusId={campusId} yearId={yearId} canManage={canManageActivities(me)} />
     </>
   );
 }

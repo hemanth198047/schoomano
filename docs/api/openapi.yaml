@@ -4229,6 +4229,95 @@ paths:
       responses:
         '200': { description: The pass, content: { application/json: { schema: { $ref: '#/components/schemas/GatePass' } } } }
         '409': { description: pass_closed, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/campuses/{campusId}/houses:
+    get:
+      tags: [Activities]
+      summary: Houses of a campus with member counts (ACTIVITY_READ)
+      parameters:
+        - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Houses, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/HouseView' } } } } }
+    post:
+      tags: [Activities]
+      summary: Add a house (ACTIVITY_MANAGE)
+      parameters:
+        - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 40 }
+                colour: { type: string, pattern: '^#[0-9A-Fa-f]{6}$' }
+      responses:
+        '201': { description: The house, content: { application/json: { schema: { $ref: '#/components/schemas/HouseView' } } } }
+        '409': { description: duplicate_house, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/houses/{id}/retire:
+    post:
+      tags: [Activities]
+      summary: Retire a house (ACTIVITY_MANAGE)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: The house, content: { application/json: { schema: { $ref: '#/components/schemas/HouseView' } } } }
+        '409': { description: already_retired, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/houses/{id}/members:
+    put:
+      tags: [Activities]
+      summary: Put a child in this house, or move them here (ACTIVITY_MANAGE)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [studentId], properties: { studentId: { type: string, format: uuid } } }
+      responses:
+        '200': { description: Assigned }
+        '400': { description: invalid_member, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: house_retired, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/campuses/{campusId}/house-points:
+    get:
+      tags: [Activities]
+      summary: The latest 50 awards for a year (ACTIVITY_READ)
+      parameters:
+        - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: yearId, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Awards, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/HousePoint' } } } } }
+    post:
+      tags: [Activities]
+      summary: Award or take away points for a child's house (ACTIVITY_ATTENDANCE)
+      parameters:
+        - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [academicYearId, studentId, points, reason]
+              properties:
+                academicYearId: { type: string, format: uuid }
+                studentId: { type: string, format: uuid }
+                points: { type: integer, minimum: -100, maximum: 100, description: Not zero }
+                reason: { type: string, minLength: 3, maxLength: 200 }
+      responses:
+        '201': { description: Recorded }
+        '400': { description: no_house or invalid_points, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: house_retired, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/campuses/{campusId}/house-standings:
+    get:
+      tags: [Activities]
+      summary: The table for a year, highest first, ties share a rank (ACTIVITY_READ)
+      parameters:
+        - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: yearId, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Standings, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/HouseStanding' } } } } }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
@@ -6680,6 +6769,34 @@ components:
         issuedBy: { type: string }
         releasedAt: { type: string, format: date-time, nullable: true }
         releasedBy: { type: string, nullable: true }
+    HouseView:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        colour: { type: string, nullable: true }
+        status: { type: string, enum: [ACTIVE, RETIRED] }
+        members: { type: integer }
+    HouseStanding:
+      type: object
+      properties:
+        houseId: { type: string, format: uuid }
+        name: { type: string }
+        colour: { type: string, nullable: true }
+        points: { type: integer }
+        rank: { type: integer }
+    HousePoint:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        houseId: { type: string, format: uuid }
+        house: { type: string }
+        studentId: { type: string, format: uuid, nullable: true }
+        student: { type: string, nullable: true }
+        points: { type: integer }
+        reason: { type: string }
+        awardedBy: { type: string }
+        awardedAt: { type: string, format: date-time }
     TripReadiness:
       type: object
       properties:

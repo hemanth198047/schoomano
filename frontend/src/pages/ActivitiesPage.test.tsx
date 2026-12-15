@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { Campus, Me } from '../api/types';
@@ -46,6 +46,58 @@ describe('ActivitiesPage', () => {
     expect(canManageActivities(person('teacher'))).toBe(false);
     expect(canTakeActivityAttendance(person('teacher'))).toBe(true);
     expect(canSeeActivities(person('transport_attendant'))).toBe(false);
+  });
+
+  it('shows the house table and lets staff award points', async () => {
+    let standings = [
+      { houseId: 'h1', name: 'Ruby', colour: null, points: 4, rank: 1 },
+      { houseId: 'h2', name: 'Sapphire', colour: null, points: 0, rank: 2 },
+    ];
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/house-standings')) return { body: standings };
+      if (url.includes('/house-points') && init.method === 'POST') {
+        standings = [{ ...standings[0]!, points: 9 }, standings[1]!];
+        return { status: 201, body: { id: 'x' } };
+      }
+      if (url.includes('/house-points')) return { body: [] };
+      if (url.endsWith('/houses')) return { body: [] };
+      if (url.includes('/students?')) {
+        return {
+          body: {
+            students: [
+              { id: 's1', displayName: 'Anaya Rao', status: 'ENROLLED', guardians: 1, schoolRef: 'A1' },
+            ],
+          },
+        };
+      }
+      if (url.endsWith('/activities')) return { body: [] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    const { container } = renderWithApp(
+      <ActivitiesPage me={person('teacher')} campuses={campuses} selectedCampusId="n" />,
+    );
+    const table = await screen.findByRole('list', { name: 'House table' });
+    expect(table).toHaveTextContent('Ruby');
+    expect(table).toHaveTextContent('4 points');
+    expect(await axeViolations(container)).toEqual([]);
+    const form = screen.getByRole('form', { name: 'Award house points' });
+    await user.type(within(form).getByLabelText('Find a child for points'), 'Anaya');
+    await user.click(within(form).getByRole('button', { name: 'Search for child' }));
+    await user.click(await within(form).findByRole('button', { name: 'Choose Anaya Rao' }));
+    expect(within(form).queryByRole('button', { name: /Put in/ })).not.toBeInTheDocument();
+    await user.type(within(form).getByLabelText('Points (negative takes away)'), '5');
+    await user.type(within(form).getByLabelText('Reason for the points'), 'Quiz win');
+    await user.click(within(form).getByRole('button', { name: 'Record points' }));
+    const post = calls.find((c) => c.url.includes('/house-points') && c.init.method === 'POST')!;
+    expect(JSON.parse(String(post.init.body))).toEqual({
+      academicYearId: 'y1',
+      studentId: 's1',
+      points: 5,
+      reason: 'Quiz win',
+    });
+    expect(await screen.findByText('9 points')).toBeInTheDocument();
   });
 
   it('lets the campus office add an activity', async () => {

@@ -1417,3 +1417,31 @@ export interface OverdueInvoice {
   dueOn: string;
   outstandingPaise: number;
 }
+
+export interface HouseView {
+  id: string;
+  name: string;
+  colour: string | null;
+  status: 'ACTIVE' | 'RETIRED';
+  members: number;
+}
+
+export interface HouseStanding {
+  houseId: string;
+  name: string;
+  colour: string | null;
+  points: number;
+  rank: number;
+}
+
+export interface HousePoint {
+  id: string;
+  houseId: string;
+  house: string;
+  studentId: string | null;
+  student: string | null;
+  points: number;
+  reason: string;
+  awardedBy: string;
+  awardedAt: string;
+}
