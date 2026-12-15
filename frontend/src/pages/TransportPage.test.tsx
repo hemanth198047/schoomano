@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { Campus, Me } from '../api/types';
@@ -47,6 +47,79 @@ describe('TransportPage', () => {
     expect(canSeeTransport(person('teacher'))).toBe(false);
   });
 
+  it('lets an attendant report an incident and the office close it and tell guardians', async () => {
+    let incidents: unknown[] = [];
+    const incident = {
+      id: 'i1',
+      routeId: 'r1',
+      route: 'North 1',
+      kind: 'BREAKDOWN',
+      severity: 'MAJOR',
+      description: 'The bus broke down near the lake gate',
+      occurredAt: '2026-12-15T02:00:00Z',
+      reportedBy: 'Attendant',
+      status: 'OPEN',
+      resolution: null,
+      resolvedBy: null,
+      resolvedAt: null,
+      notifiedAt: null,
+      notifiedCount: null,
+    };
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.endsWith('/routes')) return { body: [route] };
+      if (url.endsWith('/vehicles')) return { body: [] };
+      if (url.endsWith('/routes/r1/incidents') && init.method === 'POST') {
+        incidents = [incident];
+        return { status: 201, body: incident };
+      }
+      if (url.endsWith('/incidents/i1/notify')) {
+        incidents = [{ ...incident, notifiedAt: '2026-12-15T02:05:00Z', notifiedCount: 3 }];
+        return { body: incidents[0] };
+      }
+      if (url.endsWith('/incidents/i1/close')) {
+        incidents = [
+          {
+            ...(incidents[0] as object),
+            status: 'RESOLVED',
+            resolution: 'Replacement bus sent',
+            resolvedBy: 'Office',
+          },
+        ];
+        return { body: incidents[0] };
+      }
+      if (url.endsWith('/incidents')) return { body: incidents };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    const { container } = renderWithApp(
+      <TransportPage me={person('campus_admin')} campuses={campuses} selectedCampusId="n" />,
+    );
+    expect(await screen.findByText('No incidents recorded')).toBeInTheDocument();
+    expect(await axeViolations(container)).toEqual([]);
+    const form = screen.getByRole('form', { name: 'Report an incident' });
+    await user.selectOptions(within(form).getByLabelText('What kind'), 'BREAKDOWN');
+    await user.selectOptions(within(form).getByLabelText('How serious'), 'MAJOR');
+    await user.type(within(form).getByLabelText('What happened'), 'The bus broke down near the lake gate');
+    await user.click(within(form).getByRole('button', { name: 'Record incident' }));
+    const post = calls.find((c) => c.url.endsWith('/routes/r1/incidents'))!;
+    expect(JSON.parse(String(post.init.body))).toEqual({
+      kind: 'BREAKDOWN',
+      severity: 'MAJOR',
+      description: 'The bus broke down near the lake gate',
+    });
+    await user.click(
+      await screen.findByRole('button', { name: 'Tell guardians about breakdown on North 1' }),
+    );
+    expect(await screen.findByText('Guardians told (3 notices).')).toBeInTheDocument();
+    await user.type(
+      screen.getByLabelText('What was done about breakdown on North 1'),
+      'Replacement bus sent',
+    );
+    await user.click(screen.getByRole('button', { name: 'Close breakdown on North 1' }));
+    expect(await screen.findByText(/Closed by Office: Replacement bus sent/)).toBeInTheDocument();
+  });
+
   it('shows the campus office routes and lets it add a route', async () => {
     const calls = stubFetch((url, init) => {
       if (url.includes('/academic-structure')) return { body: structure };
@@ -60,7 +133,7 @@ describe('TransportPage', () => {
     const { container } = renderWithApp(
       <TransportPage me={person('campus_admin')} campuses={campuses} selectedCampusId="n" />,
     );
-    expect(await screen.findByText('North 1')).toBeInTheDocument();
+    expect(await screen.findByText('North 1', { selector: 'strong' })).toBeInTheDocument();
     expect(screen.getByText(/07:10 Lake Gate/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /roster/ })).not.toBeInTheDocument();
     expect(await axeViolations(container)).toEqual([]);
@@ -84,6 +157,7 @@ describe('TransportPage', () => {
             detail: 'This vehicle is on a running route. Move the route to another vehicle first.',
           },
         };
+      if (url.endsWith('/incidents')) return { body: [] };
       if (init.method === 'PUT' || init.method === 'DELETE' || url.endsWith('/move')) return { body: route };
       if (url.endsWith('/routes')) return { body: [route] };
       if (url.endsWith('/vehicles'))
@@ -94,7 +168,7 @@ describe('TransportPage', () => {
     const { container } = renderWithApp(
       <TransportPage me={person('campus_admin')} campuses={campuses} selectedCampusId="n" />,
     );
-    expect(await screen.findByText('North 1')).toBeInTheDocument();
+    expect(await screen.findByText('North 1', { selector: 'strong' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Move Lake Gate up' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Move Market Corner down' })).toBeDisabled();
     expect(await axeViolations(container)).toEqual([]);

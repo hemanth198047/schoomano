@@ -1445,3 +1445,20 @@ export interface HousePoint {
   awardedBy: string;
   awardedAt: string;
 }
+
+export interface TransportIncident {
+  id: string;
+  routeId: string;
+  route: string;
+  kind: 'DELAY' | 'BREAKDOWN' | 'ACCIDENT' | 'BEHAVIOUR' | 'OTHER';
+  severity: 'MINOR' | 'MAJOR';
+  description: string;
+  occurredAt: string;
+  reportedBy: string;
+  status: 'OPEN' | 'RESOLVED';
+  resolution: string | null;
+  resolvedBy: string | null;
+  resolvedAt: string | null;
+  notifiedAt: string | null;
+  notifiedCount: number | null;
+}

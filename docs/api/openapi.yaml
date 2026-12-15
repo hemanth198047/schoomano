@@ -4318,6 +4318,59 @@ paths:
         - { name: yearId, in: query, required: true, schema: { type: string, format: uuid } }
       responses:
         '200': { description: Standings, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/HouseStanding' } } } } }
+  /api/v1/routes/{routeId}/incidents:
+    post:
+      tags: [Transport]
+      summary: Record an incident on a route (BOARDING_RECORD)
+      parameters:
+        - { name: routeId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, severity, description]
+              properties:
+                kind: { type: string, enum: [DELAY, BREAKDOWN, ACCIDENT, BEHAVIOUR, OTHER] }
+                severity: { type: string, enum: [MINOR, MAJOR] }
+                description: { type: string, minLength: 5, maxLength: 500 }
+                occurredAt: { type: string, format: date-time, description: Now when omitted; not in the future }
+      responses:
+        '201': { description: The incident, content: { application/json: { schema: { $ref: '#/components/schemas/TransportIncident' } } } }
+        '400': { description: invalid_time, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/campuses/{campusId}/incidents:
+    get:
+      tags: [Transport]
+      summary: The latest 100 incidents, optionally by status (TRANSPORT_READ)
+      parameters:
+        - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [OPEN, RESOLVED] } }
+      responses:
+        '200': { description: Incidents, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/TransportIncident' } } } } }
+  /api/v1/incidents/{id}/close:
+    post:
+      tags: [Transport]
+      summary: Close an incident with what was done (TRANSPORT_MANAGE)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [resolution], properties: { resolution: { type: string, minLength: 5, maxLength: 500 } } }
+      responses:
+        '200': { description: The incident, content: { application/json: { schema: { $ref: '#/components/schemas/TransportIncident' } } } }
+        '409': { description: already_closed, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/incidents/{id}/notify:
+    post:
+      tags: [Transport]
+      summary: Tell the guardians of the children on the route, once; not for behaviour incidents (TRANSPORT_MANAGE)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: The incident, content: { application/json: { schema: { $ref: '#/components/schemas/TransportIncident' } } } }
+        '409': { description: already_notified or not_sendable, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
@@ -6797,6 +6850,23 @@ components:
         reason: { type: string }
         awardedBy: { type: string }
         awardedAt: { type: string, format: date-time }
+    TransportIncident:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        routeId: { type: string, format: uuid }
+        route: { type: string }
+        kind: { type: string, enum: [DELAY, BREAKDOWN, ACCIDENT, BEHAVIOUR, OTHER] }
+        severity: { type: string, enum: [MINOR, MAJOR] }
+        description: { type: string }
+        occurredAt: { type: string, format: date-time }
+        reportedBy: { type: string }
+        status: { type: string, enum: [OPEN, RESOLVED] }
+        resolution: { type: string, nullable: true }
+        resolvedBy: { type: string, nullable: true }
+        resolvedAt: { type: string, format: date-time, nullable: true }
+        notifiedAt: { type: string, format: date-time, nullable: true }
+        notifiedCount: { type: integer, nullable: true }
     TripReadiness:
       type: object
       properties:

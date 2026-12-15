@@ -10,6 +10,7 @@ import type {
   Vehicle,
 } from '../api/types';
 import { useApiSession } from '../app/session';
+import { TransportIncidents } from './TransportIncidents';
 import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
 import { Field } from '../components/Field';
@@ -142,6 +143,14 @@ function Body({ me, campusId, yearId }: { me: Me; campusId: string; yearId: stri
             </ul>
           ))}
       </section>
+      {routes.status === 'ready' && (
+        <TransportIncidents
+          campusId={campusId}
+          routes={routes.data}
+          canLook={canManageTransport(me)}
+          canClose={canManageTransport(me)}
+        />
+      )}
       {canManageTransport(me) && (
         <>
           {vehicles.status === 'ready' && <VehicleList vehicles={vehicles.data} onSaved={refresh} />}
