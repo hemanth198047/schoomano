@@ -1,6 +1,16 @@
 import { useState } from 'react';
 import { ApiError, apiRequest } from '../api/client';
-import type { Campus, ExpectedVisit, IdKind, Me, Visit, VisitHost } from '../api/types';
+import type {
+  AcademicStructure,
+  Campus,
+  ExpectedVisit,
+  GatePass,
+  IdKind,
+  Me,
+  StudentListItem,
+  Visit,
+  VisitHost,
+} from '../api/types';
 import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
@@ -121,6 +131,7 @@ function Body({ me, campusId }: { me: Me; campusId: string }) {
         </section>
       )}
       {canRecordVisitors(me) && <CheckIn campusId={campusId} onSaved={refresh} />}
+      {canSeeVisitors(me) && <GatePasses me={me} campusId={campusId} />}
       {canExpectVisitors(me) && (
         <Announce campusId={campusId} mine={mine.status === 'ready' ? mine.data : []} onChanged={refresh} />
       )}
@@ -382,6 +393,176 @@ function CheckIn({ campusId, onSaved }: { campusId: string; onSaved: () => void 
           Check in
         </Button>
       </div>
+    </section>
+  );
+}
+
+function GatePasses({ me, campusId }: { me: Me; campusId: string }) {
+  const session = useApiSession();
+  const [passes, reload] = useApiResource<GatePass[]>(
+    canSeeVisitorLog(me) ? `/api/v1/campuses/${campusId}/gate-passes` : null,
+  );
+  const [structure] = useApiResource<AcademicStructure>(
+    canExpectVisitors(me) ? `/api/v1/campuses/${campusId}/academic-structure` : null,
+  );
+  const yearId = structure.status === 'ready' ? structure.data.year?.id : undefined;
+  const [query, setQuery] = useState('');
+  const [submitted, setSubmitted] = useState('');
+  const [found] = useApiResource<{ students: StudentListItem[] }>(
+    yearId && submitted
+      ? `/api/v1/academic-years/${yearId}/students?limit=8&q=${encodeURIComponent(submitted)}`
+      : null,
+  );
+  const [student, setStudent] = useState<StudentListItem | null>(null);
+  const [reason, setReason] = useState('');
+  const [name, setName] = useState('');
+  const [relation, setRelation] = useState('');
+  const [phone, setPhone] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  async function act(path: string, body: unknown) {
+    setError(null);
+    try {
+      await apiRequest(session, path, { method: 'POST', body });
+      reload();
+      return true;
+    } catch (e) {
+      setError(e instanceof ApiError ? e.detail : 'Something went wrong. Try again.');
+      return false;
+    }
+  }
+
+  async function issue() {
+    if (!student) return;
+    const ok = await act(`/api/v1/campuses/${campusId}/gate-passes`, {
+      studentId: student.id,
+      reason: reason.trim(),
+      collectorName: name.trim(),
+      collectorRelation: relation.trim(),
+      collectorPhone: phone.trim() || null,
+    });
+    if (ok) {
+      setStudent(null);
+      setReason('');
+      setName('');
+      setRelation('');
+      setPhone('');
+      setQuery('');
+      setSubmitted('');
+    }
+  }
+
+  return (
+    <section aria-labelledby="pass-h">
+      <h2 id="pass-h">Gate passes today</h2>
+      {error && (
+        <p className="notice" role="alert">
+          {error}
+        </p>
+      )}
+      {passes.status === 'ready' &&
+        (passes.data.length === 0 ? (
+          <p className="muted">No passes for today.</p>
+        ) : (
+          <ul className="plain-list">
+            {passes.data.map((p) => (
+              <li key={p.id}>
+                {p.student} leaves with {p.collectorName} ({p.collectorRelation}): {p.reason}.{' '}
+                {p.status === 'RELEASED' ? (
+                  <span>Left at {p.releasedAt ? formatDateTime(p.releasedAt) : ''}</span>
+                ) : p.status === 'CANCELLED' ? (
+                  <span className="muted">Cancelled</span>
+                ) : (
+                  <>
+                    {canRecordVisitors(me) && (
+                      <Button
+                        variant="quiet"
+                        onClick={() => void act(`/api/v1/gate-passes/${p.id}/release`, {})}
+                      >
+                        {`Let ${p.student} go`}
+                      </Button>
+                    )}
+                    {canExpectVisitors(me) && (
+                      <Button
+                        variant="quiet"
+                        onClick={() => void act(`/api/v1/gate-passes/${p.id}/cancel`, {})}
+                      >
+                        {`Cancel pass for ${p.student}`}
+                      </Button>
+                    )}
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        ))}
+      {canExpectVisitors(me) && (
+        <form
+          className="form"
+          aria-label="Issue a gate pass"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void issue();
+          }}
+        >
+          {student ? (
+            <p>
+              Pass for {student.displayName}{' '}
+              <Button variant="quiet" onClick={() => setStudent(null)}>
+                Choose another child
+              </Button>
+            </p>
+          ) : (
+            <>
+              <div className="form form--inline">
+                <Field label="Find the child">
+                  {(p) => <input {...p} value={query} onChange={(e) => setQuery(e.target.value)} />}
+                </Field>
+                <Button disabled={query.trim().length < 2} onClick={() => setSubmitted(query.trim())}>
+                  Search children
+                </Button>
+              </div>
+              {found.status === 'ready' && (
+                <ul className="plain-list">
+                  {found.data.students.map((s) => (
+                    <li key={s.id}>
+                      {s.displayName}{' '}
+                      <Button variant="quiet" onClick={() => setStudent(s)}>
+                        {`Choose ${s.displayName}`}
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+          <Field label="Reason for leaving" required>
+            {(p) => (
+              <input {...p} value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} />
+            )}
+          </Field>
+          <Field label="Who is collecting" required>
+            {(p) => <input {...p} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />}
+          </Field>
+          <Field label="Relation to the child" required>
+            {(p) => (
+              <input {...p} value={relation} maxLength={40} onChange={(e) => setRelation(e.target.value)} />
+            )}
+          </Field>
+          <Field label="Collector's phone">
+            {(p) => <input {...p} value={phone} maxLength={20} onChange={(e) => setPhone(e.target.value)} />}
+          </Field>
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={
+              !student || reason.trim().length < 3 || name.trim().length < 2 || relation.trim().length < 2
+            }
+          >
+            Issue pass
+          </Button>
+        </form>
+      )}
     </section>
   );
 }

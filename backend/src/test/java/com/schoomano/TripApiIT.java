@@ -54,7 +54,7 @@ class TripApiIT extends ApiITSupport {
                      ('%1$s', '13000000-0000-4000-8000-000000000f02', '%2$s', 'ZZ-TP-F02', 'Teacher', 'FULL_TIME', '2020-01-01') on conflict do nothing
             """.formatted(TENANT, CAMPUS));
         java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
-        String body = "{\"name\":\"ZZ Safety walk\",\"destination\":\"Lalbagh\",\"tripDate\":\"" + today.plusDays(9) + "\",\"costPaise\":0,\"consentDeadline\":\"" + today.plusDays(8) + "\"}";
+        String body = "{\"name\":\"ZZ Safety walk\",\"destination\":\"Lalbagh\",\"tripDate\":\"" + today + "\",\"costPaise\":0,\"consentDeadline\":\"" + today + "\"}";
         String trip = JsonPath.read(create("/api/v1/academic-years/" + YEAR + "/trips", "dev-tp-f01", body), "$.id");
         String base = "/api/v1/trips/" + trip;
         mvc.perform(json(post(base + "/participants"), "dev-tp-f01", "{\"studentIds\":[\"" + ANAYA + "\"]}")).andExpect(status().isOk());

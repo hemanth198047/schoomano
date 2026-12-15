@@ -4178,6 +4178,57 @@ paths:
         '201': { description: Planned, content: { application/json: { schema: { $ref: '#/components/schemas/Trip' } } } }
         '400': { description: deadline_after_trip, trip_in_past or invalid fields, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/campuses/{campusId}/gate-passes:
+    get:
+      tags: [Visitors]
+      summary: Gate passes for a day, default today (VISITOR_READ)
+      parameters:
+        - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: on, in: query, required: false, schema: { type: string, format: date } }
+      responses:
+        '200': { description: Passes, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/GatePass' } } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [Visitors]
+      summary: Issue a pass for a child to leave with a named adult (VISITOR_EXPECT)
+      parameters:
+        - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [studentId, reason, collectorName, collectorRelation]
+              properties:
+                studentId: { type: string, format: uuid }
+                validOn: { type: string, format: date, description: Today when omitted; up to a week ahead }
+                reason: { type: string, minLength: 3, maxLength: 200 }
+                collectorName: { type: string, minLength: 2, maxLength: 80 }
+                collectorRelation: { type: string, minLength: 2, maxLength: 40 }
+                collectorPhone: { type: string, nullable: true }
+      responses:
+        '201': { description: The pass, content: { application/json: { schema: { $ref: '#/components/schemas/GatePass' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '409': { description: pass_open, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/gate-passes/{id}/release:
+    post:
+      tags: [Visitors]
+      summary: Let the child go against an open pass, on its day; tells the guardians (VISITOR_RECORD)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: The pass, content: { application/json: { schema: { $ref: '#/components/schemas/GatePass' } } } }
+        '409': { description: pass_closed or wrong_day, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/gate-passes/{id}/cancel:
+    post:
+      tags: [Visitors]
+      summary: Cancel an open pass (VISITOR_EXPECT)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: The pass, content: { application/json: { schema: { $ref: '#/components/schemas/GatePass' } } } }
+        '409': { description: pass_closed, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
@@ -6614,6 +6665,21 @@ components:
               reason: { type: string }
               by: { type: string }
               at: { type: string, format: date-time }
+    GatePass:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        studentId: { type: string, format: uuid }
+        student: { type: string }
+        validOn: { type: string, format: date }
+        reason: { type: string }
+        collectorName: { type: string }
+        collectorRelation: { type: string }
+        collectorPhone: { type: string, nullable: true }
+        status: { type: string, enum: [ISSUED, RELEASED, CANCELLED] }
+        issuedBy: { type: string }
+        releasedAt: { type: string, format: date-time, nullable: true }
+        releasedBy: { type: string, nullable: true }
     TripReadiness:
       type: object
       properties:

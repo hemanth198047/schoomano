@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { Campus, Me } from '../api/types';
@@ -87,6 +87,72 @@ describe('VisitorsPage', () => {
     expect(screen.getByText(/ID seen: Aadhaar/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Check out Asha Rao' }));
     expect(calls.some((c) => c.url.endsWith('/visits/v1/checkout'))).toBe(true);
+  });
+
+  it('issues a gate pass and lets the gate release the child', async () => {
+    let passes: unknown[] = [];
+    const pass = {
+      id: 'g1',
+      studentId: 's1',
+      student: 'Anaya Rao',
+      validOn: '2026-12-15',
+      reason: 'Dentist',
+      collectorName: 'Meera Rao',
+      collectorRelation: 'Mother',
+      collectorPhone: null,
+      status: 'ISSUED',
+      issuedBy: 'Office',
+      releasedAt: null,
+      releasedBy: null,
+    };
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: { year: { id: 'y1' } } };
+      if (url.includes('/students?'))
+        return {
+          body: {
+            students: [
+              { id: 's1', displayName: 'Anaya Rao', status: 'ENROLLED', guardians: 1, schoolRef: 'A1' },
+            ],
+          },
+        };
+      if (url.endsWith('/gate-passes') && init.method === 'POST') {
+        passes = [pass];
+        return { status: 201, body: pass };
+      }
+      if (url.endsWith('/gate-passes/g1/release')) {
+        passes = [{ ...pass, status: 'RELEASED', releasedAt: '2026-12-15T06:00:00Z', releasedBy: 'Gate' }];
+        return { body: passes[0] };
+      }
+      if (url.endsWith('/gate-passes')) return { body: passes };
+      if (url.includes('/visits') || url.includes('/expected-visitors') || url.includes('/visit-hosts'))
+        return { body: [] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    const { container } = renderWithApp(
+      <VisitorsPage me={person('campus_admin')} campuses={campuses} selectedCampusId="n" />,
+    );
+    expect(await screen.findByText('No passes for today.')).toBeInTheDocument();
+    expect(await axeViolations(container)).toEqual([]);
+    const form = screen.getByRole('form', { name: 'Issue a gate pass' });
+    expect(within(form).getByRole('button', { name: 'Issue pass' })).toBeDisabled();
+    await user.type(within(form).getByLabelText('Find the child'), 'Anaya');
+    await user.click(within(form).getByRole('button', { name: 'Search children' }));
+    await user.click(await within(form).findByRole('button', { name: 'Choose Anaya Rao' }));
+    await user.type(within(form).getByLabelText(/^Reason for leaving/), 'Dentist');
+    await user.type(within(form).getByLabelText(/^Who is collecting/), 'Meera Rao');
+    await user.type(within(form).getByLabelText(/^Relation to the child/), 'Mother');
+    await user.click(within(form).getByRole('button', { name: 'Issue pass' }));
+    const post = calls.find((c) => c.url.endsWith('/gate-passes') && c.init.method === 'POST')!;
+    expect(JSON.parse(String(post.init.body))).toEqual({
+      studentId: 's1',
+      reason: 'Dentist',
+      collectorName: 'Meera Rao',
+      collectorRelation: 'Mother',
+      collectorPhone: null,
+    });
+    await user.click(await screen.findByRole('button', { name: 'Let Anaya Rao go' }));
+    expect(await screen.findByText(/Left at/)).toBeInTheDocument();
   });
 
   it('lets the principal look but not record', async () => {

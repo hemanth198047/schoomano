@@ -1125,6 +1125,21 @@ export interface TripDaySheet {
   }[];
 }
 
+export interface GatePass {
+  id: string;
+  studentId: string;
+  student: string;
+  validOn: string;
+  reason: string;
+  collectorName: string;
+  collectorRelation: string;
+  collectorPhone: string | null;
+  status: 'ISSUED' | 'RELEASED' | 'CANCELLED';
+  issuedBy: string;
+  releasedAt: string | null;
+  releasedBy: string | null;
+}
+
 export interface FacilityRoom {
   id: string;
   code: string;

@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -66,6 +67,100 @@ public class VisitorController {
     public record Arrival(@Pattern(regexp = "^[0-9+ -]{6,20}$") String phone, @Pattern(regexp = "^[A-Za-z0-9-]{1,12}$") String badgeNo) { }
 
     public record ExpectedView(UUID id, String visitorName, String organisation, String purpose, LocalDate expectedOn, String host, String status) { }
+
+    public record PassCreate(@NotNull UUID studentId, LocalDate validOn, @NotBlank @Size(min = 3, max = 200) String reason,
+                             @NotBlank @Size(min = 2, max = 80) String collectorName, @NotBlank @Size(min = 2, max = 40) String collectorRelation,
+                             @Pattern(regexp = "^[0-9+ -]{6,20}$") String collectorPhone) { }
+
+    public record PassView(UUID id, UUID studentId, String student, LocalDate validOn, String reason, String collectorName,
+                           String collectorRelation, String collectorPhone, String status, String issuedBy, OffsetDateTime releasedAt,
+                           String releasedBy) { }
+
+    /** The office lets a child leave during the day with a named adult. */
+    @PostMapping("/campuses/{campusId}/gate-passes")
+    @ResponseStatus(HttpStatus.CREATED)
+    public PassView issuePass(RequestContext ctx, @PathVariable UUID campusId, @Valid @RequestBody PassCreate req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            require(jdbc, ctx, Permission.VISITOR_EXPECT, campusId);
+            LocalDate day = req.validOn() == null ? LocalDate.now(IST) : req.validOn();
+            UUID id;
+            try {
+                id = jdbc.queryForObject("""
+                    insert into gate_pass (tenant_id, campus_id, student_person_id, valid_on, reason, collector_name, collector_relation, collector_phone, issued_by)
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
+                    """, UUID.class, ctx.tenant().value(), campusId, req.studentId(), day, req.reason().trim(), req.collectorName().trim(),
+                    req.collectorRelation().trim(), req.collectorPhone() == null ? null : req.collectorPhone().trim(), ctx.actor().personId());
+            } catch (DuplicateKeyException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "pass_open", "This child already has an open pass for that day.");
+            } catch (DataIntegrityViolationException e) {
+                String m = String.valueOf(e.getMostSpecificCause().getMessage());
+                if (m.contains("not enrolled")) {
+                    throw ApiException.badRequest("not_enrolled", "This child is not enrolled at this campus.");
+                }
+                throw ApiException.badRequest("invalid_day", "A pass is for today or the coming week.");
+            }
+            audit.write(jdbc, ctx, "gate_pass.issued", "gate_pass", id.toString(), "SUCCESS", req.reason().trim(), Map.of("studentId", req.studentId().toString()));
+            return passes(jdbc, "p.id = ?", id).get(0);
+        });
+    }
+
+    @GetMapping("/campuses/{campusId}/gate-passes")
+    public List<PassView> listPasses(RequestContext ctx, @PathVariable UUID campusId, @RequestParam(required = false) LocalDate on) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            require(jdbc, ctx, Permission.VISITOR_READ, campusId);
+            return passes(jdbc, "p.campus_id = ? and p.valid_on = ?", campusId, on == null ? LocalDate.now(IST) : on);
+        });
+    }
+
+    /** The gate lets the child go against an open pass, on its day; the guardians are told. */
+    @PostMapping("/gate-passes/{id}/release")
+    public PassView releasePass(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            require(jdbc, ctx, Permission.VISITOR_RECORD, passCampus(jdbc, id));
+            int n;
+            try {
+                n = jdbc.update("update gate_pass set status = 'RELEASED', released_by = ?, released_at = now() where id = ? and status = 'ISSUED'", ctx.actor().personId(), id);
+            } catch (DataIntegrityViolationException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "wrong_day", "This pass works only on the day it was issued for.");
+            }
+            if (n == 0) {
+                throw new ApiException(HttpStatus.CONFLICT, "pass_closed", "This pass has already been used or cancelled.");
+            }
+            int told = jdbc.queryForObject("select gate_pass_notify(?)", Integer.class, id);
+            audit.write(jdbc, ctx, "gate_pass.released", "gate_pass", id.toString(), "SUCCESS", null, Map.of("guardiansTold", told));
+            return passes(jdbc, "p.id = ?", id).get(0);
+        });
+    }
+
+    @PostMapping("/gate-passes/{id}/cancel")
+    public PassView cancelPass(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            require(jdbc, ctx, Permission.VISITOR_EXPECT, passCampus(jdbc, id));
+            if (jdbc.update("update gate_pass set status = 'CANCELLED' where id = ? and status = 'ISSUED'", id) == 0) {
+                throw new ApiException(HttpStatus.CONFLICT, "pass_closed", "This pass has already been used or cancelled.");
+            }
+            audit.write(jdbc, ctx, "gate_pass.cancelled", "gate_pass", id.toString(), "SUCCESS", null, Map.of());
+            return passes(jdbc, "p.id = ?", id).get(0);
+        });
+    }
+
+    private UUID passCampus(JdbcTemplate jdbc, UUID id) {
+        return jdbc.query("select campus_id from gate_pass where id = ?", (rs, i) -> rs.getObject(1, UUID.class), id).stream().findFirst().orElseThrow(ApiException::notFound);
+    }
+
+    private List<PassView> passes(JdbcTemplate jdbc, String where, Object... args) {
+        return jdbc.query("""
+            select p.id, p.student_person_id, trim(coalesce(s.given_name, '') || ' ' || coalesce(s.family_name, '')), p.valid_on, p.reason, p.collector_name,
+                   p.collector_relation, p.collector_phone, p.status, trim(coalesce(i.given_name, '') || ' ' || coalesce(i.family_name, '')),
+                   p.released_at, trim(coalesce(r.given_name, '') || ' ' || coalesce(r.family_name, ''))
+              from gate_pass p join person s on s.tenant_id = p.tenant_id and s.id = p.student_person_id
+              join person i on i.tenant_id = p.tenant_id and i.id = p.issued_by
+              left join person r on r.tenant_id = p.tenant_id and r.id = p.released_by
+             where """ + where + " order by p.valid_on, p.issued_at",
+            (rs, n) -> new PassView(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getObject(4, LocalDate.class), rs.getString(5),
+                rs.getString(6), rs.getString(7), rs.getString(8), rs.getString(9), rs.getString(10), rs.getObject(11, OffsetDateTime.class),
+                rs.getString(12) == null || rs.getString(12).isEmpty() ? null : rs.getString(12)), args);
+    }
 
     @PostMapping("/campuses/{campusId}/visits")
     @ResponseStatus(HttpStatus.CREATED)

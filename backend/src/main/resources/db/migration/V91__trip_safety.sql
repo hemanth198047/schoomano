@@ -58,7 +58,7 @@ create trigger trip_staff_guard before insert or delete on trip_staff for each r
 
 alter table notice drop constraint notice_kind_check;
 alter table notice add constraint notice_kind_check
-  check (kind in ('ANNOUNCEMENT','ATTENDANCE','SUBSTITUTION','APPROVAL','VISITOR','SECURITY','OPERATIONS','HEALTH','TRANSPORT','TRIP'));
+  check (kind in ('ANNOUNCEMENT','ATTENDANCE','SUBSTITUTION','APPROVAL','VISITOR','SECURITY','OPERATIONS','HEALTH','TRANSPORT','SUPPORT','TRIP'));
 
 -- Reminds the guardians of every invited child who has not answered yet. Open trips only, until the consent deadline.
 create function trip_remind_consent(p_trip uuid) returns integer

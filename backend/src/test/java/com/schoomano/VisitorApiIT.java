@@ -93,6 +93,40 @@ class VisitorApiIT extends ApiITSupport {
     }
 
     @Test
+    void theOfficeIssuesAGatePassAndTheGateReleasesTheChildOnceAndGuardiansAreTold() throws Exception {
+        String campus2 = "12000000-0000-4000-8000-000000000002";
+        String vivaan = "13000000-0000-4000-8000-000000000021";
+        String base = "/api/v1/campuses/" + campus2 + "/gate-passes";
+        String body = "{\"studentId\":\"" + vivaan + "\",\"reason\":\"Dentist appointment\",\"collectorName\":\"Meera Rao\",\"collectorRelation\":\"Mother\",\"collectorPhone\":\"+919800000001\"}";
+
+        // Only people who work the gate or the office see or issue passes.
+        mvc.perform(json(post(base), "dev-meera", body)).andExpect(status().isNotFound());
+        mvc.perform(as(get(base), "dev-meera")).andExpect(status().isNotFound());
+        mvc.perform(json(post("/api/v1/campuses/" + CAMPUS + "/gate-passes"), "dev-asha", body)).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("not_enrolled"));
+        String made = mvc.perform(json(post(base), "dev-asha", body)).andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("ISSUED"))
+            .andReturn().getResponse().getContentAsString();
+        String id = JsonPath.read(made, "$.id");
+        mvc.perform(json(post(base), "dev-asha", body)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("pass_open"));
+        mvc.perform(as(get(base), "dev-asha")).andExpect(jsonPath("$[?(@.id=='" + id + "')].collectorName").value("Meera Rao"));
+
+        // The gate releases the child once; the guardians are told; nothing more can be done with the pass.
+        mvc.perform(json(post("/api/v1/gate-passes/" + id + "/release"), "dev-meera", "{}")).andExpect(status().isNotFound());
+        mvc.perform(json(post("/api/v1/gate-passes/" + id + "/release"), "dev-asha", "{}")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("RELEASED")).andExpect(jsonPath("$.releasedBy").isNotEmpty());
+        org.junit.jupiter.api.Assertions.assertEquals(1, ownerCount("select count(*) from notice where kind = 'ATTENDANCE' and title like '% has left school' and body like '%with Meera Rao (Mother)%'"));
+        mvc.perform(json(post("/api/v1/gate-passes/" + id + "/release"), "dev-asha", "{}")).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("pass_closed"));
+        mvc.perform(json(post("/api/v1/gate-passes/" + id + "/cancel"), "dev-asha", "{}")).andExpect(status().isConflict());
+
+        // A pass for tomorrow cannot be used today, but can be cancelled.
+        java.time.LocalDate tomorrow = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).plusDays(1);
+        String later = JsonPath.read(mvc.perform(json(post(base), "dev-asha", body.replace("\"reason\"", "\"validOn\":\"" + tomorrow + "\",\"reason\"")))
+            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+        mvc.perform(json(post("/api/v1/gate-passes/" + later + "/release"), "dev-asha", "{}")).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("wrong_day"));
+        mvc.perform(json(post("/api/v1/gate-passes/" + later + "/cancel"), "dev-asha", "{}")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"));
+    }
+
+    @Test
     void frontDeskWorksTheGateWithoutSeeingStaffRecordsOrStudents() throws Exception {
         staff("d41", "dev-vs-d41", "campus_admin");
         staff("d44", "dev-vs-d44", "front_desk");
