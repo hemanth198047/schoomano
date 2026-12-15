@@ -4415,6 +4415,42 @@ paths:
       responses:
         '200': { description: The screening, content: { application/json: { schema: { $ref: '#/components/schemas/Screening' } } } }
         '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/students/{studentId}/collectors:
+    get:
+      tags: [Visitors]
+      summary: Adults the family has named as allowed to collect the child (VISITOR_READ)
+      parameters:
+        - { name: studentId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Active entries, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/AuthorisedCollector' } } } } }
+    post:
+      tags: [Visitors]
+      summary: Add an adult to the child's list; at most six, one per name (VISITOR_EXPECT)
+      parameters:
+        - { name: studentId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, relation]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 80 }
+                relation: { type: string, minLength: 2, maxLength: 40 }
+                phone: { type: string }
+      responses:
+        '201': { description: The entry, content: { application/json: { schema: { $ref: '#/components/schemas/AuthorisedCollector' } } } }
+        '409': { description: duplicate_collector or too_many_collectors, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/collectors/{id}/retire:
+    post:
+      tags: [Visitors]
+      summary: Take an adult off the list (VISITOR_EXPECT)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Retired }
+        '409': { description: already_retired, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
@@ -6923,6 +6959,15 @@ components:
         recordedBy: { type: string }
         voided: { type: boolean }
         voidReason: { type: string, nullable: true }
+    AuthorisedCollector:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        studentId: { type: string, format: uuid }
+        name: { type: string }
+        relation: { type: string }
+        phone: { type: string, nullable: true }
+        addedBy: { type: string }
     TripReadiness:
       type: object
       properties:

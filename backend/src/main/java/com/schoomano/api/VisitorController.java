@@ -162,6 +162,70 @@ public class VisitorController {
                 rs.getString(12) == null || rs.getString(12).isEmpty() ? null : rs.getString(12)), args);
     }
 
+    public record CollectorCreate(@NotBlank @Size(min = 2, max = 80) String name, @NotBlank @Size(min = 2, max = 40) String relation,
+                                  @Pattern(regexp = "^[0-9+ -]{6,20}$") String phone) { }
+
+    public record CollectorView(UUID id, UUID studentId, String name, String relation, String phone, String addedBy) { }
+
+    /** The adults the family has named as allowed to collect this child. The gate-pass form offers them. */
+    @GetMapping("/students/{studentId}/collectors")
+    public List<CollectorView> collectors(RequestContext ctx, @PathVariable UUID studentId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            require(jdbc, ctx, Permission.VISITOR_READ, studentCampus(jdbc, studentId));
+            return collectorRows(jdbc, "c.student_person_id = ? and c.status = 'ACTIVE'", studentId);
+        });
+    }
+
+    @PostMapping("/students/{studentId}/collectors")
+    @ResponseStatus(HttpStatus.CREATED)
+    public CollectorView addCollector(RequestContext ctx, @PathVariable UUID studentId, @Valid @RequestBody CollectorCreate req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            require(jdbc, ctx, Permission.VISITOR_EXPECT, studentCampus(jdbc, studentId));
+            UUID id;
+            try {
+                id = jdbc.queryForObject("""
+                    insert into authorised_collector (tenant_id, student_person_id, name, relation, phone, added_by) values (?, ?, ?, ?, ?, ?) returning id
+                    """, UUID.class, ctx.tenant().value(), studentId, req.name().trim(), req.relation().trim(),
+                    req.phone() == null || req.phone().isBlank() ? null : req.phone().trim(), ctx.actor().personId());
+            } catch (DuplicateKeyException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "duplicate_collector", "This adult is already on the child's list.");
+            } catch (DataIntegrityViolationException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "too_many_collectors", "A child can have at most six named adults; remove one first.");
+            }
+            audit.write(jdbc, ctx, "collector.added", "student", studentId.toString(), "SUCCESS", null, Map.of("collectorId", id.toString()));
+            return collectorRows(jdbc, "c.id = ?", id).get(0);
+        });
+    }
+
+    @PostMapping("/collectors/{id}/retire")
+    public Map<String, Object> retireCollector(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID studentId = jdbc.query("select student_person_id from authorised_collector where id = ?", (rs, i) -> rs.getObject(1, UUID.class), id)
+                .stream().findFirst().orElseThrow(ApiException::notFound);
+            require(jdbc, ctx, Permission.VISITOR_EXPECT, studentCampus(jdbc, studentId));
+            if (jdbc.update("update authorised_collector set status = 'RETIRED', retired_by = ?, retired_at = now() where id = ? and status = 'ACTIVE'",
+                ctx.actor().personId(), id) == 0) {
+                throw new ApiException(HttpStatus.CONFLICT, "already_retired", "This adult is already off the list.");
+            }
+            audit.write(jdbc, ctx, "collector.retired", "student", studentId.toString(), "SUCCESS", null, Map.of("collectorId", id.toString()));
+            return Map.of("retired", true);
+        });
+    }
+
+    private UUID studentCampus(JdbcTemplate jdbc, UUID studentId) {
+        return jdbc.query("select campus_id from student_enrollment where student_person_id = ? and status = 'ENROLLED' limit 1",
+            (rs, i) -> rs.getObject(1, UUID.class), studentId).stream().findFirst().orElseThrow(ApiException::notFound);
+    }
+
+    private List<CollectorView> collectorRows(JdbcTemplate jdbc, String where, Object arg) {
+        return jdbc.query("""
+            select c.id, c.student_person_id, c.name, c.relation, c.phone, trim(coalesce(a.given_name, '') || ' ' || coalesce(a.family_name, ''))
+              from authorised_collector c join person a on a.tenant_id = c.tenant_id and a.id = c.added_by
+             where %s order by c.added_at
+            """.formatted(where), (rs, i) -> new CollectorView(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3),
+                rs.getString(4), rs.getString(5), rs.getString(6)), arg);
+    }
+
     @PostMapping("/campuses/{campusId}/visits")
     @ResponseStatus(HttpStatus.CREATED)
     public VisitView checkIn(RequestContext ctx, @PathVariable UUID campusId, @Valid @RequestBody VisitCreate req) {

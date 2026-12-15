@@ -1462,3 +1462,12 @@ export interface TransportIncident {
   notifiedAt: string | null;
   notifiedCount: number | null;
 }
+
+export interface AuthorisedCollector {
+  id: string;
+  studentId: string;
+  name: string;
+  relation: string;
+  phone: string | null;
+  addedBy: string;
+}

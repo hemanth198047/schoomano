@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ApiError, apiRequest } from '../api/client';
 import type {
   AcademicStructure,
+  AuthorisedCollector,
   Campus,
   ExpectedVisit,
   GatePass,
@@ -536,6 +537,18 @@ function GatePasses({ me, campusId }: { me: Me; campusId: string }) {
               )}
             </>
           )}
+          {student && (
+            <Collectors
+              key={student.id}
+              studentId={student.id}
+              entered={{ name: name.trim(), relation: relation.trim(), phone: phone.trim() }}
+              onUse={(c) => {
+                setName(c.name);
+                setRelation(c.relation);
+                setPhone(c.phone ?? '');
+              }}
+            />
+          )}
           <Field label="Reason for leaving" required>
             {(p) => (
               <input {...p} value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} />
@@ -564,5 +577,68 @@ function GatePasses({ me, campusId }: { me: Me; campusId: string }) {
         </form>
       )}
     </section>
+  );
+}
+
+function Collectors({
+  studentId,
+  entered,
+  onUse,
+}: {
+  studentId: string;
+  entered: { name: string; relation: string; phone: string };
+  onUse: (c: AuthorisedCollector) => void;
+}) {
+  const session = useApiSession();
+  const [list, reload] = useApiResource<AuthorisedCollector[]>(`/api/v1/students/${studentId}/collectors`);
+  const [error, setError] = useState<string | null>(null);
+  const call = async (path: string, body?: unknown) => {
+    setError(null);
+    try {
+      await apiRequest(session, path, { method: 'POST', body });
+      reload();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.detail : 'Something went wrong. Try again.');
+    }
+  };
+  const known = list.status === 'ready' ? list.data : [];
+  const canAdd =
+    entered.name.length >= 2 &&
+    entered.relation.length >= 2 &&
+    !known.some((c) => c.name.toLowerCase() === entered.name.toLowerCase());
+  return (
+    <div>
+      {known.length > 0 && (
+        <ul className="plain-list" aria-label="Adults the family has named">
+          {known.map((c) => (
+            <li key={c.id}>
+              {c.name} <span className="muted">({c.relation})</span>{' '}
+              <Button type="button" variant="quiet" onClick={() => onUse(c)}>{`Use ${c.name}`}</Button>
+              <Button
+                type="button"
+                variant="quiet"
+                onClick={() => void call(`/api/v1/collectors/${c.id}/retire`)}
+              >{`Remove ${c.name} from the list`}</Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {canAdd && (
+        <Button
+          type="button"
+          variant="quiet"
+          onClick={() =>
+            void call(`/api/v1/students/${studentId}/collectors`, {
+              name: entered.name,
+              relation: entered.relation,
+              phone: entered.phone || undefined,
+            })
+          }
+        >
+          Save this adult on the child's list
+        </Button>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </div>
   );
 }

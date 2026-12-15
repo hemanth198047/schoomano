@@ -196,4 +196,25 @@ class VisitorApiIT extends ApiITSupport {
         mvc.perform(as(get(expected + "?view=week"), "dev-vs-d48")).andExpect(status().isBadRequest());
         mvc.perform(as(get(expected + "?view=mine"), "dev-other")).andExpect(status().isNotFound());
     }
+
+    @Test
+    void theOfficeKeepsTheListOfAdultsWhoMayCollectAChild() throws Exception {
+        String vivaan = "13000000-0000-4000-8000-000000000021";
+        String base = "/api/v1/students/" + vivaan + "/collectors";
+        String body = "{\"name\":\"IT Uncle Raman\",\"relation\":\"Uncle\",\"phone\":\"+919811111111\"}";
+        mvc.perform(json(post(base), "dev-meera", body)).andExpect(status().isNotFound());
+        mvc.perform(as(get(base), "dev-meera")).andExpect(status().isNotFound());
+        mvc.perform(json(post(base), "dev-asha", "{\"name\":\"X\",\"relation\":\"Uncle\"}")).andExpect(status().isBadRequest());
+        String made = mvc.perform(json(post(base), "dev-asha", body)).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.name").value("IT Uncle Raman")).andReturn().getResponse().getContentAsString();
+        String id = JsonPath.read(made, "$.id");
+        mvc.perform(json(post(base), "dev-asha", body.replace("IT Uncle Raman", "it uncle raman"))).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("duplicate_collector"));
+        mvc.perform(as(get(base), "dev-asha")).andExpect(status().isOk()).andExpect(jsonPath("$[?(@.id=='" + id + "')].relation").value("Uncle"));
+        mvc.perform(as(post("/api/v1/collectors/" + id + "/retire"), "dev-meera")).andExpect(status().isNotFound());
+        mvc.perform(as(post("/api/v1/collectors/" + id + "/retire"), "dev-asha")).andExpect(status().isOk());
+        mvc.perform(as(post("/api/v1/collectors/" + id + "/retire"), "dev-asha")).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("already_retired"));
+        mvc.perform(as(get(base), "dev-asha")).andExpect(jsonPath("$[?(@.id=='" + id + "')]").isEmpty());
+    }
 }

@@ -107,6 +107,19 @@ describe('VisitorsPage', () => {
     };
     const calls = stubFetch((url, init) => {
       if (url.includes('/academic-structure')) return { body: { year: { id: 'y1' } } };
+      if (url.endsWith('/students/s1/collectors'))
+        return {
+          body: [
+            {
+              id: 'c1',
+              studentId: 's1',
+              name: 'Meera Rao',
+              relation: 'Mother',
+              phone: null,
+              addedBy: 'Office',
+            },
+          ],
+        };
       if (url.includes('/students?'))
         return {
           body: {
@@ -140,8 +153,7 @@ describe('VisitorsPage', () => {
     await user.click(within(form).getByRole('button', { name: 'Search children' }));
     await user.click(await within(form).findByRole('button', { name: 'Choose Anaya Rao' }));
     await user.type(within(form).getByLabelText(/^Reason for leaving/), 'Dentist');
-    await user.type(within(form).getByLabelText(/^Who is collecting/), 'Meera Rao');
-    await user.type(within(form).getByLabelText(/^Relation to the child/), 'Mother');
+    await user.click(await within(form).findByRole('button', { name: 'Use Meera Rao' }));
     await user.click(within(form).getByRole('button', { name: 'Issue pass' }));
     const post = calls.find((c) => c.url.endsWith('/gate-passes') && c.init.method === 'POST')!;
     expect(JSON.parse(String(post.init.body))).toEqual({
