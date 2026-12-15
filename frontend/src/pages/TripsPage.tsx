@@ -1,6 +1,16 @@
 import { useState } from 'react';
 import { ApiError, apiRequest } from '../api/client';
-import type { AcademicStructure, Campus, Me, StudentListItem, Trip, TripParticipant } from '../api/types';
+import type {
+  AcademicStructure,
+  Campus,
+  Me,
+  StaffMember,
+  StudentListItem,
+  Trip,
+  TripDaySheet,
+  TripParticipant,
+  TripReadiness,
+} from '../api/types';
 import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
@@ -297,6 +307,7 @@ function Detail({
             ))}
           </ul>
         ))}
+      {open && <Safety me={me} trip={trip} />}
       {open && canManageTrips(me) && (
         <>
           <Invite
@@ -361,6 +372,203 @@ function Invite({ yearId, onInvite }: { yearId: string; onInvite: (studentId: st
 }
 
 /** Bills the trip fee to the children whose guardians said yes. Safe to press again: nobody is billed twice. */
+function Safety({ me, trip }: { me: Me; trip: Trip }) {
+  const session = useApiSession();
+  const manage = canManageTrips(me);
+  const [ready, reload] = useApiResource<TripReadiness>(`/api/v1/trips/${trip.id}/readiness`);
+  const [staff] = useApiResource<StaffMember[]>(manage ? '/api/v1/staff' : null);
+  const [risk, setRisk] = useState('');
+  const [ratio, setRatio] = useState('10');
+  const [line, setLine] = useState('');
+  const [who, setWho] = useState('');
+  const [role, setRole] = useState('ATTENDANT');
+  const [sheet, setSheet] = useState<TripDaySheet | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function call(method: string, path: string, body?: unknown) {
+    setError(null);
+    setNote(null);
+    try {
+      const r = await apiRequest<unknown>(session, path, { method, body });
+      reload();
+      return r;
+    } catch (e) {
+      setError(message(e));
+      return undefined;
+    }
+  }
+
+  async function remind() {
+    const r = (await call('POST', `/api/v1/trips/${trip.id}/remind-consent`, {})) as
+      { guardians: number } | undefined;
+    if (r) setNote(r.guardians === 0 ? 'Nobody to remind today.' : `Reminded ${r.guardians} guardians.`);
+  }
+
+  async function openSheet() {
+    setError(null);
+    try {
+      setSheet(await apiRequest<TripDaySheet>(session, `/api/v1/trips/${trip.id}/day-sheet`));
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  if (ready.status !== 'ready') return null;
+  const r = ready.data;
+  const ratioN = Number(ratio);
+  const canSave =
+    risk.trim().length >= 20 &&
+    Number.isInteger(ratioN) &&
+    ratioN >= 1 &&
+    ratioN <= 60 &&
+    line.trim().length >= 5;
+  return (
+    <section aria-label={`Safety for ${trip.name}`}>
+      <h3>Safety</h3>
+      {error && (
+        <p className="notice" role="alert">
+          {error}
+        </p>
+      )}
+      {note && <p role="status">{note}</p>}
+      <div role="status">
+        {r.ready ? 'Ready to go.' : 'Not ready yet:'}
+        {!r.ready && (
+          <ul className="plain-list">
+            {r.problems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <p className="muted">
+        {r.consenting} with consent, {r.staffNeeded} adults needed, {r.staff.length} named.
+      </p>
+      {r.staff.length > 0 && (
+        <ul className="plain-list" aria-label="Staff on the trip">
+          {r.staff.map((s) => (
+            <li key={s.staffId}>
+              {s.name} ({s.role === 'LEAD' ? 'lead' : 'attendant'}){' '}
+              {manage && (
+                <Button
+                  variant="quiet"
+                  onClick={() => void call('DELETE', `/api/v1/trips/${trip.id}/staff/${s.staffId}`)}
+                >
+                  {`Take ${s.name} off the trip`}
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {r.plan && (
+        <p>
+          Emergency line: {r.plan.emergencyLine}. One adult for up to {r.plan.maxStudentsPerStaff} children.
+        </p>
+      )}
+      {manage && (
+        <>
+          <form
+            className="form"
+            aria-label={`Plan for ${trip.name}`}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void call('PUT', `/api/v1/trips/${trip.id}/plan`, {
+                riskAssessment: risk.trim(),
+                maxStudentsPerStaff: ratioN,
+                emergencyLine: line.trim(),
+              });
+            }}
+          >
+            <Field label="Risk assessment" hint="At least 20 characters." required>
+              {(p) => (
+                <textarea {...p} value={risk} maxLength={4000} onChange={(e) => setRisk(e.target.value)} />
+              )}
+            </Field>
+            <Field label="Children per adult" required>
+              {(p) => (
+                <input {...p} inputMode="numeric" value={ratio} onChange={(e) => setRatio(e.target.value)} />
+              )}
+            </Field>
+            <Field label="Emergency phone line" required>
+              {(p) => <input {...p} value={line} maxLength={40} onChange={(e) => setLine(e.target.value)} />}
+            </Field>
+            <Button type="submit" variant="secondary" disabled={!canSave}>
+              Save safety plan
+            </Button>
+          </form>
+          <div className="form form--inline">
+            <Field label="Staff member">
+              {(p) => (
+                <select {...p} value={who} onChange={(e) => setWho(e.target.value)}>
+                  <option value="">Choose staff</option>
+                  {staff.status === 'ready' &&
+                    staff.data
+                      .filter((s) => s.status === 'ACTIVE')
+                      .map((s) => (
+                        <option key={s.personId} value={s.personId}>
+                          {s.name}
+                        </option>
+                      ))}
+                </select>
+              )}
+            </Field>
+            <Field label="Part">
+              {(p) => (
+                <select {...p} value={role} onChange={(e) => setRole(e.target.value)}>
+                  <option value="ATTENDANT">Attendant</option>
+                  <option value="LEAD">Lead</option>
+                </select>
+              )}
+            </Field>
+            <Button
+              variant="secondary"
+              disabled={!who}
+              onClick={() => void call('POST', `/api/v1/trips/${trip.id}/staff`, { staffId: who, role })}
+            >
+              Add to trip
+            </Button>
+          </div>
+          {r.awaitingAnswer > 0 && (
+            <p>
+              <Button variant="quiet" onClick={() => void remind()}>
+                {`Remind guardians who have not answered (${r.awaitingAnswer})`}
+              </Button>
+            </p>
+          )}
+        </>
+      )}
+      <p>
+        <Button variant="quiet" onClick={() => void openSheet()}>
+          {`Show day sheet for ${trip.name}`}
+        </Button>
+      </p>
+      {sheet && (
+        <div aria-label="Day sheet">
+          <p>
+            {sheet.tripName}, {sheet.destination}, {formatDay(sheet.tripDate)}. Emergency line:{' '}
+            {sheet.emergencyLine ?? 'not set'}.
+          </p>
+          {sheet.children.length === 0 ? (
+            <p className="muted">No children with consent yet.</p>
+          ) : (
+            <ul className="plain-list">
+              {sheet.children.map((c) => (
+                <li key={c.studentId}>
+                  {c.name}
+                  {c.guardians.length > 0 &&
+                    `: ${c.guardians.map((g) => `${g.name} ${g.mobile ?? 'no number'}`).join(', ')}`}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function InvoiceFee({ trip }: { trip: Trip }) {
   const session = useApiSession();
   const [dueOn, setDueOn] = useState(trip.tripDate);

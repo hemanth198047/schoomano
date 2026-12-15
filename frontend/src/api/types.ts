@@ -1100,6 +1100,31 @@ export interface TripParticipant {
   returned: boolean;
 }
 
+export interface TripReadiness {
+  plan: { riskAssessment: string; maxStudentsPerStaff: number; emergencyLine: string } | null;
+  staff: { staffId: string; name: string; role: 'LEAD' | 'ATTENDANT' }[];
+  consenting: number;
+  awaitingAnswer: number;
+  staffNeeded: number;
+  ready: boolean;
+  problems: string[];
+}
+
+export interface TripDaySheet {
+  tripName: string;
+  destination: string;
+  tripDate: string;
+  emergencyLine: string | null;
+  staff: { staffId: string; name: string; role: string }[];
+  children: {
+    studentId: string;
+    name: string;
+    departed: boolean;
+    returned: boolean;
+    guardians: { name: string; mobile: string | null }[];
+  }[];
+}
+
 export interface FacilityRoom {
   id: string;
   code: string;

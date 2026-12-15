@@ -45,6 +45,55 @@ class TripApiIT extends ApiITSupport {
     }
 
     @Test
+    void theOfficeWritesTheSafetyPlanRemindsGuardiansAndPrintsTheDaySheet() throws Exception {
+        staff("f01", "dev-tp-f01", "campus_admin");
+        staff("f02", "dev-tp-f02", "teacher");
+        ownerUpdate("""
+            insert into staff_profile (tenant_id, person_id, campus_id, employee_no, designation, employment_type, joined_on)
+              values ('%1$s', '13000000-0000-4000-8000-000000000f01', '%2$s', 'ZZ-TP-F01', 'Admin', 'FULL_TIME', '2020-01-01'),
+                     ('%1$s', '13000000-0000-4000-8000-000000000f02', '%2$s', 'ZZ-TP-F02', 'Teacher', 'FULL_TIME', '2020-01-01') on conflict do nothing
+            """.formatted(TENANT, CAMPUS));
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+        String body = "{\"name\":\"ZZ Safety walk\",\"destination\":\"Lalbagh\",\"tripDate\":\"" + today.plusDays(9) + "\",\"costPaise\":0,\"consentDeadline\":\"" + today.plusDays(8) + "\"}";
+        String trip = JsonPath.read(create("/api/v1/academic-years/" + YEAR + "/trips", "dev-tp-f01", body), "$.id");
+        String base = "/api/v1/trips/" + trip;
+        mvc.perform(json(post(base + "/participants"), "dev-tp-f01", "{\"studentIds\":[\"" + ANAYA + "\"]}")).andExpect(status().isOk());
+
+        // Not ready until the plan, a lead and the answers are in; only the office writes it.
+        mvc.perform(as(get(base + "/readiness"), "dev-tp-f02")).andExpect(status().isOk()).andExpect(jsonPath("$.ready").value(false))
+            .andExpect(jsonPath("$.awaitingAnswer").value(1));
+        String plan = "{\"riskAssessment\":\"Roads crossed in a line, water carried, first aid kit with the lead.\",\"maxStudentsPerStaff\":10,\"emergencyLine\":\"+91 80 5550 1000\"}";
+        mvc.perform(json(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(base + "/plan"), "dev-tp-f02", plan)).andExpect(status().isNotFound());
+        mvc.perform(json(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(base + "/plan"), "dev-tp-f01", plan.replace("Roads crossed in a line, water carried, first aid kit with the lead.", "short")))
+            .andExpect(status().isBadRequest());
+        mvc.perform(json(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(base + "/plan"), "dev-tp-f01", plan)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.plan.maxStudentsPerStaff").value(10));
+        String lead = "{\"staffId\":\"13000000-0000-4000-8000-000000000f02\",\"role\":\"LEAD\"}";
+        mvc.perform(json(post(base + "/staff"), "dev-tp-f01", "{\"staffId\":\"" + ANAYA + "\",\"role\":\"LEAD\"}")).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("not_staff"));
+        mvc.perform(json(post(base + "/staff"), "dev-tp-f01", lead)).andExpect(status().isCreated()).andExpect(jsonPath("$.staff[0].role").value("LEAD"));
+        mvc.perform(json(post(base + "/staff"), "dev-tp-f01", "{\"staffId\":\"13000000-0000-4000-8000-000000000f01\",\"role\":\"LEAD\"}")).andExpect(status().isConflict());
+
+        // The guardians who have not answered are reminded, once a day.
+        mvc.perform(json(post(base + "/remind-consent"), "dev-tp-f02", "{}")).andExpect(status().isNotFound());
+        mvc.perform(json(post(base + "/remind-consent"), "dev-tp-f01", "{}")).andExpect(status().isOk()).andExpect(jsonPath("$.guardians").value(org.hamcrest.Matchers.greaterThan(0)));
+        mvc.perform(json(post(base + "/remind-consent"), "dev-tp-f01", "{}")).andExpect(status().isOk()).andExpect(jsonPath("$.guardians").value(0));
+
+        // Once consent is given the child is on the day sheet with a guardian to ring, and the trip is ready.
+        mvc.perform(json(post(base + "/consent"), "dev-meera", "{\"studentId\":\"" + ANAYA + "\",\"decision\":\"GIVEN\"}")).andExpect(status().isOk());
+        mvc.perform(as(get(base + "/readiness"), "dev-tp-f01")).andExpect(status().isOk()).andExpect(jsonPath("$.ready").value(true))
+            .andExpect(jsonPath("$.staffNeeded").value(1));
+        mvc.perform(as(get(base + "/day-sheet"), "dev-tp-f02")).andExpect(status().isOk()).andExpect(jsonPath("$.emergencyLine").value("+91 80 5550 1000"))
+            .andExpect(jsonPath("$.children[0].guardians.length()").value(org.hamcrest.Matchers.greaterThan(0)));
+        mvc.perform(as(get(base + "/day-sheet"), "dev-meera")).andExpect(status().isNotFound());
+
+        // A cancelled trip takes no more changes (and drops out of the child's list for the other tests).
+        mvc.perform(json(post(base + "/cancel"), "dev-tp-f01", "{}")).andExpect(status().isOk());
+        mvc.perform(json(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(base + "/plan"), "dev-tp-f01", plan)).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("trip_closed"));
+    }
+
+    @Test
     void campusPlansGuardianConsentsStaffCountHeads() throws Exception {
         staff("f01", "dev-tp-f01", "campus_admin");
         staff("f02", "dev-tp-f02", "teacher");

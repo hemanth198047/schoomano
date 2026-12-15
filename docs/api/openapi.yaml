@@ -4178,6 +4178,76 @@ paths:
         '201': { description: Planned, content: { application/json: { schema: { $ref: '#/components/schemas/Trip' } } } }
         '400': { description: deadline_after_trip, trip_in_past or invalid fields, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/trips/{id}/plan:
+    put:
+      tags: [Trips]
+      summary: Write or rewrite the safety plan of an open trip (TRIP_MANAGE)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [riskAssessment, maxStudentsPerStaff, emergencyLine]
+              properties:
+                riskAssessment: { type: string, minLength: 20, maxLength: 4000 }
+                maxStudentsPerStaff: { type: integer, minimum: 1, maximum: 60 }
+                emergencyLine: { type: string, minLength: 5, maxLength: 40 }
+      responses:
+        '200': { description: Readiness after the change, content: { application/json: { schema: { $ref: '#/components/schemas/TripReadiness' } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { description: trip_closed, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/trips/{id}/staff:
+    post:
+      tags: [Trips]
+      summary: Name a member of the campus staff for the trip, as lead (one) or attendant (TRIP_MANAGE)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [staffId, role], properties: { staffId: { type: string, format: uuid }, role: { type: string, enum: [LEAD, ATTENDANT] } } } } }
+      responses:
+        '201': { description: Readiness after the change, content: { application/json: { schema: { $ref: '#/components/schemas/TripReadiness' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '409': { description: staff_already_named or trip_closed, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/trips/{id}/staff/{staffId}:
+    delete:
+      tags: [Trips]
+      summary: Take a person off the trip (TRIP_MANAGE)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: staffId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Readiness after the change, content: { application/json: { schema: { $ref: '#/components/schemas/TripReadiness' } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/trips/{id}/readiness:
+    get:
+      tags: [Trips]
+      summary: What is still missing before the trip can go (TRIP_READ)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Readiness, content: { application/json: { schema: { $ref: '#/components/schemas/TripReadiness' } } } }
+  /api/v1/trips/{id}/remind-consent:
+    post:
+      tags: [Trips]
+      summary: Remind guardians of invited children who have not answered; once a day per child, until the deadline (TRIP_MANAGE)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: How many guardians were told, content: { application/json: { schema: { type: object, properties: { guardians: { type: integer } } } } } }
+        '409': { description: deadline_passed or trip_closed, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/trips/{id}/day-sheet:
+    get:
+      tags: [Trips]
+      summary: Children with consent, boarding state and guardians' numbers for the day (TRIP_READ, audited)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: The sheet, content: { application/json: { schema: { type: object } } } }
+        '404': { $ref: '#/components/responses/Problem' }
   /api/v1/trips/{id}/cancel:
     post:
       tags: [Trips]
@@ -6544,6 +6614,16 @@ components:
               reason: { type: string }
               by: { type: string }
               at: { type: string, format: date-time }
+    TripReadiness:
+      type: object
+      properties:
+        plan: { type: object, nullable: true, properties: { riskAssessment: { type: string }, maxStudentsPerStaff: { type: integer }, emergencyLine: { type: string } } }
+        staff: { type: array, items: { type: object, properties: { staffId: { type: string, format: uuid }, name: { type: string }, role: { type: string, enum: [LEAD, ATTENDANT] } } } }
+        consenting: { type: integer }
+        awaitingAnswer: { type: integer }
+        staffNeeded: { type: integer }
+        ready: { type: boolean }
+        problems: { type: array, items: { type: string } }
     PaymentOrder:
       type: object
       properties:

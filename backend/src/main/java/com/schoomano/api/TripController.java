@@ -23,11 +23,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -86,6 +89,25 @@ public class TripController {
     public record ChildTrip(UUID tripId, String name, String destination, LocalDate tripDate, long costPaise, LocalDate consentDeadline,
                             String status, String consent, boolean canDecide) { }
 
+    public record PlanRequest(@NotBlank @Size(min = 20, max = 4000) String riskAssessment, @Min(1) @Max(60) int maxStudentsPerStaff,
+                              @NotBlank @Size(min = 5, max = 40) String emergencyLine) { }
+
+    public record PlanView(String riskAssessment, int maxStudentsPerStaff, String emergencyLine) { }
+
+    public record StaffAdd(@NotNull UUID staffId, @NotNull @Pattern(regexp = "LEAD|ATTENDANT") String role) { }
+
+    public record StaffView(UUID staffId, String name, String role) { }
+
+    public record Readiness(PlanView plan, List<StaffView> staff, int consenting, int awaitingAnswer, int staffNeeded, boolean ready, List<String> problems) { }
+
+    public record Reminded(int guardians) { }
+
+    public record DayChild(UUID studentId, String name, boolean departed, boolean returned, List<DayContact> guardians) { }
+
+    public record DayContact(String name, String mobile) { }
+
+    public record DaySheet(String tripName, String destination, LocalDate tripDate, String emergencyLine, List<StaffView> staff, List<DayChild> children) { }
+
     // ---- planning --------------------------------------------------------------------------------------------
 
     @PostMapping("/academic-years/{yearId}/trips")
@@ -143,6 +165,160 @@ public class TripController {
             audit.write(jdbc, ctx, action, "trip", id.toString(), "SUCCESS", null, Map.of());
             return one(jdbc, id);
         });
+    }
+
+    // ---- safety ----------------------------------------------------------------------------------------------
+
+    @PutMapping("/trips/{id}/plan")
+    public Readiness savePlan(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody PlanRequest req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            manage(jdbc, ctx, tripCampus(jdbc, id));
+            try {
+                jdbc.update("""
+                    insert into trip_plan (tenant_id, trip_id, risk_assessment, max_students_per_staff, emergency_line, recorded_by) values (?, ?, ?, ?, ?, ?)
+                    on conflict (tenant_id, trip_id) do update set risk_assessment = excluded.risk_assessment,
+                      max_students_per_staff = excluded.max_students_per_staff, emergency_line = excluded.emergency_line,
+                      recorded_by = excluded.recorded_by, updated_at = now()
+                    """, ctx.tenant().value(), id, req.riskAssessment().trim(), req.maxStudentsPerStaff(), req.emergencyLine().trim(), ctx.actor().personId());
+            } catch (DataIntegrityViolationException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "trip_closed", "This trip is no longer open.");
+            }
+            audit.write(jdbc, ctx, "trip.plan_saved", "trip", id.toString(), "SUCCESS", null, Map.of());
+            return readiness(jdbc, id);
+        });
+    }
+
+    @PostMapping("/trips/{id}/staff")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Readiness addStaff(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody StaffAdd req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID campusId = tripCampus(jdbc, id);
+            manage(jdbc, ctx, campusId);
+            boolean staff = Boolean.TRUE.equals(jdbc.queryForObject(
+                "select exists (select 1 from staff_profile where person_id = ? and campus_id = ? and status = 'ACTIVE')", Boolean.class, req.staffId(), campusId));
+            if (!staff) {
+                throw ApiException.badRequest("not_staff", "Only staff of this campus can go on the trip.");
+            }
+            try {
+                jdbc.update("insert into trip_staff (tenant_id, trip_id, staff_person_id, role, added_by) values (?, ?, ?, ?, ?)",
+                    ctx.tenant().value(), id, req.staffId(), req.role(), ctx.actor().personId());
+            } catch (DuplicateKeyException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "staff_already_named", e.getMessage() != null && e.getMessage().contains("one_lead")
+                    ? "This trip already has a lead." : "This person is already on the trip.");
+            } catch (DataIntegrityViolationException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "trip_closed", "This trip is no longer open.");
+            }
+            audit.write(jdbc, ctx, "trip.staff_added", "trip", id.toString(), "SUCCESS", null, Map.of("staffId", req.staffId().toString(), "role", req.role()));
+            return readiness(jdbc, id);
+        });
+    }
+
+    @DeleteMapping("/trips/{id}/staff/{staffId}")
+    public Readiness removeStaff(RequestContext ctx, @PathVariable UUID id, @PathVariable UUID staffId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            manage(jdbc, ctx, tripCampus(jdbc, id));
+            try {
+                if (jdbc.update("delete from trip_staff where trip_id = ? and staff_person_id = ?", id, staffId) == 0) {
+                    throw ApiException.notFound();
+                }
+            } catch (DataIntegrityViolationException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "trip_closed", "This trip is no longer open.");
+            }
+            audit.write(jdbc, ctx, "trip.staff_removed", "trip", id.toString(), "SUCCESS", null, Map.of("staffId", staffId.toString()));
+            return readiness(jdbc, id);
+        });
+    }
+
+    /** What is still missing before the trip can go: a written plan, a lead, and enough adults for the children with consent. */
+    @GetMapping("/trips/{id}/readiness")
+    public Readiness readinessOf(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            read(jdbc, ctx, tripCampus(jdbc, id));
+            return readiness(jdbc, id);
+        });
+    }
+
+    @PostMapping("/trips/{id}/remind-consent")
+    public Reminded remind(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            manage(jdbc, ctx, tripCampus(jdbc, id));
+            int n;
+            try {
+                n = jdbc.queryForObject("select trip_remind_consent(?)", Integer.class, id);
+            } catch (DataIntegrityViolationException e) {
+                String m = String.valueOf(e.getMostSpecificCause().getMessage());
+                throw new ApiException(HttpStatus.CONFLICT, m.contains("deadline") ? "deadline_passed" : "trip_closed",
+                    m.contains("deadline") ? "The consent deadline has passed." : "This trip is no longer open.");
+            }
+            audit.write(jdbc, ctx, "trip.consent_reminded", "trip", id.toString(), "SUCCESS", null, Map.of("guardians", n));
+            return new Reminded(n);
+        });
+    }
+
+    /** For the day: the children with consent, who has boarded, and the guardians to ring. Reading it is audited. */
+    @GetMapping("/trips/{id}/day-sheet")
+    public DaySheet daySheet(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            read(jdbc, ctx, tripCampus(jdbc, id));
+            Object[] t = jdbc.queryForObject("select name, destination, trip_date from trip where id = ?",
+                (rs, i) -> new Object[] {rs.getString(1), rs.getString(2), rs.getObject(3, LocalDate.class)}, id);
+            String line = jdbc.query("select emergency_line from trip_plan where trip_id = ?", (rs, i) -> rs.getString(1), id).stream().findFirst().orElse(null);
+            Map<UUID, List<DayContact>> contacts = new java.util.LinkedHashMap<>();
+            jdbc.query("select student_id, guardian_name, mobile from trip_day_contacts(?)", rs -> {
+                contacts.computeIfAbsent(rs.getObject(1, UUID.class), k -> new java.util.ArrayList<>()).add(new DayContact(rs.getString(2), rs.getString(3)));
+            }, id);
+            List<DayChild> children = jdbc.query("""
+                select p.student_person_id, trim(coalesce(s.given_name, '') || ' ' || coalesce(s.family_name, '')),
+                       exists (select 1 from trip_headcount h where h.trip_id = p.trip_id and h.student_person_id = p.student_person_id and h.checkpoint = 'DEPARTED'),
+                       exists (select 1 from trip_headcount h where h.trip_id = p.trip_id and h.student_person_id = p.student_person_id and h.checkpoint = 'RETURNED')
+                  from trip_participant p join person s on s.tenant_id = p.tenant_id and s.id = p.student_person_id
+                 where p.trip_id = ? and p.status = 'INVITED'
+                   and (select c.decision from trip_consent c where c.trip_id = p.trip_id and c.student_person_id = p.student_person_id
+                         order by c.decided_at desc, c.id limit 1) = 'GIVEN'
+                 order by 2
+                """, (rs, i) -> new DayChild(rs.getObject(1, UUID.class), rs.getString(2), rs.getBoolean(3), rs.getBoolean(4),
+                    contacts.getOrDefault(rs.getObject(1, UUID.class), List.of())), id);
+            audit.write(jdbc, ctx, "trip.day_sheet_read", "trip", id.toString(), "SUCCESS", null, Map.of("children", children.size()));
+            return new DaySheet((String) t[0], (String) t[1], (LocalDate) t[2], line, staffOf(jdbc, id), children);
+        });
+    }
+
+    private List<StaffView> staffOf(JdbcTemplate jdbc, UUID id) {
+        return jdbc.query("""
+            select s.staff_person_id, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), s.role
+              from trip_staff s join person p on p.tenant_id = s.tenant_id and p.id = s.staff_person_id
+             where s.trip_id = ? order by s.role, 2
+            """, (rs, i) -> new StaffView(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3)), id);
+    }
+
+    private Readiness readiness(JdbcTemplate jdbc, UUID id) {
+        PlanView plan = jdbc.query("select risk_assessment, max_students_per_staff, emergency_line from trip_plan where trip_id = ?",
+            (rs, i) -> new PlanView(rs.getString(1), rs.getInt(2), rs.getString(3)), id).stream().findFirst().orElse(null);
+        List<StaffView> staff = staffOf(jdbc, id);
+        int consenting = jdbc.queryForObject("""
+            select count(*) from trip_participant p where p.trip_id = ? and p.status = 'INVITED'
+               and (select c.decision from trip_consent c where c.trip_id = p.trip_id and c.student_person_id = p.student_person_id
+                     order by c.decided_at desc, c.id limit 1) = 'GIVEN'
+            """, Integer.class, id);
+        int awaiting = jdbc.queryForObject("""
+            select count(*) from trip_participant p where p.trip_id = ? and p.status = 'INVITED'
+               and not exists (select 1 from trip_consent c where c.trip_id = p.trip_id and c.student_person_id = p.student_person_id)
+            """, Integer.class, id);
+        int needed = plan == null ? 0 : (consenting + plan.maxStudentsPerStaff() - 1) / plan.maxStudentsPerStaff();
+        List<String> problems = new java.util.ArrayList<>();
+        if (plan == null) {
+            problems.add("Write the risk assessment and set the staff ratio.");
+        }
+        if (staff.stream().noneMatch(s -> "LEAD".equals(s.role()))) {
+            problems.add("Name a lead for the trip.");
+        }
+        if (plan != null && staff.size() < needed) {
+            problems.add("Add " + (needed - staff.size()) + " more staff: " + consenting + " children need " + needed + " adults.");
+        }
+        if (awaiting > 0) {
+            problems.add(awaiting + " children have not been answered for yet.");
+        }
+        return new Readiness(plan, staff, consenting, awaiting, needed, problems.isEmpty(), problems);
     }
 
     // ---- the list of students --------------------------------------------------------------------------------
