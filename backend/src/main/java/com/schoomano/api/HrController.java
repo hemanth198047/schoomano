@@ -68,7 +68,11 @@ public class HrController {
     public record AllowanceSet(@NotNull @Pattern(regexp = "CASUAL|SICK|EARNED") String leaveType,
                                @NotNull @DecimalMin("0") @DecimalMax("366") BigDecimal days) { }
 
-    public record BalanceView(String leaveType, BigDecimal allowance, BigDecimal approved, BigDecimal pending, BigDecimal remaining) { }
+    public record BalanceView(String leaveType, BigDecimal allowance, BigDecimal approved, BigDecimal pending, BigDecimal remaining, BigDecimal carried) { }
+
+    public record CarryCreate(@NotNull UUID personId, @NotNull @Pattern(regexp = "CASUAL|SICK|EARNED") String leaveType,
+                              @NotNull @jakarta.validation.constraints.DecimalMin("0.5") @jakarta.validation.constraints.DecimalMax("60") BigDecimal days,
+                              @NotNull @Size(min = 5, max = 300) String reason) { }
 
     public record LeaveCreate(@NotNull @Pattern(regexp = "CASUAL|SICK|EARNED|UNPAID") String leaveType, @NotNull LocalDate fromDate,
                               @NotNull LocalDate toDate, @Size(max = 1000) String reason, UUID chainId,
@@ -162,6 +166,40 @@ public class HrController {
                 """, ctx.tenant().value(), year.campusId(), yearId, req.leaveType(), req.days());
             audit.write(jdbc, ctx, "hr.allowance_set", "academic_year", yearId.toString(), "SUCCESS", null, Map.of("leaveType", req.leaveType()));
             return balances(jdbc, year.campusId(), yearId, null);
+        });
+    }
+
+    /** HR carries unused days of the previous year into this one, up to what the person actually left unused. */
+    @PostMapping("/academic-years/{yearId}/leave-carry-forward")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, Object> carryForward(RequestContext ctx, @PathVariable UUID yearId, @Valid @RequestBody CarryCreate req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            AcademicAccess.Year year = access.loadYear(jdbc, ctx, yearId);
+            authz.requireOrNotFound(jdbc, ctx, Permission.HR_MANAGE, Resource.ordinary("leave_allowance", null, access.campusPath(jdbc, ctx, year.campusId()), null));
+            List<BigDecimal> unused = jdbc.query("""
+                select greatest(coalesce((select a.days from leave_allowance a where a.campus_id = y.campus_id and a.academic_year_id = y.id and a.leave_type = ?), 0)
+                       + coalesce((select sum(c.days) from leave_carry_forward c where c.person_id = ?::uuid and c.academic_year_id = y.id and c.leave_type = ?), 0)
+                       - coalesce((select sum(l.days) from leave_request l where l.person_id = ?::uuid and l.academic_year_id = y.id and l.leave_type = ? and l.status = 'APPROVED'), 0), 0)
+                  from academic_year y
+                 where y.campus_id = ? and y.ends_on < (select starts_on from academic_year where id = ?) order by y.ends_on desc limit 1
+                """, (rs, i) -> rs.getBigDecimal(1), req.leaveType(), req.personId(), req.leaveType(), req.personId(), req.leaveType(), year.campusId(), yearId);
+            if (unused.isEmpty()) {
+                throw new ApiException(HttpStatus.CONFLICT, "no_previous_year", "There is no earlier year to carry leave from.");
+            }
+            if (req.days().compareTo(unused.get(0)) > 0) {
+                throw new ApiException(HttpStatus.CONFLICT, "exceeds_unused", "That is more than the " + unused.get(0).stripTrailingZeros().toPlainString() + " days left unused last year.");
+            }
+            try {
+                jdbc.update("insert into leave_carry_forward (tenant_id, person_id, academic_year_id, leave_type, days, reason, granted_by) values (?, ?, ?, ?, ?, ?, ?)",
+                    ctx.tenant().value(), req.personId(), yearId, req.leaveType(), req.days(), req.reason().trim(), ctx.actor().personId());
+            } catch (org.springframework.dao.DuplicateKeyException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "already_carried", "Leave of this type was already carried forward for this person and year.");
+            } catch (DataIntegrityViolationException e) {
+                throw ApiException.badRequest("invalid_carry", "Carry leave only for another member of staff.");
+            }
+            audit.write(jdbc, ctx, "hr.leave_carried", "person", req.personId().toString(), "SUCCESS", req.reason().trim(),
+                Map.of("leaveType", req.leaveType(), "days", req.days().toPlainString()));
+            return Map.of("carried", req.days());
         });
     }
 
@@ -330,10 +368,12 @@ public class HrController {
                    coalesce((select sum(l.days) from leave_request l where l.person_id = ?::uuid and l.academic_year_id = a.academic_year_id
                               and l.leave_type = a.leave_type and l.status = 'APPROVED'), 0),
                    coalesce((select sum(l.days) from leave_request l where l.person_id = ?::uuid and l.academic_year_id = a.academic_year_id
-                              and l.leave_type = a.leave_type and l.status = 'PENDING'), 0)
+                              and l.leave_type = a.leave_type and l.status = 'PENDING'), 0),
+                   coalesce((select sum(c.days) from leave_carry_forward c where c.person_id = ?::uuid and c.academic_year_id = a.academic_year_id
+                              and c.leave_type = a.leave_type), 0)
               from leave_allowance a where a.campus_id = ? and a.academic_year_id = ? order by a.leave_type
             """, (rs, i) -> new BalanceView(rs.getString(1), rs.getBigDecimal(2), rs.getBigDecimal(3), rs.getBigDecimal(4),
-                rs.getBigDecimal(2).subtract(rs.getBigDecimal(3))), personId, personId, campusId, yearId);
+                rs.getBigDecimal(2).add(rs.getBigDecimal(5)).subtract(rs.getBigDecimal(3)), rs.getBigDecimal(5)), personId, personId, personId, campusId, yearId);
     }
 
     private LeaveView view(JdbcTemplate jdbc, UUID id) {

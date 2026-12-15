@@ -4515,6 +4515,28 @@ paths:
       responses:
         '200': { description: The medication, content: { application/json: { schema: { $ref: '#/components/schemas/Medication' } } } }
         '409': { description: already_stopped, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/academic-years/{yearId}/leave-carry-forward:
+    post:
+      tags: [HR]
+      summary: Carry unused leave of the previous year into this year, once per person and type (HR_MANAGE)
+      parameters:
+        - { name: yearId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [personId, leaveType, days, reason]
+              properties:
+                personId: { type: string, format: uuid }
+                leaveType: { type: string, enum: [CASUAL, SICK, EARNED] }
+                days: { type: number, minimum: 0.5, maximum: 60 }
+                reason: { type: string, minLength: 5, maxLength: 300 }
+      responses:
+        '201': { description: Carried }
+        '400': { description: invalid_carry, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: no_previous_year, exceeds_unused or already_carried, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
@@ -6254,7 +6276,8 @@ components:
         allowance: { type: number }
         approved: { type: number }
         pending: { type: number }
-        remaining: { type: number }
+        remaining: { type: number, description: Allowance plus carried less approved }
+        carried: { type: number }
     LeaveRequest:
       type: object
       properties:

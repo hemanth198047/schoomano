@@ -964,6 +964,7 @@ export interface LeaveBalance {
   approved: number;
   pending: number;
   remaining: number;
+  carried: number;
 }
 
 export type LeaveStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';

@@ -24,7 +24,7 @@ const structure = {
   calendar: [],
   programmes: [],
 };
-const balance = [{ leaveType: 'CASUAL', allowance: 4, approved: 3, pending: 0, remaining: 1 }];
+const balance = [{ leaveType: 'CASUAL', allowance: 4, approved: 3, pending: 0, remaining: 1, carried: 0 }];
 const leave = (status: string) => ({
   id: 'l1',
   personId: 'p9',
@@ -120,6 +120,48 @@ describe('StaffLeavePage', () => {
     await user.type(screen.getByLabelText('Days per year'), '12');
     await user.click(screen.getByRole('button', { name: 'Save allowance' }));
     expect(await screen.findByText('Saved.')).toBeInTheDocument();
+  });
+
+  it('lets HR carry last year’s unused leave forward', async () => {
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.endsWith('/leave-balance')) return { body: [] };
+      if (url.endsWith('/leave-carry-forward') && init.method === 'POST')
+        return { status: 201, body: { carried: 2 } };
+      if (url.endsWith('/leave-requests')) return { body: [] };
+      if (url.endsWith('/staff'))
+        return {
+          body: [
+            {
+              personId: 'p9',
+              name: 'Tina Teacher',
+              employeeNo: 'E-9',
+              designation: 'Teacher',
+              department: null,
+              employmentType: 'FULL_TIME',
+              joinedOn: '2020-04-01',
+              status: 'ACTIVE',
+              leftOn: null,
+            },
+          ],
+        };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    renderWithApp(
+      <StaffLeavePage me={person('campus_admin', 'Chitra')} campuses={campuses} selectedCampusId="n" />,
+    );
+    await user.type(await screen.findByLabelText('Days to carry'), '2');
+    await user.type(screen.getByLabelText('Reason for carrying'), 'Unused last year');
+    await user.click(screen.getByRole('button', { name: 'Carry forward' }));
+    const post = calls.find((c) => c.url.endsWith('/leave-carry-forward'))!;
+    expect(JSON.parse(String(post.init.body))).toEqual({
+      personId: 'p9',
+      leaveType: 'EARNED',
+      days: 2,
+      reason: 'Unused last year',
+    });
+    expect(await screen.findByText('Carried forward.')).toBeInTheDocument();
   });
 
   it('sends leave through an approval chain and keeps direct approval off it', async () => {

@@ -138,8 +138,9 @@ function Body({ me, campusId, yearId }: { me: Me; campusId: string; yearId: stri
               <ul className="plain-list">
                 {balance.data.map((b) => (
                   <li key={b.leaveType}>
-                    <strong>{TYPES[b.leaveType]}</strong>: {b.remaining} days left of {b.allowance} (
-                    {b.approved} taken, {b.pending} waiting)
+                    <strong>{TYPES[b.leaveType]}</strong>: {b.remaining} days left of {b.allowance}
+                    {b.carried > 0 ? ` plus ${b.carried} carried forward` : ''} ({b.approved} taken,{' '}
+                    {b.pending} waiting)
                   </li>
                 ))}
               </ul>
@@ -395,6 +396,7 @@ function Hr({ campusId, yearId }: { campusId: string; yearId: string }) {
         <ProfileForm campusId={campusId} onSaved={reload} />
       </section>
       <AllowanceForm yearId={yearId} />
+      <CarryForm yearId={yearId} staff={staff.status === 'ready' ? staff.data : []} />
     </>
   );
 }
@@ -582,6 +584,86 @@ function AllowanceForm({ yearId }: { yearId: string }) {
       <p className="form__actions">
         <Button disabled={days.trim() === '' || !Number.isFinite(n) || n < 0} onClick={() => void save()}>
           Save allowance
+        </Button>
+      </p>
+    </section>
+  );
+}
+
+function CarryForm({ yearId, staff }: { yearId: string; staff: StaffMember[] }) {
+  const session = useApiSession();
+  const [person, setPerson] = useState('');
+  const [type, setType] = useState('EARNED');
+  const [days, setDays] = useState('');
+  const [reason, setReason] = useState('');
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const n = Number(days);
+  const who = person || staff[0]?.personId || '';
+  async function save() {
+    setError(null);
+    setSaved(false);
+    try {
+      await apiRequest(session, `/api/v1/academic-years/${yearId}/leave-carry-forward`, {
+        method: 'POST',
+        body: { personId: who, leaveType: type, days: n, reason: reason.trim() },
+      });
+      setSaved(true);
+      setDays('');
+      setReason('');
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+  if (staff.length === 0) return null;
+  return (
+    <section aria-labelledby="carry-h">
+      <h2 id="carry-h">Carry leave forward</h2>
+      <p className="muted">
+        Add days a person left unused last year to this year. It can be done once for each person and type.
+      </p>
+      <div className="form form--inline">
+        <Field label="Carry forward for">
+          {(p) => (
+            <select {...p} value={who} onChange={(e) => setPerson(e.target.value)}>
+              {staff.map((m) => (
+                <option key={m.personId} value={m.personId}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+        <Field label="Kind of leave to carry">
+          {(p) => (
+            <select {...p} value={type} onChange={(e) => setType(e.target.value)}>
+              {['CASUAL', 'SICK', 'EARNED'].map((k) => (
+                <option key={k} value={k}>
+                  {TYPES[k]}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+        <Field label="Days to carry">
+          {(p) => <input {...p} inputMode="decimal" value={days} onChange={(e) => setDays(e.target.value)} />}
+        </Field>
+        <Field label="Reason for carrying">
+          {(p) => <input {...p} value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} />}
+        </Field>
+      </div>
+      {error && (
+        <p className="notice" role="alert">
+          {error}
+        </p>
+      )}
+      {saved && <p role="status">Carried forward.</p>}
+      <p className="form__actions">
+        <Button
+          disabled={!who || !Number.isFinite(n) || n < 0.5 || reason.trim().length < 5}
+          onClick={() => void save()}
+        >
+          Carry forward
         </Button>
       </p>
     </section>
