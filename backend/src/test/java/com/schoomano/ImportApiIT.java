@@ -106,7 +106,7 @@ class ImportApiIT extends ApiITSupport {
         assertTrue(ownerString("""
             select s.code from person x join student_enrollment e on e.student_person_id = x.id
               join class_section s on s.id = e.class_section_id where x.school_ref = 'IMP-1'""").equals("A"));
-        assertEquals(1, ownerCount("select count(*) from audit_event where action = 'import.rolled_back'"));
+        assertEquals(1, ownerCount("select count(*) from audit_event where action = 'import.rolled_back' and resource_id = '" + third + "'"));
     }
 
     @Test

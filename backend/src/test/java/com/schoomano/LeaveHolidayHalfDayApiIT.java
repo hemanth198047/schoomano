@@ -17,7 +17,7 @@ class LeaveHolidayHalfDayApiIT extends ApiITSupport {
     static final String TENANT = "10000000-0000-4000-8000-000000000001";
     static final String CAMPUS = "12000000-0000-4000-8000-000000000001";
     static final String YEAR = "15000000-0000-4000-8000-000000000001";
-    static final String TEACHER = "13000000-0000-4000-8000-000000000d02";
+    static final String TEACHER = "13000000-0000-4000-8000-000000000a92";
     static final String REQUESTS = "/api/v1/academic-years/" + YEAR + "/leave-requests";
 
     private static MockHttpServletRequestBuilder json(MockHttpServletRequestBuilder b, String who, String body) {
@@ -47,8 +47,8 @@ class LeaveHolidayHalfDayApiIT extends ApiITSupport {
 
     @Test
     void holidaysAreNotLeaveDaysAndHalfDaysCountAsHalf() throws Exception {
-        staff("d01", "dev-hr-d01", "campus_admin");
-        staff("d02", "dev-tina-d02", "teacher");
+        staff("a91", "dev-hr-d01", "campus_admin");
+        staff("a92", "dev-tina-d02", "teacher");
         mvc.perform(json(put("/api/v1/campuses/" + CAMPUS + "/staff/" + TEACHER), "dev-hr-d01",
             "{\"employeeNo\":\"E-IT-D02\",\"designation\":\"Teacher\",\"employmentType\":\"FULL_TIME\",\"joinedOn\":\"2020-04-01\"}"))
             .andExpect(status().isOk());
