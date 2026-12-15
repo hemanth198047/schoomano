@@ -1068,6 +1068,14 @@ export interface ActivityMember {
   joinedOn: string;
 }
 
+export interface WaitlistEntry {
+  id: string;
+  studentId: string;
+  name: string;
+  position: number;
+  addedAt: string;
+}
+
 export interface ActivitySession {
   id: string;
   sessionDate: string;

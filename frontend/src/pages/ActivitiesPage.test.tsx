@@ -183,6 +183,7 @@ describe('ActivitiesPage', () => {
       if (url.endsWith('/members'))
         return { body: [{ id: 'm1', studentId: 's1', name: 'Anaya Rao', joinedOn: '2026-11-01' }] };
       if (url.endsWith('/sessions')) return { body: [] };
+      if (url.endsWith('/waitlist')) return { body: [] };
       if (url.endsWith('/activities')) return { body: [chess] };
       return { status: 404, body: { code: 'not_found', detail: 'no' } };
     });
@@ -216,5 +217,58 @@ describe('ActivitiesPage', () => {
     await user.type(screen.getByLabelText('Why is this being voided?'), 'Entered against the wrong child');
     await user.click(confirm);
     expect(calls.some((c) => c.url.endsWith('/activity-achievements/x1/void'))).toBe(true);
+  });
+  it('queues a child for a full activity and gives the first in line the seat', async () => {
+    let queue = [
+      { id: 'w1', studentId: 's2', name: 'Kabir Shah', position: 1, addedAt: '2026-12-01T10:00:00Z' },
+      { id: 'w2', studentId: 's3', name: 'Zoya Khan', position: 2, addedAt: '2026-12-02T10:00:00Z' },
+    ];
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/house-standings')) return { body: [] };
+      if (url.includes('/house-points')) return { body: [] };
+      if (url.endsWith('/houses')) return { body: [] };
+      if (url.endsWith('/members')) return { body: [] };
+      if (url.endsWith('/sessions')) return { body: [] };
+      if (url.endsWith('/achievements')) return { body: [] };
+      if (url.endsWith('/waitlist') && init.method === 'POST') return { status: 201, body: { id: 'w3' } };
+      if (url.endsWith('/waitlist')) return { body: queue };
+      if (url.endsWith('/promote')) {
+        queue = queue.slice(1).map((w) => ({ ...w, position: w.position - 1 }));
+        return { body: { memberId: 'm9' } };
+      }
+      if (url.includes('/students?')) {
+        return {
+          body: {
+            students: [
+              { id: 's4', displayName: 'Ishaan Roy', status: 'ENROLLED', guardians: 1, schoolRef: 'A4' },
+            ],
+          },
+        };
+      }
+      if (url.endsWith('/activities')) return { body: [{ ...chess, capacity: 1 }] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    renderWithApp(<ActivitiesPage me={person('campus_admin')} campuses={campuses} selectedCampusId="n" />);
+    await user.click(await screen.findByRole('button', { name: 'Open Chess Club' }));
+    expect(await screen.findByRole('button', { name: 'Give Kabir Shah the seat' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Give Zoya Khan the seat' })).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Find a child to wait'), 'Ishaan');
+    await user.click(screen.getAllByRole('button', { name: 'Search' }).at(-1)!);
+    await user.click(await screen.findByRole('button', { name: 'Queue Ishaan Roy' }));
+    expect(
+      calls.some(
+        (c) =>
+          c.url.endsWith('/activities/a1/waitlist') &&
+          c.init.method === 'POST' &&
+          String(c.init.body).includes('s4'),
+      ),
+    ).toBe(true);
+
+    await user.click(screen.getByRole('button', { name: 'Give Kabir Shah the seat' }));
+    expect(calls.some((c) => c.url.endsWith('/activity-waitlist/w1/promote'))).toBe(true);
+    expect(await screen.findByRole('button', { name: 'Give Zoya Khan the seat' })).toBeInTheDocument();
   });
 });

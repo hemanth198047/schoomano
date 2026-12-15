@@ -119,6 +119,7 @@ jobs:
           $P -f backend/db/tests/health_screening_test.sql
           $P -f backend/db/tests/authorised_collector_test.sql
           $P -f backend/db/tests/health_medication_test.sql
+          $P -f backend/db/tests/activity_waitlist_test.sql
           $P -f backend/db/tests/leave_carry_forward_test.sql
           $P -f backend/db/tests/admission_followup_test.sql
           $P -f backend/db/tests/compliance_test.sql

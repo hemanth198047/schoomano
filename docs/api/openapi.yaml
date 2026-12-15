@@ -4589,6 +4589,45 @@ paths:
       responses:
         '200': { description: The follow-up, content: { application/json: { schema: { $ref: '#/components/schemas/AdmissionFollowUp' } } } }
         '409': { description: already_closed, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/activities/{id}/waitlist:
+    get:
+      tags: [Activities]
+      summary: Children waiting for a seat, first in line first (ACTIVITY_READ)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: The queue, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/WaitlistEntry' } } } } }
+    post:
+      tags: [Activities]
+      summary: Queue an enrolled child for a full activity (ACTIVITY_MANAGE)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [studentId], properties: { studentId: { type: string, format: uuid } } }
+      responses:
+        '201': { description: Queued }
+        '409': { description: seats_available, already_member, already_waiting or activity_closed, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/activity-waitlist/{id}/promote:
+    post:
+      tags: [Activities]
+      summary: Give the first in line the seat that opened (ACTIVITY_MANAGE)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: The new membership }
+        '409': { description: not_first_in_line, activity_full, already_member or already_closed, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/activity-waitlist/{id}/remove:
+    post:
+      tags: [Activities]
+      summary: Take a child off the waiting list (ACTIVITY_MANAGE)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Removed }
+        '409': { description: already_closed, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
@@ -7144,6 +7183,14 @@ components:
         status: { type: string, enum: [OPEN, DONE, CANCELLED] }
         outcome: { type: string, nullable: true }
         overdue: { type: boolean }
+    WaitlistEntry:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        studentId: { type: string, format: uuid }
+        name: { type: string }
+        position: { type: integer }
+        addedAt: { type: string, format: date-time }
     TripReadiness:
       type: object
       properties:

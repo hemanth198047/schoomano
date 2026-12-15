@@ -65,6 +65,8 @@ public class ActivityController {
 
     public record MemberView(UUID id, UUID studentId, String name, LocalDate joinedOn) { }
 
+    public record WaitlistView(UUID id, UUID studentId, String name, int position, java.time.OffsetDateTime addedAt) { }
+
     public record SessionCreate(@NotNull LocalDate sessionDate, @Size(min = 2, max = 200) String topic) { }
 
     public record SessionView(UUID id, LocalDate sessionDate, String topic, int present, int absent) { }
@@ -212,6 +214,107 @@ public class ActivityController {
             }
             audit.write(jdbc, ctx, "activity.member_withdrawn", "activity_member", id.toString(), "SUCCESS", null, Map.of());
             return Map.of("status", "WITHDRAWN");
+        });
+    }
+
+    // ---- waiting list ----------------------------------------------------------------------------------------
+
+    @PostMapping("/activities/{id}/waitlist")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, UUID> wait(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody MemberCreate req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            manage(jdbc, ctx, activityCampus(jdbc, id));
+            try {
+                UUID entry = jdbc.queryForObject("insert into activity_waitlist (tenant_id, activity_id, student_person_id, added_by) values (?, ?, ?, ?) returning id",
+                    UUID.class, ctx.tenant().value(), id, req.studentId(), ctx.actor().personId());
+                audit.write(jdbc, ctx, "activity.waitlist_added", "student", req.studentId().toString(), "SUCCESS", null, Map.of("activityId", id.toString()));
+                return Map.of("id", entry);
+            } catch (DataIntegrityViolationException e) {
+                String m = String.valueOf(e.getMostSpecificCause().getMessage());
+                if (m.contains("activity_waitlist_one_waiting")) {
+                    throw new ApiException(HttpStatus.CONFLICT, "already_waiting", "This student is already on the waiting list.");
+                }
+                if (m.contains("seats left")) {
+                    throw new ApiException(HttpStatus.CONFLICT, "seats_available", "This activity still has seats; add the student directly.");
+                }
+                if (m.contains("already a member")) {
+                    throw new ApiException(HttpStatus.CONFLICT, "already_member", "This student is already in the activity.");
+                }
+                if (m.contains("closed")) {
+                    throw new ApiException(HttpStatus.CONFLICT, "activity_closed", "This activity is closed.");
+                }
+                throw ApiException.badRequest("invalid_member", "Only students enrolled in this academic year can wait.");
+            }
+        });
+    }
+
+    @GetMapping("/activities/{id}/waitlist")
+    public List<WaitlistView> waitlist(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            read(jdbc, ctx, activityCampus(jdbc, id));
+            return jdbc.query("""
+                select w.id, w.student_person_id, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')),
+                       row_number() over (order by w.added_at, w.id), w.added_at
+                  from activity_waitlist w join person p on p.tenant_id = w.tenant_id and p.id = w.student_person_id
+                 where w.activity_id = ? and w.status = 'WAITING' order by w.added_at, w.id
+                """, (rs, i) -> new WaitlistView(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getInt(4),
+                    rs.getObject(5, java.time.OffsetDateTime.class)), id);
+        });
+    }
+
+    /** The first in line takes the seat that opened; nobody jumps the queue. */
+    @PostMapping("/activity-waitlist/{id}/promote")
+    public Map<String, UUID> promote(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            var row = jdbc.query("select activity_id, student_person_id, status, added_at from activity_waitlist where id = ?",
+                (rs, i) -> new Object[] {rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getTimestamp(4)}, id)
+                .stream().findFirst().orElseThrow(ApiException::notFound);
+            UUID activityId = (UUID) row[0];
+            UUID studentId = (UUID) row[1];
+            manage(jdbc, ctx, activityCampus(jdbc, activityId));
+            if (!"WAITING".equals(row[2])) {
+                throw new ApiException(HttpStatus.CONFLICT, "already_closed", "This waiting list entry is already closed.");
+            }
+            Boolean first = jdbc.queryForObject("""
+                select not exists (select 1 from activity_waitlist o where o.activity_id = ? and o.status = 'WAITING'
+                                      and (o.added_at, o.id) < (select added_at, id from activity_waitlist where id = ?))
+                """, Boolean.class, activityId, id);
+            if (!Boolean.TRUE.equals(first)) {
+                throw new ApiException(HttpStatus.CONFLICT, "not_first_in_line", "Someone is ahead of this student on the waiting list.");
+            }
+            UUID memberId;
+            try {
+                memberId = jdbc.queryForObject("insert into activity_member (tenant_id, activity_id, student_person_id) values (?, ?, ?) returning id",
+                    UUID.class, ctx.tenant().value(), activityId, studentId);
+            } catch (DataIntegrityViolationException e) {
+                String m = String.valueOf(e.getMostSpecificCause().getMessage());
+                if (m.contains("activity full")) {
+                    throw new ApiException(HttpStatus.CONFLICT, "activity_full", "This activity has no seats left.");
+                }
+                if (m.contains("activity_one_active_member")) {
+                    throw new ApiException(HttpStatus.CONFLICT, "already_member", "This student is already in the activity.");
+                }
+                throw new ApiException(HttpStatus.CONFLICT, "activity_closed", "This activity is closed.");
+            }
+            jdbc.update("update activity_waitlist set status = 'PROMOTED', closed_by = ?, closed_at = now() where id = ?", ctx.actor().personId(), id);
+            audit.write(jdbc, ctx, "activity.waitlist_promoted", "student", studentId.toString(), "SUCCESS", null, Map.of("activityId", activityId.toString()));
+            return Map.of("memberId", memberId);
+        });
+    }
+
+    @PostMapping("/activity-waitlist/{id}/remove")
+    public Map<String, String> unwait(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID activityId = jdbc.query("select activity_id from activity_waitlist where id = ?", (rs, i) -> rs.getObject(1, UUID.class), id)
+                .stream().findFirst().orElseThrow(ApiException::notFound);
+            manage(jdbc, ctx, activityCampus(jdbc, activityId));
+            int n = jdbc.update("update activity_waitlist set status = 'REMOVED', closed_by = ?, closed_at = now() where id = ? and status = 'WAITING'",
+                ctx.actor().personId(), id);
+            if (n == 0) {
+                throw new ApiException(HttpStatus.CONFLICT, "already_closed", "This waiting list entry is already closed.");
+            }
+            audit.write(jdbc, ctx, "activity.waitlist_removed", "activity_waitlist", id.toString(), "SUCCESS", null, Map.of());
+            return Map.of("status", "REMOVED");
         });
     }
 

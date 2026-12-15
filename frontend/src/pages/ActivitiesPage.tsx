@@ -16,6 +16,7 @@ import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { Achievements, EditActivity } from './ActivityExtras';
+import { ActivityWaitlist } from './ActivityWaitlist';
 import { Houses } from './Houses';
 
 const has = (me: Me, ...keys: string[]) => me.roles.some((r) => keys.includes(r.roleKey));
@@ -289,6 +290,16 @@ function Detail({
           yearId={yearId}
           activityId={activity.id}
           onAdd={(id) => run(`/api/v1/activities/${activity.id}/members`, { studentId: id })}
+        />
+      )}
+      {manage && activity.capacity !== null && (
+        <ActivityWaitlist
+          activityId={activity.id}
+          yearId={yearId}
+          onSeatTaken={() => {
+            reloadMembers();
+            onChanged();
+          }}
         />
       )}
       <h3>Sessions</h3>
