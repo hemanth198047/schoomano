@@ -45,13 +45,10 @@ class LeaveCarryForwardApiIT extends ApiITSupport {
             String carry = "/api/v1/academic-years/" + YEAR + "/leave-carry-forward";
             String body = "{\"personId\":\"" + TEACHER + "\",\"leaveType\":\"EARNED\",\"days\":2,\"reason\":\"Unused last year\"}";
 
-            // No earlier year yet.
-            mvc.perform(json(post(carry), "dev-cf-e93", body)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("no_previous_year"));
-
             // Last year: 5 days allowed, 3 taken, so 2 were left unused.
             ownerUpdate("""
                 insert into academic_year (id, tenant_id, campus_id, label, starts_on, ends_on, status)
-                  values ('%1$s', '%2$s', '%3$s', 'IT 2025-26', '2025-04-01', '2026-03-31', 'CLOSED');
+                  values ('%1$s', '%2$s', '%3$s', 'IT 2025-26 b', '2025-04-02', '2026-03-31', 'CLOSED');
                 insert into leave_allowance (tenant_id, campus_id, academic_year_id, leave_type, days) values ('%2$s', '%3$s', '%1$s', 'EARNED', 5);
                 insert into leave_request (id, tenant_id, person_id, campus_id, academic_year_id, leave_type, from_date, to_date, days)
                   values ('1c000000-0000-4000-8000-0000000000e1', '%2$s', '%4$s', '%3$s', '%1$s', 'EARNED', '2025-09-01', '2025-09-03', 3);

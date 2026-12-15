@@ -181,7 +181,7 @@ public class HrController {
                        + coalesce((select sum(c.days) from leave_carry_forward c where c.person_id = ?::uuid and c.academic_year_id = y.id and c.leave_type = ?), 0)
                        - coalesce((select sum(l.days) from leave_request l where l.person_id = ?::uuid and l.academic_year_id = y.id and l.leave_type = ? and l.status = 'APPROVED'), 0), 0)
                   from academic_year y
-                 where y.campus_id = ? and y.ends_on < (select starts_on from academic_year where id = ?) order by y.ends_on desc limit 1
+                 where y.campus_id = ? and y.ends_on < (select starts_on from academic_year where id = ?) order by y.ends_on desc, y.starts_on desc limit 1
                 """, (rs, i) -> rs.getBigDecimal(1), req.leaveType(), req.personId(), req.leaveType(), req.personId(), req.leaveType(), year.campusId(), yearId);
             if (unused.isEmpty()) {
                 throw new ApiException(HttpStatus.CONFLICT, "no_previous_year", "There is no earlier year to carry leave from.");
