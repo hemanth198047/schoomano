@@ -4371,6 +4371,50 @@ paths:
       responses:
         '200': { description: The incident, content: { application/json: { schema: { $ref: '#/components/schemas/TransportIncident' } } } }
         '409': { description: already_notified or not_sendable, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/students/{studentId}/screenings:
+    get:
+      tags: [Health]
+      summary: A child's screenings, newest first, voided ones marked; the read is audited (nurse or case team)
+      parameters:
+        - { name: studentId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Screenings, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Screening' } } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [Health]
+      summary: Record a screening
+      parameters:
+        - { name: studentId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, result, screenedOn]
+              properties:
+                kind: { type: string, enum: [VISION, HEARING, DENTAL, GROWTH, OTHER] }
+                result: { type: string, enum: [NORMAL, FOLLOW_UP] }
+                findings: { type: string, maxLength: 500, description: Required when the result is FOLLOW_UP }
+                screenedOn: { type: string, format: date, description: Not in the future }
+      responses:
+        '201': { description: The screening, content: { application/json: { schema: { $ref: '#/components/schemas/Screening' } } } }
+        '400': { description: invalid_screening, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/students/{studentId}/screenings/{screeningId}/void:
+    post:
+      tags: [Health]
+      summary: Void a wrong screening once, with a reason of 10 or more characters
+      parameters:
+        - { name: studentId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: screeningId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 10, maxLength: 300 } } }
+      responses:
+        '200': { description: The screening, content: { application/json: { schema: { $ref: '#/components/schemas/Screening' } } } }
+        '404': { $ref: '#/components/responses/Problem' }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
@@ -6867,6 +6911,18 @@ components:
         resolvedAt: { type: string, format: date-time, nullable: true }
         notifiedAt: { type: string, format: date-time, nullable: true }
         notifiedCount: { type: integer, nullable: true }
+    Screening:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [VISION, HEARING, DENTAL, GROWTH, OTHER] }
+        result: { type: string, enum: [NORMAL, FOLLOW_UP] }
+        findings: { type: string, nullable: true }
+        screenedOn: { type: string, format: date }
+        recordedAt: { type: string, format: date-time }
+        recordedBy: { type: string }
+        voided: { type: boolean }
+        voidReason: { type: string, nullable: true }
     TripReadiness:
       type: object
       properties:

@@ -202,6 +202,73 @@ public class HealthController {
         });
     }
 
+    public record ScreeningCreate(@NotNull @Pattern(regexp = "^(VISION|HEARING|DENTAL|GROWTH|OTHER)$") String kind,
+                                  @NotNull @Pattern(regexp = "^(NORMAL|FOLLOW_UP)$") String result,
+                                  @Size(max = 500) String findings, @NotNull java.time.LocalDate screenedOn) { }
+
+    public record ScreeningView(UUID id, String kind, String result, String findings, java.time.LocalDate screenedOn,
+                                OffsetDateTime recordedAt, String recordedBy, boolean voided, String voidReason) { }
+
+    private static final String SCREENING_SQL = """
+        select v.id, v.kind, v.result, v.findings, v.screened_on, v.recorded_at,
+               trim(coalesce(r.given_name, '') || ' ' || coalesce(r.family_name, '')), v.voided_at is not null, v.void_reason
+          from health_screening v left join person r on r.tenant_id = v.tenant_id and r.id = v.recorded_by
+        """;
+
+    private static ScreeningView screeningRow(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new ScreeningView(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4), rs.getObject(5, java.time.LocalDate.class),
+            rs.getObject(6, OffsetDateTime.class), rs.getString(7), rs.getBoolean(8), rs.getString(9));
+    }
+
+    /** Screenings, newest first, voided ones included and marked. Same access as the health record; reading is audited. */
+    @GetMapping("/students/{studentId}/screenings")
+    public List<ScreeningView> screenings(RequestContext ctx, @PathVariable UUID studentId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireRestricted(jdbc, ctx, studentId);
+            audit.write(jdbc, ctx, "health.screenings_viewed", "student", studentId.toString(), "SUCCESS", null, Map.of());
+            return jdbc.query(SCREENING_SQL + " where v.student_person_id = ? order by v.screened_on desc, v.recorded_at desc",
+                (rs, i) -> screeningRow(rs), studentId);
+        });
+    }
+
+    @PostMapping("/students/{studentId}/screenings")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ScreeningView addScreening(RequestContext ctx, @PathVariable UUID studentId, @Valid @RequestBody ScreeningCreate req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireRestricted(jdbc, ctx, studentId);
+            UUID id;
+            try {
+                id = jdbc.queryForObject("""
+                    insert into health_screening (tenant_id, student_person_id, kind, result, findings, screened_on, recorded_by)
+                    values (?, ?, ?, ?, ?, ?, ?) returning id
+                    """, UUID.class, ctx.tenant().value(), studentId, req.kind(), req.result(), blankToNull(req.findings()), req.screenedOn(), ctx.actor().personId());
+            } catch (DataIntegrityViolationException e) {
+                throw ApiException.badRequest("invalid_screening", "A screening needs an enrolled child, a date that is not in the future, and findings when the child needs follow-up.");
+            }
+            audit.write(jdbc, ctx, "health.screening_recorded", "health_screening", id.toString(), "SUCCESS", null,
+                Map.of("studentId", studentId.toString(), "kind", req.kind(), "result", req.result()));
+            return jdbc.query(SCREENING_SQL + " where v.id = ?", (rs, i) -> screeningRow(rs), id).get(0);
+        });
+    }
+
+    @PostMapping("/students/{studentId}/screenings/{screeningId}/void")
+    public ScreeningView voidScreening(RequestContext ctx, @PathVariable UUID studentId, @PathVariable UUID screeningId,
+                                       @Valid @RequestBody VoidRequest req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireRestricted(jdbc, ctx, studentId);
+            int n = jdbc.update("""
+                update health_screening set voided_at = now(), voided_by = ?, void_reason = ?
+                 where id = ? and student_person_id = ? and voided_at is null
+                """, ctx.actor().personId(), req.reason().trim(), screeningId, studentId);
+            if (n == 0) {
+                throw ApiException.notFound();
+            }
+            audit.write(jdbc, ctx, "health.screening_voided", "health_screening", screeningId.toString(), "SUCCESS", req.reason().trim(),
+                Map.of("studentId", studentId.toString()));
+            return jdbc.query(SCREENING_SQL + " where v.id = ?", (rs, i) -> screeningRow(rs), screeningId).get(0);
+        });
+    }
+
     /** The only health information teachers and other operational staff may see: one short emergency line. */
     @GetMapping("/students/{studentId}/health-flag")
     public Flag flag(RequestContext ctx, @PathVariable UUID studentId) {
