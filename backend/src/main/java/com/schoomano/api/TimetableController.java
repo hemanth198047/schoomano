@@ -75,11 +75,11 @@ public class TimetableController {
 
     // ---- views and requests ---------------------------------------------------------------------------------
 
-    public record PeriodView(UUID id, int ordinal, String label, LocalTime startsAt, LocalTime endsAt, String kind) { }
+    public record PeriodView(UUID id, int ordinal, String label, LocalTime startsAt, LocalTime endsAt, String kind, boolean onSaturday) { }
 
     public record PeriodRequest(@Min(1) @Max(12) int ordinal, @NotBlank @Size(max = 40) String label,
                                 @NotNull LocalTime startsAt, @NotNull LocalTime endsAt,
-                                @NotNull @Pattern(regexp = "LESSON|BREAK") String kind) { }
+                                @NotNull @Pattern(regexp = "LESSON|BREAK") String kind, Boolean onSaturday) { }
 
     public record PeriodsRequest(@NotNull @Size(min = 1, max = 12) List<@Valid PeriodRequest> periods) { }
 
@@ -132,6 +132,8 @@ public class TimetableController {
     public List<PeriodView> replacePeriods(RequestContext ctx, @PathVariable UUID campusId, @Valid @RequestBody PeriodsRequest req) {
         List<BellSchedule.Slot> slots = req.periods().stream()
             .map(p -> new BellSchedule.Slot(p.ordinal(), p.label().trim(), p.startsAt(), p.endsAt(), "BREAK".equals(p.kind()))).toList();
+        java.util.Map<Integer, Boolean> saturday = new java.util.HashMap<>();
+        req.periods().forEach(p -> saturday.put(p.ordinal(), p.onSaturday() == null || p.onSaturday()));
         List<String> problems = BellSchedule.problems(slots);
         if (!problems.isEmpty()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "invalid_schedule", "The school day needs a few changes.",
@@ -154,12 +156,12 @@ public class TimetableController {
             jdbc.update("delete from period where campus_id = ? and ordinal <> all (?::int[])", campusId, keep.toArray(new Integer[0]));
             for (BellSchedule.Slot s : slots) {
                 jdbc.update("""
-                    insert into period (tenant_id, campus_id, ordinal, label, starts_at, ends_at, is_break)
-                    values (?, ?, ?, ?, ?, ?, ?)
+                    insert into period (tenant_id, campus_id, ordinal, label, starts_at, ends_at, is_break, on_saturday)
+                    values (?, ?, ?, ?, ?, ?, ?, ?)
                     on conflict (tenant_id, campus_id, ordinal)
                     do update set label = excluded.label, starts_at = excluded.starts_at, ends_at = excluded.ends_at,
-                                  is_break = excluded.is_break
-                    """, ctx.tenant().value(), campusId, s.ordinal(), s.label(), s.startsAt(), s.endsAt(), s.isBreak());
+                                  is_break = excluded.is_break, on_saturday = excluded.on_saturday
+                    """, ctx.tenant().value(), campusId, s.ordinal(), s.label(), s.startsAt(), s.endsAt(), s.isBreak(), saturday.get(s.ordinal()));
             }
             audit.write(jdbc, ctx, "timetable.periods_replaced", "campus", campusId.toString(), "SUCCESS", null,
                 Map.of("periods", slots.size()));
@@ -561,9 +563,9 @@ public class TimetableController {
     }
 
     private static List<PeriodView> loadPeriods(JdbcTemplate jdbc, UUID campusId) {
-        return jdbc.query("select id, ordinal, label, starts_at, ends_at, is_break from period where campus_id = ? order by ordinal",
+        return jdbc.query("select id, ordinal, label, starts_at, ends_at, is_break, on_saturday from period where campus_id = ? order by ordinal",
             (rs, i) -> new PeriodView(rs.getObject(1, UUID.class), rs.getInt(2), rs.getString(3),
-                rs.getObject(4, LocalTime.class), rs.getObject(5, LocalTime.class), rs.getBoolean(6) ? "BREAK" : "LESSON"), campusId);
+                rs.getObject(4, LocalTime.class), rs.getObject(5, LocalTime.class), rs.getBoolean(6) ? "BREAK" : "LESSON", rs.getBoolean(7)), campusId);
     }
 
     private StatusView statusOf(JdbcTemplate jdbc, UUID yearId) {

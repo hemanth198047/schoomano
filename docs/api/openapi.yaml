@@ -6722,6 +6722,7 @@ components:
         startsAt: { type: string, example: "08:30" }
         endsAt: { type: string, example: "09:15" }
         kind: { type: string, enum: [LESSON, BREAK] }
+        onSaturday: { type: boolean, default: true, description: "False when no lesson is held in this period on Saturdays" }
     Room:
       type: object
       properties:

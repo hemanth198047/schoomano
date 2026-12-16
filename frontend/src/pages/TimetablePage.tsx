@@ -90,7 +90,7 @@ function Planner({ campuses, selectedCampusId }: { campuses: Campus[]; selectedC
     campusId === null ? null : `/api/v1/campuses/${campusId}/academic-structure`,
   );
   const yearId = structure.status === 'ready' ? (structure.data.year?.id ?? null) : null;
-  const [periods] = useApiResource<TimetablePeriod[]>(
+  const [periods, reloadPeriods] = useApiResource<TimetablePeriod[]>(
     campusId ? `/api/v1/campuses/${campusId}/periods` : null,
   );
   const [teachers] = useApiResource<TeacherOption[]>(
@@ -287,6 +287,8 @@ function Planner({ campuses, selectedCampusId }: { campuses: Campus[]; selectedC
                       <td key={d}>
                         {p.kind === 'BREAK' ? (
                           <em>Break</em>
+                        ) : d === 'Saturday' && p.onSaturday === false ? (
+                          <em>Not held</em>
                         ) : e ? (
                           <>
                             {e.subjectName}
@@ -404,6 +406,17 @@ function Planner({ campuses, selectedCampusId }: { campuses: Campus[]; selectedC
             Add lesson
           </Button>
         </form>
+      )}
+
+      {campusId && periods.status === 'ready' && (
+        <SaturdayPeriods
+          campusId={campusId}
+          periods={periods.data}
+          onSaved={() => {
+            reloadPeriods();
+            reloadEntries();
+          }}
+        />
       )}
 
       {yearId && (
@@ -538,6 +551,74 @@ function SubstitutionsPanel({ yearId, teachers }: { yearId: string; teachers: Te
           ))}
         </ul>
       )}
+    </section>
+  );
+}
+
+/** Which lesson periods run on a Saturday, for campuses with a short Saturday. */
+function SaturdayPeriods({
+  campusId,
+  periods,
+  onSaved,
+}: {
+  campusId: string;
+  periods: TimetablePeriod[];
+  onSaved: () => void;
+}) {
+  const session = useApiSession();
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  async function toggle(target: TimetablePeriod, held: boolean) {
+    setBusy(true);
+    setProblem(null);
+    setNotice(null);
+    try {
+      await apiRequest(session, `/api/v1/campuses/${campusId}/periods`, {
+        method: 'PUT',
+        body: {
+          periods: periods.map((p) => ({
+            ordinal: p.ordinal,
+            label: p.label,
+            startsAt: p.startsAt,
+            endsAt: p.endsAt,
+            kind: p.kind,
+            onSaturday: p.id === target.id ? held : p.onSaturday !== false,
+          })),
+        },
+      });
+      setNotice(`${target.label} is ${held ? 'now' : 'no longer'} held on Saturdays.`);
+      onSaved();
+    } catch (e) {
+      setProblem(e instanceof ApiError ? e.detail : 'That change could not be saved.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section aria-label="Saturday periods">
+      <h3>Periods held on Saturday</h3>
+      {problem && <p role="alert">{problem}</p>}
+      {notice && <p role="status">{notice}</p>}
+      <ul className="list">
+        {periods
+          .filter((p) => p.kind === 'LESSON')
+          .map((p) => (
+            <li key={p.id}>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={p.onSaturday !== false}
+                  disabled={busy}
+                  onChange={(ev) => void toggle(p, ev.target.checked)}
+                />{' '}
+                {p.label}
+              </label>
+            </li>
+          ))}
+      </ul>
     </section>
   );
 }

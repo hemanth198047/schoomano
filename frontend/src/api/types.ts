@@ -292,6 +292,8 @@ export interface TimetablePeriod {
   startsAt: string;
   endsAt: string;
   kind: 'LESSON' | 'BREAK';
+  /** False when the period is not held on Saturdays; missing means held. */
+  onSaturday?: boolean;
 }
 
 export interface TimetableEntry {

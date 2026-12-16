@@ -15,7 +15,7 @@ web (mobile where useful), tests, docs, CI. The detail for each module is in its
 8. **M12 health** (M): ~~medication schedules and consent~~ (B131), ~~vaccination records~~ (B72, B73), ~~screening records~~ (B129), parent-supplied forms, ~~notify guardians from a visit~~ (B74), guardian view of own child, trip and transport flag views.
 
 ## Wave B. Running the school day to day
-9. **M05 timetable** (M): ~~room clash screen~~ (the Timetable page already lists teacher and room clashes in words and blocks publishing), ~~bulk timetable import~~ (B75), ~~period swaps~~ (B137), Saturday-only schedules.
+9. **M05 timetable** (M): ~~room clash screen~~ (the Timetable page already lists teacher and room clashes in words and blocks publishing), ~~bulk timetable import~~ (B75), ~~period swaps~~ (B137), ~~Saturday-only schedules~~ (B146).
 10. **M16 HR** (L): ~~half-day leave, holiday calendar in the day count~~ (B76), ~~carry-forward~~ (B132), leave linked to substitutions, staff attendance, contracts and documents, exit workflow, edit after leaving; payroll records (L, last).
 11. **M15 finance** (L): purchase orders and goods received, quotes and comparison, partial payments, ledger and chart of accounts, bank reconciliation, budget carry-over, group consolidated reports, ~~vendor edit screen~~ (B78).
 12. **M17 transport** (M): ~~guardian boarding notices~~ (B77), ~~edit routes and vehicles~~ (B104, B107), ~~reorder stops~~ (B105), fees linkage, ~~authorised pick-up adults~~ (B130), ~~incident log~~ (B128), ~~driver and vehicle documents~~ (B135). (GPS tracking needs hardware, outside.)

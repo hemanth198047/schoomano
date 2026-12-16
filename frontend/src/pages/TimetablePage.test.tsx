@@ -197,4 +197,25 @@ describe('TimetablePage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Swap with Science on Monday, Period 3' }));
     expect(await screen.findByText('Lessons swapped.')).toBeInTheDocument();
   });
+
+  it('lets an administrator choose which periods run on Saturday', async () => {
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/timetable/me')) return { body: [] };
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/periods')) return { body: periods };
+      if (url.includes('/teachers')) return { body: [] };
+      if (url.includes('/timetable/status'))
+        return { body: { status: 'DRAFT', version: 0, publishedAt: null, clashes: [] } };
+      if (url.includes('/timetable')) return { body: [] };
+      if (url.includes('/substitutions')) return { body: [] };
+      return { status: 404, body: { code: 'not_found', detail: init.method ?? 'no' } };
+    });
+    renderWithApp(<TimetablePage me={admin} campuses={campuses} selectedCampusId="n" />);
+    const box = await screen.findByRole('checkbox', { name: 'Period 1' });
+    expect(box).toBeChecked();
+    await userEvent.click(box);
+    expect(await screen.findByText('Period 1 is no longer held on Saturdays.')).toBeInTheDocument();
+    const put = calls.find((c) => c.init.method === 'PUT' && c.url.includes('/periods'));
+    expect(JSON.parse(String(put?.init.body)).periods[0]).toMatchObject({ ordinal: 1, onSaturday: false });
+  });
 });

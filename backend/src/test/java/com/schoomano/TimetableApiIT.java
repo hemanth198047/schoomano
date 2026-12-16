@@ -41,6 +41,37 @@ class TimetableApiIT extends ApiITSupport {
     }
 
     @Test
+    void aPeriodCanBeMarkedAsNotHeldOnSaturdayAndRestored() throws Exception {
+        String url = "/api/v1/campuses/" + NORTH + "/periods";
+        String current = mvc.perform(as(get(url), "dev-asha")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[3].onSaturday").value(true))
+            .andReturn().getResponse().getContentAsString();
+        java.util.function.Function<Boolean, String> body = held -> {
+            StringBuilder b = new StringBuilder("{\"periods\":[");
+            for (int i = 0; i < 8; i++) {
+                if (i > 0) b.append(',');
+                String kind = JsonPath.read(current, "$[" + i + "].kind");
+                b.append("{\"ordinal\":").append(JsonPath.<Integer>read(current, "$[" + i + "].ordinal"))
+                    .append(",\"label\":\"").append(JsonPath.<String>read(current, "$[" + i + "].label"))
+                    .append("\",\"startsAt\":\"").append(JsonPath.<String>read(current, "$[" + i + "].startsAt"))
+                    .append("\",\"endsAt\":\"").append(JsonPath.<String>read(current, "$[" + i + "].endsAt"))
+                    .append("\",\"kind\":\"").append(kind).append("\",\"onSaturday\":")
+                    .append(i == 3 ? held : true).append('}');
+            }
+            return b.append("]}").toString();
+        };
+        try {
+            mvc.perform(json(put(url), "dev-asha", body.apply(false))).andExpect(status().isOk());
+            mvc.perform(as(get(url), "dev-asha"))
+                .andExpect(jsonPath("$[3].onSaturday").value(false))
+                .andExpect(jsonPath("$[0].onSaturday").value(true));
+        } finally {
+            mvc.perform(json(put(url), "dev-asha", body.apply(true))).andExpect(status().isOk());
+        }
+        mvc.perform(as(get(url), "dev-asha")).andExpect(jsonPath("$[3].onSaturday").value(true));
+    }
+
+    @Test
     void theBellScheduleIsReadableChangeableByManagersAndMustBeSensible() throws Exception {
         mvc.perform(as(get("/api/v1/campuses/" + NORTH + "/periods"), "dev-ravi"))
             .andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(8)))
