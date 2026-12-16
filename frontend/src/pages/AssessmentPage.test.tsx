@@ -205,4 +205,35 @@ describe('AssessmentPage', () => {
       entries: [{ studentId: 'st1', comment: 'A careful reader.' }],
     });
   });
+
+  it('lets a teacher grade the co-scholastic areas', async () => {
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/co-scholastic') && init.method === 'PUT') return { body: {} };
+      if (url.includes('/assessments?')) return { body: [assessment] };
+      if (url.includes('/report-preview'))
+        return {
+          body: {
+            ...preview,
+            students: [{ ...preview.students[0], coScholastic: { ART: 'B' } }],
+          },
+        };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    renderWithApp(<AssessmentPage me={teacher} campuses={campuses} selectedCampusId="n" />);
+    await userEvent.selectOptions(await screen.findByLabelText('Class'), 's5a');
+    await userEvent.selectOptions(screen.getByLabelText('Term'), 'term1');
+    const art = await screen.findByLabelText('Art for Anaya Rao');
+    expect(art).toHaveValue('B');
+    const save = screen.getByRole('button', { name: 'Save grades' });
+    expect(save).toBeDisabled();
+    await userEvent.selectOptions(art, 'A');
+    await userEvent.selectOptions(screen.getByLabelText('Discipline for Anaya Rao'), 'C');
+    await userEvent.click(save);
+    const put = calls.find((c) => c.url.includes('/co-scholastic') && c.init.method === 'PUT');
+    expect(JSON.parse(String(put?.init.body)).entries).toEqual([
+      expect.objectContaining({ area: 'ART', grade: 'A' }),
+      expect.objectContaining({ area: 'DISCIPLINE', grade: 'C' }),
+    ]);
+  });
 });

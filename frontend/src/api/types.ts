@@ -605,6 +605,7 @@ export interface StudentPreview {
   classSize?: number;
   classAverage?: number;
   comment?: string | null;
+  coScholastic?: Record<string, string>;
 }
 
 export interface ReportPreview {

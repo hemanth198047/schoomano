@@ -15,6 +15,7 @@ import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
 import { Field } from '../components/Field';
+import { ChildReportCards, AREA_LABEL } from './ReportCardsView';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
@@ -35,7 +36,20 @@ interface SectionChoice {
 const KIND_LABEL: Record<MarkKind, string> = { SCORED: 'Score', ABSENT: 'Absent', EXEMPT: 'Exempt' };
 const message = (e: unknown) => (e instanceof ApiError ? e.detail : 'Something went wrong. Try again.');
 
-export function AssessmentPage({
+export function AssessmentPage(props: { me: Me; campuses: Campus[]; selectedCampusId: string | null }) {
+  const { me } = props;
+  if (me.roles.length === 0 && me.children.length > 0) {
+    return (
+      <>
+        <PageHeader title="Report cards" lead="Your child's published report cards, newest first." />
+        <ChildReportCards me={me} />
+      </>
+    );
+  }
+  return <StaffAssessment {...props} />;
+}
+
+function StaffAssessment({
   me,
   campuses,
   selectedCampusId,
@@ -473,6 +487,7 @@ function ReportCards({ me, sectionId, termId }: { me: Me; sectionId: string; ter
   const [busy, setBusy] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [commentInfo, setCommentInfo] = useState<string | null>(null);
+  const [areaDrafts, setAreaDrafts] = useState<Record<string, string>>({});
   if (preview.status === 'loading') return <LoadingState label="Checking report cards" />;
   if (preview.status === 'error') return <ErrorState error={preview.error} onRetry={reload} />;
   const p = preview.data;
@@ -491,6 +506,35 @@ function ReportCards({ me, sectionId, termId }: { me: Me; sectionId: string; ter
       });
       setDrafts({});
       setCommentInfo(`Saved ${edited.length} comment${edited.length === 1 ? '' : 's'}.`);
+      reload();
+    } catch (e) {
+      setCommentInfo(message(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const areaKey = (studentId: string, area: string) => `${studentId}|${area}`;
+  const areaEdits = Object.entries(areaDrafts).filter(([k, v]) => {
+    const [studentId, area] = k.split('|');
+    return v !== (p.students.find((s) => s.studentId === studentId)?.coScholastic?.[area ?? ''] ?? '');
+  });
+
+  async function saveAreas() {
+    setBusy(true);
+    setCommentInfo(null);
+    try {
+      await apiRequest(session, `/api/v1/sections/${sectionId}/co-scholastic?termId=${termId}`, {
+        method: 'PUT',
+        body: {
+          entries: areaEdits.map(([k, grade]) => {
+            const [studentId, area] = k.split('|');
+            return { studentId, area, grade };
+          }),
+        },
+      });
+      setAreaDrafts({});
+      setCommentInfo(`Saved ${areaEdits.length} grade${areaEdits.length === 1 ? '' : 's'}.`);
       reload();
     } catch (e) {
       setCommentInfo(message(e));
@@ -597,6 +641,42 @@ function ReportCards({ me, sectionId, termId }: { me: Me; sectionId: string; ter
             </Button>
           </p>
           <p className="muted">A comment added after publishing makes a corrected report card.</p>
+        </div>
+      )}
+      {p.ready && canEnterMarks(me) && (
+        <div>
+          <h3>Co-scholastic grades</h3>
+          <p className="muted">Grade each area from A to E. Leave blank for none.</p>
+          {p.students.map((s) => (
+            <fieldset key={s.studentId}>
+              <legend>{s.name}</legend>
+              {Object.keys(AREA_LABEL).map((area) => (
+                <Field key={area} label={`${AREA_LABEL[area]} for ${s.name}`}>
+                  {(f) => (
+                    <select
+                      {...f}
+                      value={areaDrafts[areaKey(s.studentId, area)] ?? s.coScholastic?.[area] ?? ''}
+                      onChange={(e) =>
+                        setAreaDrafts({ ...areaDrafts, [areaKey(s.studentId, area)]: e.target.value })
+                      }
+                    >
+                      <option value="">—</option>
+                      {['A', 'B', 'C', 'D', 'E'].map((g) => (
+                        <option key={g} value={g}>
+                          {g}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </Field>
+              ))}
+            </fieldset>
+          ))}
+          <p className="form__actions">
+            <Button busy={busy} disabled={areaEdits.length === 0} onClick={() => void saveAreas()}>
+              Save grades
+            </Button>
+          </p>
         </div>
       )}
       {revising && canPublish(me) && (

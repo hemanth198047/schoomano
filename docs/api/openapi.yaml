@@ -4771,6 +4771,17 @@ paths:
       responses:
         '200': {description: Lessons and counts}
         '404': {description: Not visible to the caller}
+  /api/v1/sections/{sectionId}/co-scholastic:
+    get:
+      summary: Co-scholastic grades written for a class and term (query termId)
+      parameters: [{name: sectionId, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '200': {description: Areas and grades by student}
+    put:
+      summary: Write grades A to E for ART, PHYSICAL_EDUCATION, WORK_EDUCATION or DISCIPLINE (empty grade removes); class teacher only
+      parameters: [{name: sectionId, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '200': {description: Areas and grades by student}
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

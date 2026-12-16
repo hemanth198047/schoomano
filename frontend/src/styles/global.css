@@ -844,3 +844,19 @@ code {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Printing a report card: only the card, none of the navigation. */
+@media print {
+  .rail,
+  .scope-bar,
+  .skip-link,
+  .no-print {
+    display: none !important;
+  }
+  .shell {
+    display: block;
+  }
+  .report-card {
+    break-inside: avoid;
+  }
+}

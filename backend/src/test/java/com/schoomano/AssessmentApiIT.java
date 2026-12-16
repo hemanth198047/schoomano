@@ -207,6 +207,30 @@ class AssessmentApiIT extends ApiITSupport {
 
         // A frozen card keeps its grade scale even if the scale later changes (the snapshot carries the bands).
         assertEquals(1, ownerCount("select count(*) from report_card where class_section_id = " + SECTION_SQL + " and jsonb_exists(grade_scale, 'bands') and revision = 1 and student_person_id = '" + S1 + "'"));
+
+        // B142 co-scholastic grades: the class teacher grades four areas A to E; publishing freezes them onto the card.
+        String areas = base + "/co-scholastic?termId=" + term;
+        String artA = "{\"entries\":[{\"studentId\":\"" + S1 + "\",\"area\":\"ART\",\"grade\":\"a\"},{\"studentId\":\"" + S1 + "\",\"area\":\"DISCIPLINE\",\"grade\":\"B\"}]}";
+        mvc.perform(json(put(areas), "dev-g1111", artA)).andExpect(status().isNotFound());
+        mvc.perform(json(put(areas), "dev-ravi", artA.replace("ART", "MATHS"))).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("invalid_area"));
+        mvc.perform(json(put(areas), "dev-ravi", artA.replace("\"a\"", "\"F\""))).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("invalid_grade"));
+        mvc.perform(json(put(areas), "dev-ravi", artA.replace(S1, "13000000-0000-4000-8000-000000000021"))).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("not_in_class"));
+        mvc.perform(json(put(areas), "dev-ravi", artA)).andExpect(status().isOk()).andExpect(jsonPath("$.grades['" + S1 + "'].ART").value("A"))
+            .andExpect(jsonPath("$.grades['" + S1 + "'].DISCIPLINE").value("B"));
+        mvc.perform(as(get(areas), "dev-ravi")).andExpect(status().isOk()).andExpect(jsonPath("$.areas.length()").value(4));
+        mvc.perform(as(get(base + "/report-preview?termId=" + term), "dev-asha")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.students[?(@.name=='Ishaan Synthetic')].changed").value(hasItem(true)))
+            .andExpect(jsonPath("$.students[?(@.name=='Ishaan Synthetic')].coScholastic.ART").value(hasItem("A")));
+        mvc.perform(json(post(base + "/report-cards/publish?termId=" + term), "dev-asha", "{\"reason\":\"Added the co-scholastic grades\"}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.published").value(1));
+        mvc.perform(as(get("/api/v1/students/" + S1 + "/report-cards"), "dev-g1111")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].revision").value(3)).andExpect(jsonPath("$[0].coScholastic.ART").value("A"))
+            .andExpect(jsonPath("$[0].coScholastic.DISCIPLINE").value("B"));
+        // A later change of grade is a pending change; the published card keeps the grade it was given.
+        mvc.perform(json(put(areas), "dev-ravi", "{\"entries\":[{\"studentId\":\"" + S1 + "\",\"area\":\"ART\",\"grade\":\"C\"}]}")).andExpect(status().isOk());
+        assertEquals(1, ownerCount("select count(*) from report_card where student_person_id = '" + S1 + "' and revision = 3 and co_scholastic->>'ART' = 'A'"));
+        mvc.perform(as(get(base + "/report-preview?termId=" + term), "dev-asha")).andExpect(jsonPath("$.students[?(@.name=='Ishaan Synthetic')].changed").value(hasItem(true)));
     }
 
     private static String entry(String student, String kind, String marks) {
