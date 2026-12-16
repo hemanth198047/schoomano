@@ -236,7 +236,7 @@ class AssessmentApiIT extends ApiITSupport {
         ownerUpdate("""
             insert into config_version (id, tenant_id, config_key, scope_level, scope_id, version, value, effective_from, status, change_note, created_by, published_by, published_at)
             values ('1b000000-0000-4000-8000-0000000b1143', '%s', 'assessment.grade_scale', 'CAMPUS', '12000000-0000-4000-8000-000000000001', 1,
-                    '{"bands":[{"grade":"Z","minPercent":0}]}', '2020-01-01T00:00:00Z', 'PUBLISHED', 'IT campus scale',
+                    '{"bands":[{"grade":"Z","minPercent":50},{"grade":"Y","minPercent":0}]}', '2020-01-01T00:00:00Z', 'PUBLISHED', 'IT campus scale',
                     '13000000-0000-4000-8000-000000000001', '13000000-0000-4000-8000-000000000001', now())
             """.formatted(TENANT));
         try {
