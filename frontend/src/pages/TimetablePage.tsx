@@ -121,12 +121,15 @@ function Planner({ campuses, selectedCampusId }: { campuses: Campus[]; selectedC
   const subjects = (programme?.subjects ?? []).filter((s) => s.status === 'ACTIVE');
   const lessonPeriods = periods.status === 'ready' ? periods.data.filter((p) => p.kind === 'LESSON') : [];
 
+  const [swapFrom, setSwapFrom] = useState<string | null>(null);
+
   async function act(path: string, method: string, body?: unknown, done?: string) {
     setBusy(true);
     setProblems([]);
     setNotice(null);
     try {
       await apiRequest(session, path, { method, body });
+      setSwapFrom(null);
       if (done) setNotice(done);
       reloadEntries();
       reloadStatus();
@@ -304,7 +307,36 @@ function Planner({ campuses, selectedCampusId }: { campuses: Campus[]; selectedC
                               }
                             >
                               Remove
-                            </Button>
+                            </Button>{' '}
+                            {swapFrom === null ? (
+                              <Button
+                                variant="quiet"
+                                aria-label={`Swap ${e.subjectName} on ${d}, ${p.label}`}
+                                onClick={() => setSwapFrom(e.id)}
+                              >
+                                Swap
+                              </Button>
+                            ) : swapFrom === e.id ? (
+                              <Button variant="quiet" onClick={() => setSwapFrom(null)}>
+                                Cancel swap
+                              </Button>
+                            ) : (
+                              <Button
+                                variant="quiet"
+                                busy={busy}
+                                aria-label={`Swap with ${e.subjectName} on ${d}, ${p.label}`}
+                                onClick={() =>
+                                  void act(
+                                    `/api/v1/timetable/entries/${swapFrom}/swap`,
+                                    'POST',
+                                    { withEntryId: e.id },
+                                    'Lessons swapped.',
+                                  )
+                                }
+                              >
+                                Swap here
+                              </Button>
+                            )}
                           </>
                         ) : (
                           '—'

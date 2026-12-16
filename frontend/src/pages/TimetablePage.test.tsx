@@ -125,4 +125,76 @@ describe('TimetablePage', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Publish timetable' }));
     expect(await screen.findByText(/Ravi teaches two classes in Period 1/)).toBeInTheDocument();
   });
+
+  it('swaps two lessons of the class and shows the clash reason when refused', async () => {
+    const lesson = (id: string, day: number, ordinal: number, subject: string, teacher: string) => ({
+      id,
+      sectionId: 's8a',
+      sectionLabel: 'Grade 8 A',
+      day,
+      periodId: `p${ordinal}`,
+      periodOrdinal: ordinal,
+      periodLabel: `Period ${ordinal}`,
+      subjectId: subject,
+      subjectName: subject,
+      teacherId: teacher,
+      teacherName: teacher,
+      roomId: null,
+      roomName: null,
+    });
+    let refuse = true;
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/timetable/me')) return { body: [] };
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/periods'))
+        return {
+          body: [
+            {
+              id: 'p1',
+              ordinal: 1,
+              label: 'Period 1',
+              startsAt: '08:30:00',
+              endsAt: '09:15:00',
+              kind: 'LESSON',
+            },
+            {
+              id: 'p3',
+              ordinal: 3,
+              label: 'Period 3',
+              startsAt: '09:30:00',
+              endsAt: '10:15:00',
+              kind: 'LESSON',
+            },
+          ],
+        };
+      if (url.includes('/teachers')) return { body: [] };
+      if (url.includes('/timetable/status'))
+        return { body: { status: 'DRAFT', version: 0, publishedAt: null, clashes: [] } };
+      if (url.endsWith('/swap') && init.method === 'POST') {
+        if (refuse) {
+          refuse = false;
+          return {
+            status: 409,
+            body: { code: 'timetable_rejected', detail: 'Sunita is already teaching at that time.' },
+          };
+        }
+        return { body: [] };
+      }
+      if (url.includes('/timetable'))
+        return { body: [lesson('e1', 1, 1, 'Maths', 'Ravi'), lesson('e2', 1, 3, 'Science', 'Sunita')] };
+      if (url.includes('/substitutions')) return { body: [] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    renderWithApp(<TimetablePage me={admin} campuses={campuses} selectedCampusId="n" />);
+    await userEvent.selectOptions(await screen.findByLabelText('Class'), 's8a');
+    await userEvent.click(await screen.findByRole('button', { name: 'Swap Maths on Monday, Period 1' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Swap with Science on Monday, Period 3' }));
+    expect(await screen.findByText(/Sunita is already teaching/)).toBeInTheDocument();
+    expect(JSON.parse(String(calls.find((c) => c.url.endsWith('/e1/swap'))?.init.body))).toEqual({
+      withEntryId: 'e2',
+    });
+    // The first lesson stays chosen after a refusal, so the office can pick another partner or retry.
+    await userEvent.click(screen.getByRole('button', { name: 'Swap with Science on Monday, Period 3' }));
+    expect(await screen.findByText('Lessons swapped.')).toBeInTheDocument();
+  });
 });

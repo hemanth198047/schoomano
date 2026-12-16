@@ -113,6 +113,8 @@ public class TimetableController {
     public record MyLesson(LocalDate date, int periodOrdinal, String periodLabel, LocalTime startsAt, LocalTime endsAt,
                            String sectionLabel, String subjectName, String roomName, String coverFor) { }
 
+    public record SwapRequest(@NotNull UUID withEntryId) { }
+
     public record UnpublishRequest(@NotBlank @Size(min = 10, max = 500) String reason) { }
 
     // ---- bell schedule --------------------------------------------------------------------------------------
@@ -293,6 +295,42 @@ public class TimetableController {
                 """, req.subjectId(), req.teacherId(), clearRoom, req.roomId(), entryId);
             audit.write(jdbc, ctx, "timetable.lesson_changed", "timetable_entry", entryId.toString(), "SUCCESS", null, Map.of());
             return jdbc.queryForObject(ENTRY_SQL + " where e.id = ?", TimetableController::entry, entryId);
+        }));
+    }
+
+    /**
+     * Swaps two lessons of the same class: each takes the other's subject, teacher and room, so the two periods trade places.
+     * The database refuses it, in words, if either teacher or room would then be double-booked.
+     */
+    @PostMapping("/timetable/entries/{entryId}/swap")
+    public List<EntryView> swap(RequestContext ctx, @PathVariable UUID entryId, @Valid @RequestBody SwapRequest req) {
+        return guarded(() -> tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID yearId = yearOf(jdbc, entryId);
+            AcademicAccess.Year year = access.loadYear(jdbc, ctx, yearId);
+            requireManage(jdbc, ctx, "timetable", access.campusPath(jdbc, ctx, year.campusId()));
+            if (entryId.equals(req.withEntryId())) {
+                throw ApiException.badRequest("same_lesson", "Choose a different lesson to swap with.");
+            }
+            var rows = jdbc.queryForList("""
+                select a.class_section_id as sa, b.class_section_id as sb, a.academic_year_id as ya, b.academic_year_id as yb
+                  from timetable_entry a, timetable_entry b where a.id = ? and b.id = ?
+                """, entryId, req.withEntryId());
+            if (rows.isEmpty()) {
+                throw ApiException.notFound();
+            }
+            if (!rows.get(0).get("sa").equals(rows.get(0).get("sb"))) {
+                throw ApiException.badRequest("different_class", "Only two lessons of the same class can be swapped.");
+            }
+            // Park the first lesson's details, move the second's into it, then the parked ones into the second.
+            var a = jdbc.queryForMap("select subject_id, teacher_person_id, room_id from timetable_entry where id = ?", entryId);
+            var b = jdbc.queryForMap("select subject_id, teacher_person_id, room_id from timetable_entry where id = ?", req.withEntryId());
+            jdbc.update("update timetable_entry set subject_id = ?, teacher_person_id = ?, room_id = ? where id = ?",
+                b.get("subject_id"), b.get("teacher_person_id"), b.get("room_id"), entryId);
+            jdbc.update("update timetable_entry set subject_id = ?, teacher_person_id = ?, room_id = ? where id = ?",
+                a.get("subject_id"), a.get("teacher_person_id"), a.get("room_id"), req.withEntryId());
+            audit.write(jdbc, ctx, "timetable.lessons_swapped", "timetable_entry", entryId.toString(), "SUCCESS", null,
+                Map.of("withEntryId", req.withEntryId().toString()));
+            return jdbc.query(ENTRY_SQL + " where e.id in (?, ?) order by e.day_of_week, p.ordinal", TimetableController::entry, entryId, req.withEntryId());
         }));
     }
 

@@ -4666,6 +4666,21 @@ paths:
         - { name: scope, in: query, required: false, schema: { type: string, enum: [all, attention], default: all } }
       responses:
         '200': { description: Papers, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/TransportDocument' } } } } }
+  /api/v1/timetable/entries/{entryId}/swap:
+    post:
+      tags: [Timetable]
+      summary: Swap two lessons of the same class; each takes the other's subject, teacher and room (TIMETABLE_MANAGE)
+      parameters:
+        - { name: entryId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [withEntryId], properties: { withEntryId: { type: string, format: uuid } } }
+      responses:
+        '200': { description: The two lessons after the swap }
+        '400': { description: same_lesson or different_class, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: timetable_rejected (a teacher or room would be double-booked), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
