@@ -8,6 +8,7 @@ import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { formatDay } from '../lib/format';
+import { CustomRoles, type CustomRoleCatalog } from './CustomRoles';
 
 export const canManageStaff = (me: Me) => me.roles.some((r) => r.roleKey === 'group_admin');
 
@@ -66,6 +67,8 @@ export function StaffPage({ me, campuses }: { me: Me; campuses: Campus[] }) {
 function StaffList({ campuses }: { campuses: Campus[] }) {
   const session = useApiSession();
   const [staff, reload] = useApiResource<StaffMember[]>('/api/v1/staff');
+  const [custom, reloadCustom] = useApiResource<CustomRoleCatalog>('/api/v1/custom-roles');
+  const customRoles = custom.status === 'ready' ? custom.data.roles : [];
   const [form, setForm] = useState({ givenName: '', familyName: '', email: '' });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState<string | null>(null);
@@ -112,7 +115,13 @@ function StaffList({ campuses }: { campuses: Campus[] }) {
         {staff.status === 'ready' && staff.data.length === 0 && <EmptyState title="No staff yet" />}
         {staff.status === 'ready' &&
           staff.data.map((m) => (
-            <Member key={m.personId} member={m} campuses={campuses} onChanged={reload} />
+            <Member
+              key={m.personId}
+              member={m}
+              campuses={campuses}
+              customRoles={customRoles}
+              onChanged={reload}
+            />
           ))}
       </section>
       <section className="section" aria-labelledby="add-staff-h">
@@ -162,6 +171,7 @@ function StaffList({ campuses }: { campuses: Campus[] }) {
           </div>
         </form>
       </section>
+      {custom.status === 'ready' && <CustomRoles catalog={custom.data} onChanged={reloadCustom} />}
     </>
   );
 }
@@ -169,10 +179,12 @@ function StaffList({ campuses }: { campuses: Campus[] }) {
 function Member({
   member: m,
   campuses,
+  customRoles,
   onChanged,
 }: {
   member: StaffMember;
   campuses: Campus[];
+  customRoles: { roleKey: string; name: string }[];
   onChanged: () => void;
 }) {
   const session = useApiSession();
@@ -183,7 +195,8 @@ function Member({
   const [endReason, setEndReason] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const wholeGroup = ROLES.find(([k]) => k === role)?.[2] === false;
+  const roleName = (k: string) => customRoles.find((c) => c.roleKey === k)?.name ?? roleText(k);
+  const wholeGroup = ROLES.find(([k]) => k === role)?.[2] === false && !role.startsWith('custom_');
 
   async function run(work: () => Promise<unknown>) {
     setBusy(true);
@@ -290,11 +303,11 @@ function Member({
         <ul className="plain-list">
           {m.roles.map((r) => (
             <li key={r.grantId}>
-              <strong>{roleText(r.roleKey)}</strong> · {r.scopeName}{' '}
+              <strong>{roleName(r.roleKey)}</strong> · {r.scopeName}{' '}
               <span className="muted">since {formatDay(r.validFrom.slice(0, 10))}</span>{' '}
               <Button
                 variant="quiet"
-                aria-label={`End ${roleText(r.roleKey)} for ${m.displayName}`}
+                aria-label={`End ${roleName(r.roleKey)} for ${m.displayName}`}
                 onClick={() => {
                   setEnding(r.grantId);
                   setEndReason('');
@@ -342,6 +355,11 @@ function Member({
                 {ROLES.map(([k, label]) => (
                   <option key={k} value={k}>
                     {label}
+                  </option>
+                ))}
+                {customRoles.map((r) => (
+                  <option key={r.roleKey} value={r.roleKey}>
+                    {r.name}
                   </option>
                 ))}
               </select>

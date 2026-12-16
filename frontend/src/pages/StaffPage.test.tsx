@@ -113,3 +113,43 @@ describe('StaffPage', () => {
     expect(await screen.findByRole('button', { name: 'Invite Ravi Kumar' })).toBeInTheDocument();
   });
 });
+
+describe('custom roles', () => {
+  it('lets a group admin make a role', async () => {
+    const catalog = {
+      permissions: [
+        { key: 'CAMPUS_READ', label: 'See the campus and its structure' },
+        { key: 'ATTENDANCE_READ', label: 'See attendance' },
+      ],
+      roles: [] as unknown[],
+    };
+    const posts: unknown[] = [];
+    stubFetch((url, init) => {
+      if (url.endsWith('/api/v1/custom-roles')) {
+        if (init.method === 'POST') {
+          posts.push(JSON.parse(String(init.body)));
+          catalog.roles = [
+            {
+              id: 'r1',
+              roleKey: 'custom_librarian',
+              name: 'Librarian',
+              description: null,
+              permissions: ['ATTENDANCE_READ'],
+              holders: 0,
+            },
+          ];
+        }
+        return { body: catalog };
+      }
+      return { body: [] };
+    });
+    const user = userEvent.setup();
+    renderWithApp(<StaffPage me={person('group_admin')} campuses={[]} />);
+    await user.click(await screen.findByRole('button', { name: 'New role' }));
+    await user.type(screen.getByLabelText('Role name'), 'Librarian');
+    await user.click(screen.getByLabelText('See attendance'));
+    await user.click(screen.getByRole('button', { name: 'Save role' }));
+    expect(await screen.findByText('Nobody has this role.')).toBeInTheDocument();
+    expect(posts).toEqual([{ name: 'Librarian', description: '', permissions: ['ATTENDANCE_READ'] }]);
+  });
+});

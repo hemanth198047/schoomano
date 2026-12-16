@@ -25,11 +25,20 @@ public class ActorLoader {
 
     public Actor load(JdbcTemplate jdbc, TenantId tenant, UUID personId) {
         List<RoleGrant> grants = jdbc.query("""
-            select role_key, scope_level, scope_id, valid_from, valid_to from role_grant
-             where person_id = ? and (valid_to is null or valid_to > now())
-            """, (rs, i) -> new RoleGrant(rs.getString(1),
-                new ScopeNode(ScopeLevel.valueOf(rs.getString(2)), rs.getObject(3, UUID.class)),
-                instant(rs, 4), instant(rs, 5)), personId);
+            select g.role_key, g.scope_level, g.scope_id, g.valid_from, g.valid_to, c.permissions
+              from role_grant g left join custom_role c on c.tenant_id = g.tenant_id and c.role_key = g.role_key and c.retired_at is null
+             where g.person_id = ? and (g.valid_to is null or g.valid_to > now())
+            """, (rs, i) -> {
+                String key = rs.getString(1);
+                java.sql.Array names = rs.getArray(6);
+                // A custom role key with no live definition gives nothing (an empty set, not the built-in lookup).
+                java.util.Set<com.schoomano.domain.access.Permission> custom = key.startsWith("custom_")
+                    ? com.schoomano.domain.access.CustomRolePermissions.parse(
+                        names == null ? java.util.List.of() : java.util.List.of((String[]) names.getArray()))
+                    : null;
+                return new RoleGrant(key, new ScopeNode(ScopeLevel.valueOf(rs.getString(2)), rs.getObject(3, UUID.class)),
+                    instant(rs, 4), instant(rs, 5), custom);
+            }, personId);
 
         List<GuardianLink> links = jdbc.query("""
             select student_person_id, status, can_view_attendance, can_view_academic, can_pay_fees,

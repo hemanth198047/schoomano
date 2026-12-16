@@ -81,7 +81,7 @@ public final class AccessPolicy {
         for (RoleGrant grant : actor.grants()) {
             if (grant.isActiveAt(now)
                 && resource.scope().isWithin(grant.scope())
-                && roles.permissionsOf(grant.roleKey()).contains(permission)) {
+                && grant.permissions(roles).contains(permission)) {
                 return true;
             }
         }

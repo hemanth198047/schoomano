@@ -148,7 +148,12 @@ public class StaffController {
             if (jdbc.queryForList("select id from person where id = ? and provenance->>'kind' = 'STAFF'", UUID.class, personId).isEmpty()) {
                 throw ApiException.notFound();
             }
-            if (!RoleCatalog.defaults().roleKeys().contains(req.roleKey()) || NOT_FOR_PEOPLE.contains(req.roleKey())) {
+            boolean custom = req.roleKey().startsWith("custom_");
+            if (custom) {
+                if (jdbc.queryForObject("select count(*) from custom_role where role_key = ? and retired_at is null", Integer.class, req.roleKey()) == 0) {
+                    throw ApiException.badRequest("unknown_role", "That role does not exist.");
+                }
+            } else if (!RoleCatalog.defaults().roleKeys().contains(req.roleKey()) || NOT_FOR_PEOPLE.contains(req.roleKey())) {
                 throw ApiException.badRequest("unknown_role", "That role does not exist.");
             }
             UUID scope;
@@ -163,7 +168,7 @@ public class StaffController {
                 }
                 scope = req.scopeId();
             }
-            if ("GROUP".equals(req.scopeLevel()) && CAMPUS_ONLY.contains(req.roleKey())) {
+            if ("GROUP".equals(req.scopeLevel()) && (CAMPUS_ONLY.contains(req.roleKey()) || custom)) {
                 throw ApiException.badRequest("campus_role", "This role is given for one campus.");
             }
             Integer dup = jdbc.queryForObject("""

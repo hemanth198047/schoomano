@@ -4731,6 +4731,28 @@ paths:
       responses:
         '200': { description: The child's households and siblings now, content: { application/json: { schema: { $ref: '#/components/schemas/Siblings' } } } }
         '409': { description: not_in_household, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/custom-roles:
+    get:
+      summary: The school's own roles and the permissions they may use (group administrators)
+      responses:
+        '200': {description: Catalog}
+        '404': {description: Not a group administrator}
+    post:
+      summary: Make a role (400 permission_not_allowed, 409 name_in_use)
+      responses:
+        '201': {description: Catalog}
+  /api/v1/custom-roles/{id}:
+    post:
+      summary: Change a role's name, description or permissions; access changes at once
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '200': {description: Catalog}
+  /api/v1/custom-roles/{id}/retire:
+    post:
+      summary: Retire a role nobody holds (409 role_in_use)
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '200': {description: Catalog}
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
