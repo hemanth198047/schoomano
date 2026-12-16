@@ -17,6 +17,7 @@ import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
 import { SectionPanels } from './SectionPanels';
+import { GuardianAttendance, LessonRegister } from './AttendanceByLesson';
 import { flush, newBatch, type PendingBatch } from '../lib/attendanceQueue';
 
 const STATUSES: { value: AttendanceStatus; label: string }[] = [
@@ -33,7 +34,23 @@ export const canCorrect = (me: Me) =>
   me.roles.some((r) => ['group_admin', 'campus_admin', 'principal'].includes(r.roleKey));
 export const canMark = (me: Me) => me.roles.some((r) => r.roleKey === 'teacher');
 
-export function AttendancePage({
+export function AttendancePage(props: { me: Me; campuses: Campus[]; selectedCampusId: string | null }) {
+  const { me } = props;
+  if (me.roles.length === 0 && me.children.length > 0) {
+    return (
+      <>
+        <PageHeader
+          title="Attendance"
+          lead="How your child is doing at school: days missed and lessons missed."
+        />
+        <GuardianAttendance me={me} />
+      </>
+    );
+  }
+  return <StaffAttendance {...props} />;
+}
+
+function StaffAttendance({
   me,
   campuses,
   selectedCampusId,
@@ -110,6 +127,9 @@ export function AttendancePage({
       )}
       {sectionId !== '' && (
         <Register key={`${sectionId}-${date}`} me={me} sectionId={sectionId} date={date} />
+      )}
+      {sectionId !== '' && (
+        <LessonRegister key={`lessons-${sectionId}-${date}`} sectionId={sectionId} date={date} />
       )}
       {sectionId !== '' && <SectionPanels key={sectionId} me={me} sectionId={sectionId} />}
       {canCorrect(me) && campusId && <Conflicts campusId={campusId} />}

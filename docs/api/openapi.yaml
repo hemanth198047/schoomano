@@ -4753,6 +4753,24 @@ paths:
       parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
       responses:
         '200': {description: Catalog}
+  /api/v1/sections/{sectionId}/period-attendance:
+    get:
+      summary: A class's lessons for a day with who was marked in each (query date)
+      parameters: [{name: sectionId, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '200': {description: Lessons, pupils and marks}
+    post:
+      summary: Mark a lesson (teacher of the lesson, its cover teacher or the office); 403 for other teachers, 409 no_lesson or attendance_rejected
+      parameters: [{name: sectionId, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '200': {description: Lessons, pupils and marks}
+  /api/v1/students/{studentId}/period-attendance:
+    get:
+      summary: One child's lesson marks between from and to (at most 92 days), with the day's mark beside each
+      parameters: [{name: studentId, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '200': {description: Lessons and counts}
+        '404': {description: Not visible to the caller}
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
