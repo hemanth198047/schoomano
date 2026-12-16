@@ -17,6 +17,7 @@ import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { Achievements, EditActivity } from './ActivityExtras';
 import { ActivityWaitlist } from './ActivityWaitlist';
+import { ActivityFixtures } from './ActivityFixtures';
 import { Houses } from './Houses';
 
 const has = (me: Me, ...keys: string[]) => me.roles.some((r) => keys.includes(r.roleKey));
@@ -302,6 +303,7 @@ function Detail({
           }}
         />
       )}
+      <ActivityFixtures activityId={activity.id} manage={manage} />
       <h3>Sessions</h3>
       {sessions.status === 'ready' && sessions.data.length === 0 && <p className="muted">No sessions yet.</p>}
       {sessions.status === 'ready' && (

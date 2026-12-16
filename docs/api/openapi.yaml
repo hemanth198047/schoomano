@@ -4782,6 +4782,29 @@ paths:
       parameters: [{name: sectionId, in: path, required: true, schema: {type: string, format: uuid}}]
       responses:
         '200': {description: Areas and grades by student}
+  /api/v1/activities/{id}/fixtures:
+    get:
+      summary: An activity's fixtures, newest first
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '200': {description: Fixtures}
+    post:
+      summary: Schedule a fixture (activity managers)
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '201': {description: Fixture}
+  /api/v1/activity-fixtures/{id}/result:
+    post:
+      summary: Record the score (409 fixture_rejected before its day, already_closed)
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '200': {description: Fixture}
+  /api/v1/activity-fixtures/{id}/cancel:
+    post:
+      summary: Cancel with a reason (409 already_closed)
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '200': {description: Fixture}
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
