@@ -436,8 +436,9 @@ public class AssessmentController {
 
     private Computation compute(JdbcTemplate jdbc, UUID sectionId, UUID termId) {
         Map<String, Object> term = jdbc.queryForList("""
-            select t.ends_on, g.programme_id from class_section s
+            select t.ends_on, g.programme_id, y.campus_id from class_section s
               join grade_level g on g.id = s.grade_level_id
+              join academic_year y on y.id = s.academic_year_id
               join academic_term t on t.id = ? and t.programme_id = g.programme_id and t.academic_year_id = s.academic_year_id
              where s.id = ?
             """, termId, sectionId).stream().findFirst().orElseThrow(ApiException::notFound);
@@ -486,11 +487,12 @@ public class AssessmentController {
 
         List<Object[]> scale = jdbc.query("""
             select version, value::text from config_version
-             where config_key = ? and scope_level = 'PROGRAMME' and scope_id = ? and status = 'PUBLISHED'
+             where config_key = ? and status = 'PUBLISHED'
+               and ((scope_level = 'PROGRAMME' and scope_id = ?) or (scope_level = 'CAMPUS' and scope_id = ?))
                and effective_from <= ?::date::timestamptz and (effective_to is null or effective_to > ?::date::timestamptz)
-             order by version desc limit 1
+             order by (scope_level = 'CAMPUS') desc, version desc limit 1
             """, (rs, i) -> new Object[] {rs.getInt(1), rs.getString(2)}, GradeScale.CONFIG_KEY, term.get("programme_id"),
-            term.get("ends_on"), term.get("ends_on"));
+            term.get("campus_id"), term.get("ends_on"), term.get("ends_on"));
         GradeScale gradeScale = null;
         JsonNode scaleJson = null;
         Integer scaleVersion = null;

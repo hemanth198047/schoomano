@@ -34,8 +34,8 @@ final class ConfigValues {
     }
 
     private static List<String> gradeScaleProblems(ScopeLevel level, JsonNode value) {
-        if (level != ScopeLevel.PROGRAMME) {
-            return List.of("Grade scales are set per programme (CBSE, State board, ...).");
+        if (level != ScopeLevel.PROGRAMME && level != ScopeLevel.CAMPUS) {
+            return List.of("Grade scales are set per programme (CBSE, State board, ...), or for one campus to override its programme.");
         }
         JsonNode bands = value.path("bands");
         if (!bands.isArray()) {

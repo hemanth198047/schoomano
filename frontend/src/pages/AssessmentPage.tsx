@@ -16,6 +16,7 @@ import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
 import { Field } from '../components/Field';
 import { ChildReportCards, AREA_LABEL } from './ReportCardsView';
+import { readMarks } from '../lib/marksImport';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
@@ -311,6 +312,8 @@ function MarksEditor({
   const [reason, setReason] = useState('');
   const [info, setInfo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pasted, setPasted] = useState('');
+  const [pasteProblems, setPasteProblems] = useState<string[]>([]);
   if (data.status === 'loading') return <LoadingState label="Loading marks" />;
   if (data.status === 'error') return <ErrorState error={data.error} onRetry={reload} />;
 
@@ -369,6 +372,24 @@ function MarksEditor({
     }
   }
 
+  /** Fills the boxes from pasted lines; nothing is saved until the teacher presses Save marks. */
+  function applyPasted() {
+    const result = readMarks(pasted, assessment.maxMarks, new Set(marks.map((m) => m.schoolRef)));
+    const next = { ...drafts };
+    for (const m of marks) {
+      const x = result.marks[m.schoolRef];
+      if (x)
+        next[m.studentId] =
+          x.kind === 'SCORED' ? { kind: 'SCORED', marks: x.marks } : { kind: x.kind, marks: '' };
+    }
+    setDrafts(next);
+    setPasteProblems(result.problems);
+    setInfo(
+      `Filled in ${Object.keys(result.marks).length} mark${Object.keys(result.marks).length === 1 ? '' : 's'}. Check them, then save.`,
+    );
+    setPasted('');
+  }
+
   async function lock() {
     setBusy(true);
     setInfo(null);
@@ -391,6 +412,24 @@ function MarksEditor({
         <p className="notice" role="status">
           Locked. Marks can still be corrected, but you must give a reason and every change is kept.
         </p>
+      )}
+      {editable && (
+        <details>
+          <summary>Paste marks from a spreadsheet</summary>
+          <Field label="One child per line: school reference, then marks, A (absent) or E (exempt)">
+            {(p) => <textarea {...p} rows={5} value={pasted} onChange={(e) => setPasted(e.target.value)} />}
+          </Field>
+          <Button variant="secondary" disabled={pasted.trim() === ''} onClick={applyPasted}>
+            Fill in marks
+          </Button>
+          {pasteProblems.length > 0 && (
+            <ul role="alert">
+              {pasteProblems.map((p) => (
+                <li key={p}>{p}</li>
+              ))}
+            </ul>
+          )}
+        </details>
       )}
       <ul className="plain-list">
         {marks.map((m) => {

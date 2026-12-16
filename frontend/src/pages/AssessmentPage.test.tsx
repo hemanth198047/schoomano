@@ -236,4 +236,28 @@ describe('AssessmentPage', () => {
       expect.objectContaining({ area: 'DISCIPLINE', grade: 'C' }),
     ]);
   });
+
+  it('fills the marks from pasted lines and says which lines it could not use', async () => {
+    stubFetch((url) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.endsWith('/assessments/a1/marks')) return { body: marks };
+      if (url.includes('/assessments?')) return { body: [assessment] };
+      if (url.includes('/report-preview')) return { body: preview };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    renderWithApp(<AssessmentPage me={teacher} campuses={campuses} selectedCampusId="n" />);
+    await userEvent.selectOptions(await screen.findByLabelText('Class'), 's5a');
+    await userEvent.selectOptions(screen.getByLabelText('Term'), 'term1');
+    await userEvent.click(await screen.findByRole('button', { name: 'Marks' }));
+    await userEvent.click(await screen.findByText('Paste marks from a spreadsheet'));
+    const ref = marks.marks[0]!.schoolRef;
+    await userEvent.type(screen.getByLabelText(/One child per line/), `${ref},12\nZZZ,5`);
+    await userEvent.click(screen.getByRole('button', { name: 'Fill in marks' }));
+    expect(await screen.findByLabelText('Marks for Anaya Rao')).toHaveValue('12');
+    expect(screen.getByText('Line 2: ZZZ is not in this class.')).toBeInTheDocument();
+    // The assessment is locked, so saving still needs a reason.
+    expect(screen.getByRole('button', { name: 'Save marks' })).toBeDisabled();
+    await userEvent.type(screen.getByLabelText(/Reason for the change/), 'Entered from the paper sheet');
+    expect(screen.getByRole('button', { name: 'Save marks' })).toBeEnabled();
+  });
 });

@@ -231,6 +231,24 @@ class AssessmentApiIT extends ApiITSupport {
         mvc.perform(json(put(areas), "dev-ravi", "{\"entries\":[{\"studentId\":\"" + S1 + "\",\"area\":\"ART\",\"grade\":\"C\"}]}")).andExpect(status().isOk());
         assertEquals(1, ownerCount("select count(*) from report_card where student_person_id = '" + S1 + "' and revision = 3 and co_scholastic->>'ART' = 'A'"));
         mvc.perform(as(get(base + "/report-preview?termId=" + term), "dev-asha")).andExpect(jsonPath("$.students[?(@.name=='Ishaan Synthetic')].changed").value(hasItem(true)));
+
+        // B143 a campus can set its own grade scale; it is used in place of the programme's, and the card keeps the scale it was published with.
+        ownerUpdate("""
+            insert into config_version (id, tenant_id, config_key, scope_level, scope_id, version, value, effective_from, status, change_note, created_by, published_by, published_at)
+            values ('1b000000-0000-4000-8000-0000000b1143', '%s', 'assessment.grade_scale', 'CAMPUS', '12000000-0000-4000-8000-000000000001', 1,
+                    '{"bands":[{"grade":"Z","minPercent":0}]}', '2020-01-01T00:00:00Z', 'PUBLISHED', 'IT campus scale',
+                    '13000000-0000-4000-8000-000000000001', '13000000-0000-4000-8000-000000000001', now())
+            """.formatted(TENANT));
+        try {
+            mvc.perform(as(get(base + "/report-preview?termId=" + term), "dev-asha")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.students[?(@.name=='Ishaan Synthetic')].overallGrade").value(hasItem("Z")));
+            mvc.perform(json(post(base + "/report-cards/publish?termId=" + term), "dev-asha", "{\"reason\":\"Campus grade scale applied\"}")).andExpect(status().isOk());
+            assertEquals(1, ownerCount("select count(*) from report_card where student_person_id = '" + S1 + "' and grade_scale->'bands'->0->>'grade' = 'Z' and overall_grade = 'Z'"));
+        } finally {
+            ownerUpdate("delete from config_version where id = '1b000000-0000-4000-8000-0000000b1143'");
+        }
+        mvc.perform(as(get(base + "/report-preview?termId=" + term), "dev-asha")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.students[?(@.name=='Ishaan Synthetic')].overallGrade").value(hasItem(org.hamcrest.Matchers.not("Z"))));
     }
 
     private static String entry(String student, String kind, String marks) {
