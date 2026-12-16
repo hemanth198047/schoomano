@@ -133,7 +133,11 @@ public class FeeController {
     public record InvoiceSummary(UUID id, String number, String status, UUID studentId, String studentName, LocalDate dueOn,
                                  long totalPaise, long paidPaise, boolean overdue) { }
 
-    public record InvoiceView(InvoiceSummary invoice, List<LineView> lines, List<PaymentView> payments, List<RefundView> refunds) { }
+    public record CreditView(String number, long amountPaise, String reason, String by, OffsetDateTime createdAt) { }
+
+    public record CreditRequest(@Min(1) long amountPaise, @NotBlank @Size(min = 5, max = 200) String reason) { }
+
+    public record InvoiceView(InvoiceSummary invoice, List<LineView> lines, List<PaymentView> payments, List<RefundView> refunds, List<CreditView> credits) { }
 
     public record OfflinePayment(@Min(1) long amountPaise, @NotNull @Pattern(regexp = "CASH|CHEQUE|UPI_OFFICE") String method,
                                  @Size(max = 60) String reference) { }
@@ -578,6 +582,34 @@ public class FeeController {
         }));
     }
 
+    /** Lowers what is owed on an open invoice (a waiver or a correction) and keeps a numbered credit note. */
+    @PostMapping("/invoices/{invoiceId}/credit-notes")
+    @ResponseStatus(HttpStatus.CREATED)
+    public InvoiceView credit(RequestContext ctx, @PathVariable UUID invoiceId, @Valid @RequestBody CreditRequest req) {
+        return guarded(() -> tenantTx.run(ctx.tenant(), jdbc -> {
+            Inv inv = load(jdbc, ctx, invoiceId);
+            authz.requireOrNotFound(jdbc, ctx, Permission.FEE_READ, inv.resource());
+            authz.requireOrForbidden(jdbc, ctx, Permission.FEE_MANAGE, inv.resource());
+            String number;
+            try {
+                number = jdbc.queryForObject("""
+                    insert into credit_note (tenant_id, invoice_id, number, amount_paise, reason, created_by)
+                    values (?, ?, 'pending', ?, ?, ?) returning number
+                    """, String.class, ctx.tenant().value(), invoiceId, req.amountPaise(), req.reason().trim(), ctx.actor().personId());
+            } catch (DataIntegrityViolationException e) {
+                String m = String.valueOf(e.getMostSpecificCause().getMessage());
+                if (m.contains("credit")) {
+                    throw new ApiException(HttpStatus.CONFLICT, "credit_rejected", "That credit is not allowed here: it must be for an open invoice, "
+                        + "no more than what is still unpaid, and not the whole invoice (cancel it instead).");
+                }
+                throw e;
+            }
+            audit.write(jdbc, ctx, "fee.credit_note_raised", "invoice", invoiceId.toString(), "SUCCESS", req.reason().trim(),
+                Map.of("invoice", inv.number(), "creditNote", number, "amountPaise", req.amountPaise()));
+            return detail(jdbc, invoiceId);
+        }));
+    }
+
     // ---- payments -------------------------------------------------------------------------------------------
 
     /**
@@ -932,7 +964,12 @@ public class FeeController {
              where r.invoice_id = ? order by r.created_at, r.id
             """, (rs, i) -> new RefundView(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getLong(3), rs.getString(4), rs.getString(5),
             rs.getString(6), rs.getString(7), rs.getObject(8, OffsetDateTime.class)), id);
-        return new InvoiceView(s, lines, payments, refunds);
+        List<CreditView> credits = jdbc.query("""
+            select c.number, c.amount_paise, c.reason, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), c.created_at
+              from credit_note c join person p on p.tenant_id = c.tenant_id and p.id = c.created_by
+             where c.invoice_id = ? order by c.created_at, c.number
+            """, (rs, i) -> new CreditView(rs.getString(1), rs.getLong(2), rs.getString(3), rs.getString(4), rs.getObject(5, OffsetDateTime.class)), id);
+        return new InvoiceView(s, lines, payments, refunds, credits);
     }
 
     private void requireStaffRead(JdbcTemplate jdbc, RequestContext ctx, ScopePath path) {

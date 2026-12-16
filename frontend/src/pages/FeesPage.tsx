@@ -13,6 +13,7 @@ import type {
 import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
+import { CreditNotes } from './CreditNotes';
 import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
@@ -448,6 +449,16 @@ function Invoices({ yearId, manage }: { yearId: string; manage: boolean }) {
               ))}
             </ul>
           )}
+          <CreditNotes
+            invoiceId={detail.data.invoice.id}
+            open={detail.data.invoice.status === 'ISSUED' || detail.data.invoice.status === 'PARTIALLY_PAID'}
+            credits={detail.data.credits ?? []}
+            manage={manage}
+            onDone={() => {
+              reload();
+              reloadDetail();
+            }}
+          />
           {manage && refunding && (
             <form className="form" onSubmit={refund} aria-label="Refund a payment">
               <Field label="Refund amount (₹)" required>

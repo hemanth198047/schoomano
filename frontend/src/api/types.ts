@@ -477,6 +477,7 @@ export interface InvoiceDetail {
   lines: { description: string; amountPaise: number }[];
   payments: InvoicePayment[];
   refunds: InvoiceRefund[];
+  credits?: { number: string; amountPaise: number; reason: string; by: string; createdAt: string }[];
 }
 
 export interface PaymentOrder {

@@ -127,6 +127,7 @@ jobs:
           $P -f backend/db/tests/period_attendance_test.sql
           $P -f backend/db/tests/co_scholastic_test.sql
           $P -f backend/db/tests/activity_fixture_test.sql
+          $P -f backend/db/tests/credit_note_test.sql
           $P -f backend/db/tests/leave_carry_forward_test.sql
           $P -f backend/db/tests/admission_followup_test.sql
           $P -f backend/db/tests/compliance_test.sql

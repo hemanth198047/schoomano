@@ -4805,6 +4805,12 @@ paths:
       parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
       responses:
         '200': {description: Fixture}
+  /api/v1/invoices/{invoiceId}/credit-notes:
+    post:
+      summary: Raise a credit note on an open invoice (fee managers; 409 credit_rejected)
+      parameters: [{name: invoiceId, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '201': {description: The invoice with its credit notes}
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

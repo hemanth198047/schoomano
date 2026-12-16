@@ -448,4 +448,28 @@ class FeeApiIT extends ApiITSupport {
             .andExpect(jsonPath("$.invoice.status").value("ISSUED"));
         mvc.perform(json(post("/api/v1/invoices/" + inv + "/pay"), "dev-g811", "{}").header("Idempotency-Key", key())).andExpect(status().isCreated());
     }
+
+    @Test
+    void aCreditNoteLowersWhatIsOwedAndSettlesAnInvoiceWhenItMeetsWhatWasPaid() throws Exception {
+        fixture();
+        String inv = issue("[{\"description\":\"Credit tuition\",\"amountPaise\":100000}]");
+        String url = "/api/v1/invoices/" + inv + "/credit-notes";
+        mvc.perform(json(post(url), "dev-g811", "{\"amountPaise\":1000,\"reason\":\"Parent asks for a waiver\"}")).andExpect(status().is4xxClientError());
+        mvc.perform(json(post(url), "dev-fin802", "{\"amountPaise\":1000,\"reason\":\"no\"}")).andExpect(status().isBadRequest());
+        mvc.perform(json(post(url), "dev-fin802", "{\"amountPaise\":100000,\"reason\":\"Waive everything\"}")).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("credit_rejected"));
+        mvc.perform(json(post(url), "dev-fin802", "{\"amountPaise\":25000,\"reason\":\"Sibling waiver agreed\"}")).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.invoice.totalPaise").value(75000)).andExpect(jsonPath("$.credits.length()").value(1))
+            .andExpect(jsonPath("$.credits[0].amountPaise").value(25000)).andExpect(jsonPath("$.credits[0].number").value(org.hamcrest.Matchers.endsWith("/C1")));
+        mvc.perform(json(post("/api/v1/invoices/" + inv + "/payments/offline"), "dev-fin802", "{\"amountPaise\":30000,\"method\":\"CASH\"}")
+            .header("Idempotency-Key", key())).andExpect(status().isCreated());
+        // More than is still unpaid (45000) is refused; exactly that settles the invoice.
+        mvc.perform(json(post(url), "dev-fin802", "{\"amountPaise\":50000,\"reason\":\"Too much credit\"}")).andExpect(status().isConflict());
+        mvc.perform(json(post(url), "dev-fin802", "{\"amountPaise\":45000,\"reason\":\"Balance waived by the principal\"}")).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.invoice.status").value("PAID")).andExpect(jsonPath("$.invoice.totalPaise").value(30000)).andExpect(jsonPath("$.credits.length()").value(2));
+        mvc.perform(json(post(url), "dev-fin802", "{\"amountPaise\":1000,\"reason\":\"After it was settled\"}")).andExpect(status().isConflict());
+        if (ownerCount("select count(*) from audit_event where action = 'fee.credit_note_raised' and resource_id = '" + inv + "'") != 2) {
+            throw new AssertionError("each credit note must be audited");
+        }
+    }
 }
