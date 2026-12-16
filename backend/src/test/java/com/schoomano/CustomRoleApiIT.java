@@ -47,9 +47,9 @@ class CustomRoleApiIT extends ApiITSupport {
 
         String made = mvc.perform(json(post("/api/v1/custom-roles"), "dev-asha",
                 "{\"name\":\"Transport desk\",\"description\":\"Reads vehicle papers\",\"permissions\":[\"TRANSPORT_READ\",\"CAMPUS_READ\"]}"))
-            .andExpect(status().isCreated()).andExpect(jsonPath("$.roles[?(@.name=='Transport desk')].holders[0]").value(0)).andReturn().getResponse().getContentAsString();
-        String id = JsonPath.read(made, "$.roles[?(@.name=='Transport desk')].id[0]");
-        String key = JsonPath.read(made, "$.roles[?(@.name=='Transport desk')].roleKey[0]");
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.roles[?(@.name=='Transport desk')].holders").value(0)).andReturn().getResponse().getContentAsString();
+        String id = JsonPath.<java.util.List<String>>read(made, "$.roles[?(@.name=='Transport desk')].id").get(0);
+        String key = JsonPath.<java.util.List<String>>read(made, "$.roles[?(@.name=='Transport desk')].roleKey").get(0);
         mvc.perform(json(post("/api/v1/custom-roles"), "dev-asha", "{\"name\":\"transport DESK\",\"permissions\":[\"CAMPUS_READ\"]}"))
             .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("name_in_use"));
 
