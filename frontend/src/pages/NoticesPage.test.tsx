@@ -111,6 +111,37 @@ describe('NoticesPage', () => {
     const post = calls.find((c) => c.init.method === 'POST')!;
     expect(JSON.parse(String(post.init.body))).toMatchObject({ title: 'Sports day moved', sectionId: 's5a' });
   });
+  it('lets the office write to everyone in a programme, and not a teacher', async () => {
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/notices/mine')) return { body: [] };
+      if (url.endsWith('/notices') && init.method === 'POST')
+        return { status: 201, body: { id: 'n1', people: 9 } };
+      if (url.endsWith('/notices')) return { body: [] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    renderWithApp(<NoticesPage me={base} campuses={campuses} selectedCampusId="n" />);
+    await userEvent.type(await screen.findByLabelText(/^Title/), 'Exam week');
+    await userEvent.type(screen.getByLabelText(/^Message/), 'Papers start Monday.');
+    await userEvent.selectOptions(screen.getByLabelText(/^To/), 'Everyone in CBSE');
+    await userEvent.click(screen.getByRole('button', { name: 'Send notice' }));
+    expect(await screen.findByText('Sent to 9 people.')).toBeInTheDocument();
+    const post = calls.find((c) => c.init.method === 'POST')!;
+    expect(JSON.parse(String(post.init.body))).toMatchObject({ programmeId: 'pr', sectionId: null });
+  });
+
+  it('shows a teacher only their classes', async () => {
+    stubFetch((url) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/notices/mine')) return { body: [] };
+      if (url.endsWith('/notices')) return { body: [] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    renderWithApp(<NoticesPage me={teacher} campuses={campuses} selectedCampusId="n" />);
+    await screen.findByLabelText(/^Title/);
+    expect(screen.queryByRole('option', { name: 'Everyone in CBSE' })).not.toBeInTheDocument();
+  });
+
   it('schedules a notice for later and cancels one that is waiting', async () => {
     const calls = stubFetch((url, init) => {
       if (url.includes('/academic-structure')) return { body: structure };

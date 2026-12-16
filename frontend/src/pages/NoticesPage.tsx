@@ -156,6 +156,8 @@ function Compose({
           p.grades.flatMap((g) => g.sections.map((s) => ({ id: s.id, label: `${g.name} ${s.code}` }))),
         )
       : [];
+  const programmes =
+    structure.status === 'ready' ? structure.data.programmes.map((p) => ({ id: p.id, name: p.name })) : [];
   const ready = title.trim().length >= 3 && body.trim().length > 0 && (office || sectionId !== '');
 
   async function templateAction(path: string, method: 'POST' | 'DELETE', body?: unknown) {
@@ -212,7 +214,8 @@ function Compose({
           body: {
             title,
             body,
-            sectionId: sectionId || null,
+            sectionId: sectionId && !sectionId.startsWith('p:') ? sectionId : null,
+            programmeId: sectionId.startsWith('p:') ? sectionId.slice(2) : null,
             ...(sendAt ? { sendAt: localInputToIsoIst(sendAt) } : {}),
           },
         },
@@ -267,6 +270,12 @@ function Compose({
           {(p) => (
             <select {...p} value={sectionId} onChange={(e) => setSectionId(e.target.value)}>
               <option value="">{office ? 'Whole campus' : 'Choose a class'}</option>
+              {office &&
+                programmes.map((g) => (
+                  <option key={g.id} value={`p:${g.id}`}>
+                    {`Everyone in ${g.name}`}
+                  </option>
+                ))}
               {sections.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.label}

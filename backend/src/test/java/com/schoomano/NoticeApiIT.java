@@ -156,6 +156,38 @@ class NoticeApiIT extends ApiITSupport {
     com.schoomano.api.NoticeScheduler scheduler;
 
     @Test
+    void aNoticeCanGoToEveryChildOfOneProgramme() throws Exception {
+        fixture();
+        String section = ownerString("select md5('section-CBSE-K12-5-B')::uuid::text");
+        String url = "/api/v1/campuses/" + NORTH + "/notices";
+        String other = "14000000-0000-4000-8000-000000000002";
+        String title = "\"title\":\"CBSE exam week\",\"body\":\"Papers start Monday.\"";
+
+        // Teachers write to their own class only; a class and a programme cannot be mixed; the programme must be this campus's.
+        mvc.perform(json(post(url), "dev-ravi", "{" + title + ",\"programmeId\":\"" + CBSE + "\"}")).andExpect(status().isForbidden());
+        mvc.perform(json(post(url), "dev-asha", "{" + title + ",\"programmeId\":\"" + CBSE + "\",\"sectionId\":\"" + section + "\"}"))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("one_audience"));
+        mvc.perform(json(post(url), "dev-asha", "{" + title + ",\"programmeId\":\"" + other + "\"}")).andExpect(status().isNotFound());
+        mvc.perform(json(post(url), "dev-g711", "{" + title + ",\"programmeId\":\"" + CBSE + "\"}")).andExpect(status().isNotFound());
+
+        String notice = JsonPath.read(mvc.perform(json(post(url), "dev-asha", "{" + title + ",\"programmeId\":\"" + CBSE + "\"}"))
+            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+        mvc.perform(as(get("/api/v1/notices/mine"), "dev-g711")).andExpect(jsonPath("$[?(@.title=='CBSE exam week')]", hasSize(1)));
+        mvc.perform(as(get("/api/v1/notices/mine"), "dev-g712")).andExpect(jsonPath("$[?(@.title=='CBSE exam week')]", hasSize(1)));
+        mvc.perform(as(get("/api/v1/notices/mine"), "dev-g713")).andExpect(jsonPath("$[?(@.title=='CBSE exam week')]", hasSize(0)));
+        mvc.perform(as(get(url), "dev-asha")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[?(@.id=='" + notice + "')].audience").value(hasItem(org.hamcrest.Matchers.not("Whole campus"))));
+
+        // Scheduled, it keeps its programme and shows as such in the waiting list.
+        String later = JsonPath.read(mvc.perform(json(post(url), "dev-asha", "{\"title\":\"Later exam note\",\"body\":\"x\",\"programmeId\":\"" + CBSE
+            + "\",\"sendAt\":\"" + java.time.OffsetDateTime.now().plusHours(3) + "\"}")).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.scheduled").value(true)).andReturn().getResponse().getContentAsString(), "$.id");
+        mvc.perform(as(get(url + "/scheduled"), "dev-asha")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[?(@.id=='" + later + "')].audience").value(hasItem(org.hamcrest.Matchers.not("Whole campus"))));
+        mvc.perform(as(post("/api/v1/notices/scheduled/" + later + "/cancel"), "dev-asha")).andExpect(status().is2xxSuccessful());
+    }
+
+    @Test
     void aNoticeCanBeScheduledCancelledAndIsSentWhenItsTimeComes() throws Exception {
         fixture();
         String section = ownerString("select md5('section-CBSE-K12-5-B')::uuid::text");
