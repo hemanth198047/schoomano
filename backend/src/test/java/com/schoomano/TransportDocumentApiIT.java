@@ -63,19 +63,20 @@ class TransportDocumentApiIT extends ApiITSupport {
                 .andExpect(status().isCreated());
 
             // Expired first, then expiring, then valid; "attention" keeps the first two.
-            mvc.perform(get(list).header("Authorization", dev("dev-td-9b2"))).andExpect(status().isOk())
+            mvc.perform(get(list).header("Authorization", dev("dev-td-9b1"))).andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.reference=='PUC-1')].state").value("EXPIRED"))
                 .andExpect(jsonPath("$[?(@.reference=='POL-9001')].state").value("EXPIRING"))
                 .andExpect(jsonPath("$[?(@.reference=='DL-9001')].state").value("VALID"))
                 .andExpect(jsonPath("$[0].reference").value("PUC-1"));
-            mvc.perform(get(list + "?scope=attention").header("Authorization", dev("dev-td-9b2")))
+            mvc.perform(get(list + "?scope=attention").header("Authorization", dev("dev-td-9b1")))
                 .andExpect(jsonPath("$[?(@.reference=='DL-9001')]").isEmpty())
                 .andExpect(jsonPath("$[?(@.reference=='POL-9001')]").isNotEmpty());
             mvc.perform(get(list).header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());
+            mvc.perform(get(list).header("Authorization", dev("dev-td-9b2"))).andExpect(status().isNotFound());
 
             // A renewal replaces the current insurance; the old one drops out of the list.
             mvc.perform(json(post(vehicleDocs), "dev-td-9b1", "{\"kind\":\"INSURANCE\",\"reference\":\"POL-9002\",\"validUntil\":\"" + later + "\"}")).andExpect(status().isCreated());
-            mvc.perform(get(list).header("Authorization", dev("dev-td-9b2")))
+            mvc.perform(get(list).header("Authorization", dev("dev-td-9b1")))
                 .andExpect(jsonPath("$[?(@.reference=='POL-9001')]").isEmpty())
                 .andExpect(jsonPath("$[?(@.reference=='POL-9002')].state").value("VALID"));
             if (ownerCount("select count(*) from transport_document where vehicle_id = '" + VEHICLE + "' and kind = 'INSURANCE'") != 2) {
