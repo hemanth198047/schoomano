@@ -20,6 +20,7 @@ import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatDateTime, formatDay } from '../lib/format';
 import { asApiError } from './AcademicManage';
+import { StudentSiblings } from './StudentSiblings';
 
 export const capabilityText: Record<GuardianCapability, string> = {
   VIEW_ATTENDANCE: 'Attendance',
@@ -262,6 +263,14 @@ export function StudentProfilePage({ me }: { me: Me }) {
         </section>
       )}
 
+      {s.view === 'STAFF' && (
+        <StudentSiblings
+          studentId={s.id}
+          studentName={name}
+          yearId={current?.academicYearId ?? null}
+          canManage={manage}
+        />
+      )}
       {s.view === 'STAFF' && manage && <StudentDocuments studentId={s.id} />}
     </>
   );

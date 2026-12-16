@@ -4699,6 +4699,38 @@ paths:
         '200': { description: The two lessons after the swap }
         '400': { description: same_lesson or different_class, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '409': { description: timetable_rejected (a teacher or room would be double-booked), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/students/{studentId}/siblings:
+    get:
+      tags: [Students]
+      summary: Brothers and sisters (a shared household or active guardian) and the child's households; staff only (STUDENT_READ_BASIC by role)
+      parameters:
+        - { name: studentId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Households and siblings, content: { application/json: { schema: { $ref: '#/components/schemas/Siblings' } } } }
+  /api/v1/students/{studentId}/household:
+    post:
+      tags: [Students]
+      summary: Put the child in a sibling's household, starting one when there is none (STUDENT_WRITE)
+      parameters:
+        - { name: studentId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [siblingId], properties: { siblingId: { type: string, format: uuid } } }
+      responses:
+        '201': { description: The child's households and siblings now, content: { application/json: { schema: { $ref: '#/components/schemas/Siblings' } } } }
+        '400': { description: same_child or not_a_student, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: already_together or already_in_household, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/students/{studentId}/household/leave:
+    post:
+      tags: [Students]
+      summary: Take the child out of their household (STUDENT_WRITE)
+      parameters:
+        - { name: studentId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: The child's households and siblings now, content: { application/json: { schema: { $ref: '#/components/schemas/Siblings' } } } }
+        '409': { description: not_in_household, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
@@ -7275,6 +7307,23 @@ components:
         validUntil: { type: string, format: date }
         state: { type: string, enum: [EXPIRED, EXPIRING, VALID] }
         daysLeft: { type: integer }
+    Siblings:
+      type: object
+      properties:
+        households: { type: array, items: { type: string } }
+        siblings:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              schoolRef: { type: string }
+              displayName: { type: string }
+              status: { type: string }
+              placement: { type: string, nullable: true }
+              sameHousehold: { type: boolean }
+              sharedGuardian: { type: boolean }
+              guardians: { type: array, items: { type: string } }
     TripReadiness:
       type: object
       properties:

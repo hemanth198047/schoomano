@@ -88,6 +88,7 @@ const anaya: StudentProfile = {
 let calls: ReturnType<typeof stubFetch>;
 beforeEach(() => {
   calls = stubFetch((url, init) => {
+    if (url.endsWith('/students/s1/siblings')) return { body: { households: [], siblings: [] } };
     if (url.endsWith('/academic-structure'))
       return {
         body: { campusId: 'n', campusName: 'North', years: [year], year, programmes: [], calendar: [] },
@@ -236,6 +237,46 @@ describe('Students', () => {
     const post = calls.find((c) => c.url.endsWith('/guardians/g1/sessions/revoke'))!;
     expect(JSON.parse(String(post.init.body))).toEqual({ reason: 'Phone was lost' });
     expect(await screen.findByText('Signed out of every device.')).toBeInTheDocument();
+  });
+
+  it('shows brothers and sisters and links one into the household', async () => {
+    let siblings = {
+      households: [] as string[],
+      siblings: [
+        {
+          id: 's2',
+          schoolRef: 'S2',
+          displayName: 'Bhaskar Rao',
+          status: 'ACTIVE',
+          placement: '2026-27, Grade 4 A',
+          sameHousehold: false,
+          sharedGuardian: true,
+          guardians: ['Meera Rao'],
+        },
+      ],
+    };
+    calls = stubFetch((url, init) => {
+      if (url.endsWith('/students/s1/household') && init.method === 'POST') {
+        siblings = {
+          households: ['Rao household'],
+          siblings: [{ ...siblings.siblings[0]!, sameHousehold: true }],
+        };
+        return { status: 201, body: siblings };
+      }
+      if (url.endsWith('/students/s1/siblings')) return { body: siblings };
+      if (url.endsWith('/students/s1')) return { body: anaya };
+      return { status: 404, body: { code: 'not_found', detail: 'no route' } };
+    });
+    profile(admin);
+    expect(await screen.findByText(/Shares a parent, parents Meera Rao/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Put Bhaskar Rao in the same household' }));
+    expect(
+      JSON.parse(String(calls.find((c) => c.url.endsWith('/students/s1/household'))?.init.body)),
+    ).toEqual({
+      siblingId: 's2',
+    });
+    expect(await screen.findByText(/Household: Rao household/)).toBeInTheDocument();
+    expect(screen.getByText(/Same household/)).toBeInTheDocument();
   });
 
   it('keeps documents for the office: lists them, adds one as a file upload, and removes one for a reason', async () => {

@@ -243,6 +243,22 @@ export interface GuardianView {
   sharesHousehold: boolean;
 }
 
+export interface SiblingEntry {
+  id: string;
+  schoolRef: string;
+  displayName: string;
+  status: string;
+  placement: string | null;
+  sameHousehold: boolean;
+  sharedGuardian: boolean;
+  guardians: string[];
+}
+
+export interface Siblings {
+  households: string[];
+  siblings: SiblingEntry[];
+}
+
 export interface StudentProfile {
   id: string;
   schoolRef: string;
