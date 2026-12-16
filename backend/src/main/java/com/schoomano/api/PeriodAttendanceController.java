@@ -129,7 +129,9 @@ public class PeriodAttendanceController {
         guarded(() -> tenantTx.run(ctx.tenant(), jdbc -> {
             ScopePath path = sectionPath(jdbc, ctx, sectionId);
             authz.requireOrNotFound(jdbc, ctx, Permission.ATTENDANCE_READ, Resource.ordinary("attendance", sectionId, path, null));
-            authz.requireOrForbidden(jdbc, ctx, Permission.ATTENDANCE_MARK, Resource.ordinary("attendance", sectionId, path, null));
+            // The office corrects; a teacher marks. Which one applies depends on the person's roles.
+            authz.requireOrForbidden(jdbc, ctx, isOffice(jdbc, ctx) ? Permission.ATTENDANCE_CORRECT : Permission.ATTENDANCE_MARK,
+                Resource.ordinary("attendance", sectionId, path, null));
             List<UUID> teachers = jdbc.queryForList("""
                 select coalesce(sub.substitute_person_id, e.teacher_person_id)
                   from timetable_entry e left join substitution sub on sub.timetable_entry_id = e.id and sub.on_date = ?

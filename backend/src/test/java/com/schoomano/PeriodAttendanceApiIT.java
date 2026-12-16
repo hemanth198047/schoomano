@@ -95,6 +95,7 @@ class PeriodAttendanceApiIT extends ApiITSupport {
             mvc.perform(as(get("/api/v1/students/" + KID + "/period-attendance?from=" + yesterday + "&to=" + yesterday.minusDays(1)), "dev-meera")).andExpect(status().isBadRequest());
         } finally {
             mvc.perform(as(delete("/api/v1/timetable/entries/" + entry), "dev-asha")).andExpect(status().isNoContent());
+            ownerUpdate("delete from guardian_relationship where student_person_id = '" + KID + "'");
         }
     }
 }
