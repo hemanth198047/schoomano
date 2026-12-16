@@ -16,6 +16,7 @@ import { Button } from '../components/Button';
 import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
+import { TransportDocuments } from './TransportDocuments';
 import { RetiredList, RouteEditor, StopRow, VehicleList } from './TransportEdit';
 
 const has = (me: Me, ...keys: string[]) => me.roles.some((r) => keys.includes(r.roleKey));
@@ -154,6 +155,10 @@ function Body({ me, campusId, yearId }: { me: Me; campusId: string; yearId: stri
       {canManageTransport(me) && (
         <>
           {vehicles.status === 'ready' && <VehicleList vehicles={vehicles.data} onSaved={refresh} />}
+          <TransportDocuments
+            campusId={campusId}
+            vehicles={vehicles.status === 'ready' ? vehicles.data : []}
+          />
           <RetiredList key={retiredKey} campusId={campusId} onSaved={refresh} />
           <VehicleForm campusId={campusId} onSaved={reloadVehicles} />
           <RouteForm

@@ -1018,6 +1018,19 @@ export interface Vehicle {
   capacity: number;
 }
 
+export interface TransportDocument {
+  id: string;
+  subjectType: 'VEHICLE' | 'DRIVER';
+  subjectId: string;
+  subject: string;
+  kind: string;
+  reference: string;
+  issuedOn: string | null;
+  validUntil: string;
+  state: 'EXPIRED' | 'EXPIRING' | 'VALID';
+  daysLeft: number;
+}
+
 export interface BoardingRecord {
   studentId: string;
   trip: 'MORNING' | 'AFTERNOON';

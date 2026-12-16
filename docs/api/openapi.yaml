@@ -4628,6 +4628,43 @@ paths:
       responses:
         '200': { description: Removed }
         '409': { description: already_closed, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/vehicles/{id}/documents:
+    post:
+      tags: [Transport]
+      summary: Record a vehicle paper; it replaces the current one of the same kind (TRANSPORT_MANAGE)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [kind, reference, validUntil], properties: { kind: { type: string, enum: [INSURANCE, FITNESS, PUC, PERMIT, OTHER] }, reference: { type: string }, issuedOn: { type: string, format: date }, validUntil: { type: string, format: date } } }
+      responses:
+        '201': { description: Recorded }
+        '400': { description: invalid_document, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/campuses/{campusId}/driver-documents:
+    post:
+      tags: [Transport]
+      summary: Record a staff driver's paper; it replaces the current one of the same kind (TRANSPORT_MANAGE)
+      parameters:
+        - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [personId, kind, reference, validUntil], properties: { personId: { type: string, format: uuid }, kind: { type: string, enum: [LICENCE, BADGE, OTHER] }, reference: { type: string }, issuedOn: { type: string, format: date }, validUntil: { type: string, format: date } } }
+      responses:
+        '201': { description: Recorded }
+        '400': { description: not_staff or invalid_document, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/campuses/{campusId}/transport-documents:
+    get:
+      tags: [Transport]
+      summary: Current vehicle and driver papers, expired and expiring first (TRANSPORT_READ)
+      parameters:
+        - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: scope, in: query, required: false, schema: { type: string, enum: [all, attention], default: all } }
+      responses:
+        '200': { description: Papers, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/TransportDocument' } } } } }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
@@ -7191,6 +7228,19 @@ components:
         name: { type: string }
         position: { type: integer }
         addedAt: { type: string, format: date-time }
+    TransportDocument:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        subjectType: { type: string, enum: [VEHICLE, DRIVER] }
+        subjectId: { type: string, format: uuid }
+        subject: { type: string }
+        kind: { type: string }
+        reference: { type: string }
+        issuedOn: { type: string, format: date, nullable: true }
+        validUntil: { type: string, format: date }
+        state: { type: string, enum: [EXPIRED, EXPIRING, VALID] }
+        daysLeft: { type: integer }
     TripReadiness:
       type: object
       properties:

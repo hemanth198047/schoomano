@@ -67,6 +67,7 @@ describe('TransportPage', () => {
     };
     const calls = stubFetch((url, init) => {
       if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/transport-documents')) return { body: [] };
       if (url.endsWith('/routes')) return { body: [route] };
       if (url.endsWith('/vehicles')) return { body: [] };
       if (url.endsWith('/routes/r1/incidents') && init.method === 'POST') {
@@ -123,6 +124,7 @@ describe('TransportPage', () => {
   it('shows the campus office routes and lets it add a route', async () => {
     const calls = stubFetch((url, init) => {
       if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/transport-documents')) return { body: [] };
       if (url.endsWith('/routes') && init.method === 'POST') return { status: 201, body: route };
       if (url.endsWith('/routes')) return { body: [route] };
       if (url.endsWith('/vehicles'))
@@ -149,6 +151,7 @@ describe('TransportPage', () => {
   it('lets the office edit a route, reorder and remove stops, and shows why a vehicle cannot retire', async () => {
     const calls = stubFetch((url, init) => {
       if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/transport-documents')) return { body: [] };
       if (url.endsWith('/vehicles/v1/retire'))
         return {
           status: 409,
@@ -199,6 +202,7 @@ describe('TransportPage', () => {
   it('lists what was retired and brings it back', async () => {
     const calls = stubFetch((url, init) => {
       if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/transport-documents')) return { body: [] };
       if (url.endsWith('/retired-transport'))
         return {
           body: {
@@ -221,6 +225,7 @@ describe('TransportPage', () => {
   it('lets the attendant mark a child on and off the bus', async () => {
     const calls = stubFetch((url, init) => {
       if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/transport-documents')) return { body: [] };
       if (url.endsWith('/boarding') && init.method === 'POST') return { body: {} };
       if (url.includes('/roster'))
         return {
@@ -252,5 +257,47 @@ describe('TransportPage', () => {
       trip: 'MORNING',
       event: 'BOARDED',
     });
+  });
+  it('shows papers that have run out and records a renewal', async () => {
+    let papers = [
+      {
+        id: 'd1',
+        subjectType: 'VEHICLE',
+        subjectId: 'v1',
+        subject: 'KA01AB1234',
+        kind: 'INSURANCE',
+        reference: 'POL-77',
+        issuedOn: null,
+        validUntil: '2026-12-01',
+        state: 'EXPIRED',
+        daysLeft: -15,
+      },
+    ];
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/transport-documents')) return { body: papers };
+      if (url.endsWith('/vehicles/v1/documents') && init.method === 'POST') {
+        papers = [
+          { ...papers[0]!, reference: 'POL-78', validUntil: '2027-12-01', state: 'VALID', daysLeft: 350 },
+        ];
+        return { status: 201, body: { id: 'd2' } };
+      }
+      if (url.endsWith('/incidents')) return { body: [] };
+      if (url.endsWith('/routes')) return { body: [route] };
+      if (url.endsWith('/vehicles'))
+        return { body: [{ id: 'v1', registration: 'KA01AB1234', capacity: 30 }] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    renderWithApp(<TransportPage me={person('campus_admin')} campuses={campuses} selectedCampusId="n" />);
+    expect(await screen.findByText('Expired')).toBeInTheDocument();
+    await user.selectOptions(await screen.findByLabelText('Which vehicle'), 'v1');
+    await user.type(screen.getByLabelText('Number or reference'), 'POL-78');
+    await user.type(screen.getByLabelText('Valid until'), '2027-12-01');
+    await user.click(screen.getByRole('button', { name: 'Save paper' }));
+    expect(
+      JSON.parse(String(calls.find((c) => c.url.endsWith('/vehicles/v1/documents'))?.init.body)),
+    ).toEqual({ kind: 'INSURANCE', reference: 'POL-78', validUntil: '2027-12-01' });
+    expect(await screen.findByText('Valid')).toBeInTheDocument();
   });
 });
