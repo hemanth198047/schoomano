@@ -27,7 +27,7 @@ public class DevTokenFilter extends OncePerRequestFilter {
             String subject = header.substring("Bearer dev:".length());
             if (SUBJECT.matcher(subject).matches()) {
                 var auth = UsernamePasswordAuthenticationToken.authenticated(
-                    new ExternalIdentity("dev", subject), null, List.of());
+                    new ExternalIdentity("dev", subject, request.getHeader("X-Dev-Verified-Email")), null, List.of());
                 SecurityContextHolder.getContext().setAuthentication(auth);
             }
         }

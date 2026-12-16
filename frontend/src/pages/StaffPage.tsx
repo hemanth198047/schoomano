@@ -26,6 +26,8 @@ interface StaffMember {
   email: string | null;
   status: string;
   roles: RoleView[];
+  canSignIn?: boolean;
+  invitation?: { status: 'PENDING' | 'EXPIRED'; expiresAt: string } | null;
 }
 
 const ROLES: [string, string, boolean][] = [
@@ -236,6 +238,52 @@ function Member({
     <article className="panel" aria-label={m.displayName}>
       <h3 className="section__subtitle">{m.displayName}</h3>
       {m.email && <p className="muted">{m.email}</p>}
+      {m.email && m.status === 'ACTIVE' && (
+        <p>
+          {m.canSignIn ? (
+            <span className="muted">Can sign in</span>
+          ) : m.invitation?.status === 'PENDING' ? (
+            <>
+              <span className="muted">
+                Invited, waiting for their first sign-in until{' '}
+                {formatDay(m.invitation.expiresAt.slice(0, 10))}
+              </span>{' '}
+              <Button
+                variant="quiet"
+                busy={busy}
+                aria-label={`Withdraw the invitation to ${m.displayName}`}
+                onClick={() =>
+                  void run(() =>
+                    apiRequest(session, `/api/v1/staff/${m.personId}/invitation/withdraw`, {
+                      method: 'POST',
+                    }),
+                  )
+                }
+              >
+                Withdraw
+              </Button>
+            </>
+          ) : (
+            <>
+              <span className="muted">
+                {m.invitation?.status === 'EXPIRED' ? 'The invitation ran out. ' : 'Not invited yet. '}
+              </span>
+              <Button
+                variant="quiet"
+                busy={busy}
+                aria-label={`Invite ${m.displayName}`}
+                onClick={() =>
+                  void run(() =>
+                    apiRequest(session, `/api/v1/staff/${m.personId}/invitation`, { method: 'POST' }),
+                  )
+                }
+              >
+                {m.invitation?.status === 'EXPIRED' ? 'Invite again' : 'Invite'}
+              </Button>
+            </>
+          )}
+        </p>
+      )}
       {m.roles.length === 0 ? (
         <p className="muted">No role yet, so they cannot do anything.</p>
       ) : (

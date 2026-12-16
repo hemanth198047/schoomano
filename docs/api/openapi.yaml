@@ -1267,6 +1267,24 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
 
+  /api/v1/staff/{personId}/invitation:
+    post:
+      tags: [Staff]
+      summary: Invite a person on the staff list; their first verified sign-in with that email is linked to them within 14 days (ROLE_GRANT_MANAGE)
+      parameters:
+        - { name: personId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '201': { description: The person with the invitation }
+        '409': { description: no_email, already_invited or can_sign_in, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/staff/{personId}/invitation/withdraw:
+    post:
+      tags: [Staff]
+      summary: Withdraw a waiting invitation (ROLE_GRANT_MANAGE)
+      parameters:
+        - { name: personId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: The person }
+        '409': { description: no_invitation, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/staff/{personId}/roles:
     post:
       summary: "Give a role at group or campus scope, with a reason (10 to 300 characters). Codes: unknown_role, group_role, unknown_campus, campus_role, already_has_role (409). Audited as staff.role_granted."

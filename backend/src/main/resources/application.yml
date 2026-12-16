@@ -34,6 +34,8 @@ schoomano:
     # Dev tokens ("Bearer dev:<subject>") are ONLY for local development with synthetic data.
     # Startup fails if dev mode is combined with the 'prod' profile.
     dev-mode: ${SCHOOMANO_AUTH_DEV_MODE:false}
+    # When true, a first sign-in whose provider-verified email matches a live staff invitation is linked to that person.
+    accept-invitations: ${SCHOOMANO_AUTH_ACCEPT_INVITATIONS:false}
     # Secret mixed into stored sign-in code hashes (ADR 0009). Required outside dev mode; at least 16 characters.
     otp-pepper: ${SCHOOMANO_OTP_PEPPER:}
   sms:

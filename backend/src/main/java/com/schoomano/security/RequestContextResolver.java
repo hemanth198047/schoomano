@@ -37,8 +37,11 @@ public class RequestContextResolver implements HandlerMethodArgumentResolver {
     private final TenantTx tenantTx;
     private final ActorLoader actorLoader;
     private final SupportSignInNotifier supportNotice;
+    private final boolean acceptInvitations;
 
-    public RequestContextResolver(TenantTx tenantTx, ActorLoader actorLoader, SupportSignInNotifier supportNotice) {
+    public RequestContextResolver(TenantTx tenantTx, ActorLoader actorLoader, SupportSignInNotifier supportNotice,
+                                  @org.springframework.beans.factory.annotation.Value("${schoomano.auth.accept-invitations:false}") boolean acceptInvitations) {
+        this.acceptInvitations = acceptInvitations;
         this.supportNotice = supportNotice;
         this.tenantTx = tenantTx;
         this.actorLoader = actorLoader;
@@ -55,10 +58,23 @@ public class RequestContextResolver implements HandlerMethodArgumentResolver {
         ExternalIdentity who = identity(SecurityContextHolder.getContext().getAuthentication());
 
         record Match(UUID personId, UUID tenantId, String slug, String name) { }
-        List<Match> matches = tenantTx.runWithoutTenant(jdbc -> jdbc.query(
+        List<Match> found = tenantTx.runWithoutTenant(jdbc -> jdbc.query(
             "select person_id, tenant_id, tenant_slug, tenant_name from auth_resolve_identity(?, ?)",
             (rs, i) -> new Match(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4)),
             who.issuer(), who.subject()));
+
+        List<Match> matches = found;
+        if (matches.isEmpty() && acceptInvitations && who.verifiedEmail() != null && !PHONE_ISSUER.equals(who.issuer())) {
+            // A first sign-in by someone the school invited: link it to them, then look again.
+            Integer linked = tenantTx.runWithoutTenant(jdbc -> jdbc.queryForObject("select invitation_claim(?, ?, ?)", Integer.class,
+                who.issuer(), who.subject(), who.verifiedEmail()));
+            if (linked != null && linked > 0) {
+                matches = tenantTx.runWithoutTenant(jdbc -> jdbc.query(
+                    "select person_id, tenant_id, tenant_slug, tenant_name from auth_resolve_identity(?, ?)",
+                    (rs, i) -> new Match(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4)),
+                    who.issuer(), who.subject()));
+            }
+        }
 
         String selected = request.getHeader(TENANT_HEADER);
         Match m = null;
@@ -139,7 +155,8 @@ public class RequestContextResolver implements HandlerMethodArgumentResolver {
             return e;
         }
         if (p instanceof Jwt jwt && jwt.getIssuer() != null) {
-            return new ExternalIdentity(jwt.getIssuer().toString(), jwt.getSubject());
+            String email = Boolean.TRUE.equals(jwt.getClaimAsBoolean("email_verified")) ? jwt.getClaimAsString("email") : null;
+            return new ExternalIdentity(jwt.getIssuer().toString(), jwt.getSubject(), email);
         }
         throw new ApiException(HttpStatus.UNAUTHORIZED, "unauthenticated", "Sign in to continue.");
     }

@@ -91,4 +91,25 @@ describe('StaffPage', () => {
     await user.click(screen.getByRole('button', { name: 'End role' }));
     expect(calls.some((c) => c.url.endsWith('/staff/r1/roles/g1/end'))).toBe(true);
   });
+  it('invites a person who cannot sign in yet and withdraws the invitation', async () => {
+    let member: Record<string, unknown> = { ...ravi, canSignIn: false, invitation: null };
+    const calls = stubFetch((url, init) => {
+      if (url.endsWith('/invitation') && init.method === 'POST') {
+        member = { ...member, invitation: { status: 'PENDING', expiresAt: '2026-12-30T10:00:00Z' } };
+        return { status: 201, body: member };
+      }
+      if (url.endsWith('/invitation/withdraw') && init.method === 'POST') {
+        member = { ...member, invitation: null };
+        return { body: member };
+      }
+      if (url.endsWith('/staff')) return { body: [member] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    renderWithApp(<StaffPage me={person('group_admin')} campuses={campuses} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Invite Ravi Kumar' }));
+    expect(await screen.findByText(/Invited, waiting for their first sign-in until/)).toBeInTheDocument();
+    expect(calls.some((c) => c.url.endsWith('/staff/r1/invitation') && c.init.method === 'POST')).toBe(true);
+    await userEvent.click(screen.getByRole('button', { name: 'Withdraw the invitation to Ravi Kumar' }));
+    expect(await screen.findByRole('button', { name: 'Invite Ravi Kumar' })).toBeInTheDocument();
+  });
 });

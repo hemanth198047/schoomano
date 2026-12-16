@@ -76,6 +76,63 @@ class StaffApiIT extends ApiITSupport {
     }
 
     @Test
+    void anInvitedPersonsFirstVerifiedSignInIsLinkedToThem() throws Exception {
+        String email = "it.invite.b138@example.org";
+        String other = "it.invite2.b138@example.org";
+        String id = null;
+        String id2 = null;
+        try {
+            id = JsonPath.read(mvc.perform(json(post("/api/v1/staff"), "dev-asha", "{\"givenName\":\"Invited\",\"email\":\"" + email + "\"}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.canSignIn").value(false)).andExpect(jsonPath("$.invitation").doesNotExist())
+                .andReturn().getResponse().getContentAsString(), "$.personId");
+            id2 = JsonPath.read(mvc.perform(json(post("/api/v1/staff"), "dev-asha", "{\"givenName\":\"Withdrawn\",\"email\":\"" + other + "\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.personId");
+            mvc.perform(json(post("/api/v1/staff/" + id + "/roles"), "dev-asha", "{\"roleKey\":\"teacher\",\"scopeLevel\":\"CAMPUS\",\"scopeId\":\"" + CAMPUS + "\",\"reason\":\"Joining as a teacher\"}"))
+                .andExpect(status().isCreated());
+
+            // Without an invitation a verified sign-in is not linked to anyone.
+            mvc.perform(get("/api/v1/me").header("Authorization", dev("dev-it-invitee")).header("X-Dev-Verified-Email", email)).andExpect(status().isForbidden());
+
+            // Only the administrators invite; once, and only a person with no sign-in yet.
+            mvc.perform(json(post("/api/v1/staff/" + id + "/invitation"), "dev-ravi", "{}")).andExpect(status().isNotFound());
+            mvc.perform(json(post("/api/v1/staff/" + id + "/invitation"), "dev-asha", "{}")).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.invitation.status").value("PENDING")).andExpect(jsonPath("$.invitation.expiresAt").exists());
+            mvc.perform(json(post("/api/v1/staff/" + id + "/invitation"), "dev-asha", "{}")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("already_invited"));
+            mvc.perform(json(post("/api/v1/staff/" + id + "/invitation/withdraw"), "dev-ravi", "{}")).andExpect(status().isNotFound());
+
+            // A different or unverified email does not link; the right verified one does, once.
+            mvc.perform(get("/api/v1/me").header("Authorization", dev("dev-it-invitee")).header("X-Dev-Verified-Email", "someone.else@example.org")).andExpect(status().isForbidden());
+            mvc.perform(get("/api/v1/me").header("Authorization", dev("dev-it-invitee"))).andExpect(status().isForbidden());
+            mvc.perform(get("/api/v1/me").header("Authorization", dev("dev-it-invitee")).header("X-Dev-Verified-Email", email.toUpperCase()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.roles[0].roleKey").value("teacher"));
+            mvc.perform(get("/api/v1/me").header("Authorization", dev("dev-it-invitee"))).andExpect(status().isOk());
+            mvc.perform(get("/api/v1/staff").header("Authorization", dev("dev-asha"))).andExpect(jsonPath("$[?(@.personId=='" + id + "')].canSignIn").value(true));
+            mvc.perform(json(post("/api/v1/staff/" + id + "/invitation"), "dev-asha", "{}")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("can_sign_in"));
+            mvc.perform(json(post("/api/v1/staff/" + id + "/invitation/withdraw"), "dev-asha", "{}")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("no_invitation"));
+
+            // A withdrawn invitation links nobody.
+            mvc.perform(json(post("/api/v1/staff/" + id2 + "/invitation"), "dev-asha", "{}")).andExpect(status().isCreated());
+            mvc.perform(json(post("/api/v1/staff/" + id2 + "/invitation/withdraw"), "dev-asha", "{}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.invitation").doesNotExist());
+            mvc.perform(get("/api/v1/me").header("Authorization", dev("dev-it-withdrawn")).header("X-Dev-Verified-Email", other)).andExpect(status().isForbidden());
+        } finally {
+            for (String p : new String[] {id, id2}) {
+                if (p != null) {
+                    ownerUpdate("""
+                        alter table staff_invitation disable trigger staff_invitation_guard;
+                        delete from staff_invitation where person_id = '%1$s';
+                        alter table staff_invitation enable trigger staff_invitation_guard;
+                        delete from identity where person_id = '%1$s'; delete from role_grant where person_id = '%1$s'; delete from person where id = '%1$s';
+                        """.formatted(p));
+                }
+            }
+        }
+    }
+
+    @Test
     void theLastGroupAdministratorCannotBeRemoved() throws Exception {
         String asha = "13000000-0000-4000-8000-000000000001";
         String grantId = ownerString("select id from role_grant where person_id = '" + asha + "' and role_key = 'group_admin' and valid_to is null");

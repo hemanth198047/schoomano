@@ -40,8 +40,8 @@ class TimetableSwapApiIT extends ApiITSupport {
         String g7c = ownerString("select md5('section-CBSE-K12-7-A')::uuid::text");
         String maths = ownerString("select id::text from subject where programme_id = '" + CBSE + "' and code = 'MATH'");
         String sci = ownerString("select id::text from subject where programme_id = '" + CBSE + "' and code = 'SCI'");
-        String p3 = ownerString("select md5('period-north-3')::uuid::text");
-        String p4 = ownerString("select md5('period-north-4')::uuid::text");
+        String p3 = ownerString("select md5('period-north-4')::uuid::text");
+        String p4 = ownerString("select md5('period-north-5')::uuid::text");
         String first = lesson(g7b, 3, p3, maths, RAVI);
         String second = lesson(g7b, 3, p4, sci, SUNITA);
         String other = lesson(g7c, 4, p3, maths, RAVI);
