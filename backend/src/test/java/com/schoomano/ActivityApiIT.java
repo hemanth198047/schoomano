@@ -148,6 +148,13 @@ class ActivityApiIT extends ApiITSupport {
         mvc.perform(as(get("/api/v1/students/" + ANAYA + "/achievements"), "dev-other")).andExpect(status().isNotFound());
         mvc.perform(as(get(ach), "dev-ac-e02")).andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(id));
 
+        // B177: the certificate carries the facts for the child's guardian and the staff, not for strangers.
+        String cert = "/api/v1/activity-achievements/" + id + "/certificate";
+        mvc.perform(as(get(cert), "dev-meera")).andExpect(status().isOk()).andExpect(jsonPath("$.title").value("Winner, inter-school quiz"))
+            .andExpect(jsonPath("$.serial").value("ACH-" + id.substring(0, 8).toUpperCase())).andExpect(jsonPath("$.campusName").isNotEmpty());
+        mvc.perform(as(get(cert), "dev-karan")).andExpect(status().isNotFound());
+        mvc.perform(as(get(cert), "dev-other")).andExpect(status().isNotFound());
+
         // A wrong entry is voided by the office with a real reason, once; the child's list drops it, the staff list keeps it.
         String voidUrl = "/api/v1/activity-achievements/" + id + "/void";
         mvc.perform(json(post(voidUrl), "dev-ac-e02", "{\"reason\":\"Entered for the wrong event\"}")).andExpect(status().isNotFound());
@@ -156,6 +163,7 @@ class ActivityApiIT extends ApiITSupport {
             .andExpect(jsonPath("$.voided").value(true));
         mvc.perform(json(post(voidUrl), "dev-ac-e01", "{\"reason\":\"Entered for the wrong event\"}")).andExpect(status().isConflict());
         mvc.perform(as(get("/api/v1/students/" + ANAYA + "/achievements"), "dev-meera")).andExpect(jsonPath("$[?(@.id=='" + id + "')]").isEmpty());
+        mvc.perform(as(get(cert), "dev-ac-e01")).andExpect(status().isNotFound());
         mvc.perform(as(get(ach), "dev-ac-e01")).andExpect(jsonPath("$[0].voided").value(true));
 
         // A closed activity cannot be edited any more.

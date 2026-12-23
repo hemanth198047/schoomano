@@ -111,6 +111,12 @@ class TripApiIT extends ApiITSupport {
             .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("trip_in_past"));
         String trip = JsonPath.read(create(list, "dev-tp-f01", body), "$.id");
         mvc.perform(as(get(list), "dev-tp-f02")).andExpect(status().isOk());
+        // B177: the year's trip report has a line for it (nobody invited yet, so no consent percentage); parents cannot read it.
+        String report = "/api/v1/academic-years/" + YEAR + "/trips/report";
+        mvc.perform(as(get(report), "dev-meera")).andExpect(status().isNotFound());
+        mvc.perform(as(get(report), "dev-tp-f02")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.trips[?(@.tripId=='" + trip + "')].invited").value(0))
+            .andExpect(jsonPath("$.totals.trips").isNumber());
 
         // Only students enrolled this year are invited; the teacher cannot invite.
         String invite = "/api/v1/trips/" + trip + "/participants";

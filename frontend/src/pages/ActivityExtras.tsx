@@ -6,6 +6,7 @@ import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
 import { Field } from '../components/Field';
 import { formatDay } from '../lib/format';
+import { CertificateButton } from './CertificateButton';
 
 const LEVELS: Record<ActivityAchievement['level'], string> = {
   SCHOOL: 'School',
@@ -141,6 +142,9 @@ export function Achievements({
                     {LEVELS[a.level]} level, {formatDay(a.achievedOn)}
                   </span>
                 </>
+              )}{' '}
+              {!a.voided && (
+                <CertificateButton achievementId={a.id} label={`${a.title} for ${a.studentName}`} />
               )}{' '}
               {canVoid && !a.voided && (
                 <Button

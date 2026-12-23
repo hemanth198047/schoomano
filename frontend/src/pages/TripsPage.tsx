@@ -18,6 +18,7 @@ import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { formatDay, formatPaise, rupeesToPaise } from '../lib/format';
+import { TripReportPanel } from './TripReportPanel';
 
 const has = (me: Me, ...keys: string[]) => me.roles.some((r) => keys.includes(r.roleKey));
 export const canManageTrips = (me: Me) => has(me, 'campus_admin', 'group_admin');
@@ -123,6 +124,7 @@ function Body({ me, yearId }: { me: Me; yearId: string }) {
           ))}
       </section>
       {canManageTrips(me) && <CreateForm yearId={yearId} onSaved={reload} />}
+      {canSeeTrips(me) && <TripReportPanel yearId={yearId} />}
     </>
   );
 }

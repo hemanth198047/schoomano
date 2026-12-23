@@ -1858,3 +1858,65 @@ export interface BankReconciliation {
   unmatchedEntries: number;
   unmatchedLinesPaise: number;
 }
+
+export interface LongStay {
+  id: string;
+  visitorName: string;
+  host: string | null;
+  checkedInAt: string;
+  minutesInside: number;
+}
+
+export interface TripReportLine {
+  tripId: string;
+  name: string;
+  destination: string;
+  tripDate: string;
+  status: string;
+  costPaise: number;
+  invited: number;
+  given: number;
+  declined: number;
+  noAnswer: number;
+  departed: number;
+  returned: number;
+  notReturned: number;
+  consentPercent: number | null;
+}
+
+export interface TripReport {
+  trips: TripReportLine[];
+  totals: {
+    trips: number;
+    invited: number;
+    given: number;
+    declined: number;
+    noAnswer: number;
+    notReturned: number;
+  };
+}
+
+export interface AchievementCertificate {
+  achievementId: string;
+  studentName: string;
+  activityName: string;
+  title: string;
+  level: string;
+  achievedOn: string;
+  note: string | null;
+  campusName: string;
+  leadName: string | null;
+  serial: string;
+}
+
+export interface OperationsSignal {
+  key: string;
+  label: string;
+  count: number;
+  level: 'OK' | 'WATCH' | 'ACTION';
+}
+
+export interface OperationsHealth {
+  overall: 'OK' | 'WATCH' | 'ACTION';
+  signals: OperationsSignal[];
+}

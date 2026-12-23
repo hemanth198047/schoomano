@@ -9,6 +9,7 @@ import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatDateTime } from '../lib/format';
+import { OperationsHealthPanel } from './OperationsHealthPanel';
 
 export const canManageKeys = (me: Me) =>
   me.roles.some((r) => r.roleKey === 'campus_admin' || r.roleKey === 'group_admin');
@@ -40,6 +41,7 @@ export function IntegrationsPage({
         </EmptyState>
       ) : (
         <>
+          {canManageWebhooks(me) && <OperationsHealthPanel />}
           {canManageWebhooks(me) && <Webhooks />}
           {selectedCampusId === null && campuses.length > 1 && (
             <div className="form form--inline">
