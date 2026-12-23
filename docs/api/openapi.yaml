@@ -4926,6 +4926,16 @@ paths:
       responses:
         '201': {description: The request with receivedPaise}
         '409': {description: receipt_rejected}
+  /api/v1/academic-years/{yearId}/activities/report:
+    get:
+      summary: Participation report, one line per activity (B153)
+      responses:
+        '200': {description: Members, waiting, sessions, attendance percent, achievements, members below 60 percent}
+  /api/v1/activities/{id}/participation:
+    get:
+      summary: Attendance of each current member of an activity (B153)
+      responses:
+        '200': {description: Sessions held, attended and percent per member}
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

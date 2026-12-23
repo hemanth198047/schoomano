@@ -1531,3 +1531,25 @@ export interface AdmissionFollowUp {
   outcome: string | null;
   overdue: boolean;
 }
+
+export interface ActivityReportRow {
+  id: string;
+  name: string;
+  kind: 'CLUB' | 'SPORT' | 'ARTS' | 'OTHER';
+  status: 'OPEN' | 'CLOSED';
+  members: number;
+  waiting: number;
+  sessions: number;
+  attendancePercent: number | null;
+  achievements: number;
+  lowAttendance: number;
+}
+
+export interface ActivityParticipation {
+  studentId: string;
+  name: string;
+  joinedOn: string;
+  sessions: number;
+  attended: number;
+  percent: number | null;
+}

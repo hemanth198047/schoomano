@@ -18,6 +18,7 @@ import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { Achievements, EditActivity } from './ActivityExtras';
 import { ActivityWaitlist } from './ActivityWaitlist';
 import { ActivityFee } from './ActivityFee';
+import { ActivityReport } from './ActivityReport';
 import { ActivityFixtures } from './ActivityFixtures';
 import { Houses } from './Houses';
 
@@ -127,6 +128,7 @@ function Body({ me, campusId, yearId }: { me: Me; campusId: string; yearId: stri
           ))}
       </section>
       {canManageActivities(me) && <CreateForm yearId={yearId} onSaved={reload} />}
+      <ActivityReport yearId={yearId} />
       <Houses campusId={campusId} yearId={yearId} canManage={canManageActivities(me)} />
     </>
   );

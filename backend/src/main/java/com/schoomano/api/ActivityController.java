@@ -99,6 +99,11 @@ public class ActivityController {
 
     public record ChildActivity(UUID activityId, String name, String kind, String leadName, LocalDate joinedOn, int sessions, int attended) { }
 
+    public record ReportRow(UUID id, String name, String kind, String status, int members, int waiting, int sessions,
+                            Integer attendancePercent, int achievements, int lowAttendance) { }
+
+    public record ParticipationRow(UUID studentId, String name, LocalDate joinedOn, int sessions, int attended, Integer percent) { }
+
     // ---- activities ------------------------------------------------------------------------------------------
 
     @PostMapping("/academic-years/{yearId}/activities")
@@ -126,6 +131,53 @@ public class ActivityController {
             AcademicAccess.Year year = access.loadYear(jdbc, ctx, yearId);
             read(jdbc, ctx, year.campusId());
             return jdbc.query(VIEW_SQL + " where a.academic_year_id = ? order by a.status, a.name", VIEW, yearId);
+        });
+    }
+
+    /** B153: one line per activity for the year: members, sessions, how well they are attended, achievements. */
+    @GetMapping("/academic-years/{yearId}/activities/report")
+    public List<ReportRow> report(RequestContext ctx, @PathVariable UUID yearId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            AcademicAccess.Year year = access.loadYear(jdbc, ctx, yearId);
+            read(jdbc, ctx, year.campusId());
+            return jdbc.query("""
+                select a.id, a.name, a.kind, a.status,
+                       (select count(*) from activity_member m where m.activity_id = a.id and m.status = 'ACTIVE'),
+                       (select count(*) from activity_waitlist w where w.activity_id = a.id and w.status = 'WAITING'),
+                       (select count(*) from activity_session s where s.activity_id = a.id),
+                       (select case when count(*) = 0 then null else round(100.0 * count(*) filter (where t.present) / count(*)) end
+                          from activity_attendance t join activity_session s on s.tenant_id = t.tenant_id and s.id = t.session_id
+                         where s.activity_id = a.id),
+                       (select count(*) from activity_achievement x where x.activity_id = a.id and x.voided_at is null),
+                       (select count(*) from (
+                          select m.student_person_id
+                            from activity_member m
+                            join activity_attendance t on t.tenant_id = m.tenant_id and t.student_person_id = m.student_person_id
+                            join activity_session s on s.tenant_id = t.tenant_id and s.id = t.session_id and s.activity_id = a.id
+                           where m.activity_id = a.id and m.status = 'ACTIVE'
+                           group by m.student_person_id
+                          having count(*) >= 3 and 100.0 * count(*) filter (where t.present) / count(*) < 60) low)
+                  from activity a where a.academic_year_id = ? order by a.status, a.name
+                """, (rs, i) -> new ReportRow(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4),
+                    rs.getInt(5), rs.getInt(6), rs.getInt(7), (Integer) rs.getObject(8), rs.getInt(9), rs.getInt(10)), yearId);
+        });
+    }
+
+    /** B153: how often each current member attended this activity's sessions. */
+    @GetMapping("/activities/{id}/participation")
+    public List<ParticipationRow> participation(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            read(jdbc, ctx, activityCampus(jdbc, id));
+            return jdbc.query("""
+                select m.student_person_id, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), m.joined_on,
+                       count(t.id), count(t.id) filter (where t.present)
+                  from activity_member m join person p on p.tenant_id = m.tenant_id and p.id = m.student_person_id
+                  left join activity_session s on s.tenant_id = m.tenant_id and s.activity_id = m.activity_id
+                  left join activity_attendance t on t.tenant_id = s.tenant_id and t.session_id = s.id and t.student_person_id = m.student_person_id
+                 where m.activity_id = ? and m.status = 'ACTIVE'
+                 group by m.student_person_id, 2, m.joined_on order by 2
+                """, (rs, i) -> new ParticipationRow(rs.getObject(1, UUID.class), rs.getString(2), rs.getObject(3, LocalDate.class),
+                    rs.getInt(4), rs.getInt(5), rs.getInt(4) == 0 ? null : (int) Math.round(100.0 * rs.getInt(5) / rs.getInt(4))), id);
         });
     }
 
