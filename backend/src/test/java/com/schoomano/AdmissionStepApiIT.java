@@ -59,7 +59,7 @@ class AdmissionStepApiIT extends ApiITSupport {
         cleanUp(app);
     }
 
-    private void cleanUp(String app) {
+    private void cleanUp(String app) throws Exception {
         ownerUpdate("""
             alter table admission_event disable trigger admission_event_no_change;
             alter table admission_step disable trigger admission_step_guard;
