@@ -219,6 +219,40 @@ class LearningApiIT extends ApiITSupport {
     }
 
     @Test
+    void teachersAddTeachingResourcesToAUnitAndTakeThemDown() throws Exception {
+        String grade = ownerString("select g.id from grade_level g join programme p on p.id = g.programme_id where p.code = 'CBSE-K12' and g.code = 'G6'");
+        String eng = ownerString("select s.id from subject s join programme p on p.id = s.programme_id where p.code = 'CBSE-K12' and s.code = 'ENG'");
+        try {
+            String unitId = unit("/api/v1/grade-levels/" + grade + "/curriculum", eng, "IT Resource unit");
+            String res = "/api/v1/curriculum-units/" + unitId + "/resources";
+            String link = "{\"kind\":\"LINK\",\"title\":\"Grammar guide\",\"url\":\"https://example.org/grammar\",\"note\":\"Chapter 2\"}";
+            // Teachers add; guardians see nothing; a link needs an https address.
+            mvc.perform(json(post(res), "dev-meera", link)).andExpect(status().isNotFound());
+            mvc.perform(json(post(res), "dev-ravi", link.replace("https://", "http://"))).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("invalid_resource"));
+            mvc.perform(json(post(res), "dev-ravi", link.replace("LINK", "VIDEO").replace("\"url\":\"https://example.org/grammar\",", ""))).andExpect(status().isBadRequest());
+            String id = JsonPath.read(mvc.perform(json(post(res), "dev-ravi", link)).andExpect(status().isCreated()).andExpect(jsonPath("$.mine").value(true))
+                .andReturn().getResponse().getContentAsString(), "$.id");
+            mvc.perform(json(post(res), "dev-ravi", "{\"kind\":\"BOOK\",\"title\":\"Class reader\"}")).andExpect(status().isCreated());
+            mvc.perform(as(get(res), "dev-sunita")).andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(2))).andExpect(jsonPath("$[0].mine").value(false));
+            mvc.perform(as(get(res), "dev-meera")).andExpect(status().isNotFound());
+
+            // A colleague cannot take it down; the person who added it can, once.
+            String one = "/api/v1/curriculum-unit-resources/" + id;
+            mvc.perform(as(delete(one), "dev-sunita")).andExpect(status().isForbidden());
+            mvc.perform(as(delete(one), "dev-meera")).andExpect(status().isNotFound());
+            mvc.perform(as(delete(one), "dev-ravi")).andExpect(status().isOk());
+            mvc.perform(as(delete(one), "dev-ravi")).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("already_removed"));
+            mvc.perform(as(get(res), "dev-sunita")).andExpect(jsonPath("$", hasSize(1)));
+            org.junit.jupiter.api.Assertions.assertEquals(1, ownerCount("select count(*) from audit_event where action = 'curriculum.resource_removed' and resource_id = '" + unitId + "'"));
+        } finally {
+            ownerUpdate("alter table curriculum_resource disable trigger user;"
+                + "delete from curriculum_resource where unit_id in (select id from curriculum_unit where title = 'IT Resource unit');"
+                + "alter table curriculum_resource enable trigger user;"
+                + "delete from curriculum_unit where title = 'IT Resource unit';");
+        }
+    }
+
+    @Test
     void authorsAttachFilesToLessonPlansAndColleaguesDownloadThem() throws Exception {
         String grade = ownerString("select g.id from grade_level g join programme p on p.id = g.programme_id where p.code = 'CBSE-K12' and g.code = 'G6'");
         String eng = ownerString("select s.id from subject s join programme p on p.id = s.programme_id where p.code = 'CBSE-K12' and s.code = 'ENG'");

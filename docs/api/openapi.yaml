@@ -5353,6 +5353,22 @@ paths:
       summary: Requests served and refused in each of the last 72 hours
       responses:
         '200': { description: The usage }
+  /api/v1/curriculum-units/{unitId}/resources:
+    get:
+      summary: Teaching resources of a unit (links, videos, books, worksheets)
+      responses:
+        '200': { description: The list }
+    post:
+      summary: Add a resource (a link or video needs an https address; at most 30 per unit)
+      responses:
+        '201': { description: Added }
+        '409': { description: too_many_resources }
+  /api/v1/curriculum-unit-resources/{id}:
+    delete:
+      summary: Take a resource down (the person who added it, or a curriculum manager)
+      responses:
+        '200': { description: Taken down }
+        '409': { description: already_removed }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

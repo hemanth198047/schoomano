@@ -2,6 +2,7 @@ import { LessonLog } from './LessonLog';
 import { AttachedFiles } from '../components/AttachedFiles';
 import { SchemeOfWork } from './SchemeOfWork';
 import { LessonPlans } from './LessonPlans';
+import { UnitResources } from './UnitResources';
 import { useState } from 'react';
 import { ApiError, apiRequest } from '../api/client';
 import type { AcademicStructure, Campus, Coverage, HomeworkItem, HomeworkSubmission, Me } from '../api/types';
@@ -437,6 +438,9 @@ function Units({ me, cls, subjectId }: { me: Me; cls: ClassChoice; subjectId: st
                   {planFor === u.id ? `Hide plans for ${u.title}` : `Lesson plans for ${u.title}`}
                 </Button>
                 {planFor === u.id && <LessonPlans me={me} unitId={u.id} canWrite={canTeach(me)} />}
+                {planFor === u.id && (
+                  <UnitResources unitId={u.id} unitTitle={u.title} canWrite={canTeach(me)} />
+                )}
                 {canEditSyllabus(me) && (
                   <span>
                     <Button

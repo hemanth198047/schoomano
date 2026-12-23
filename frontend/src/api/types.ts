@@ -1939,3 +1939,14 @@ export interface WorkflowDelegation {
   reason: string | null;
   active: boolean;
 }
+
+export interface UnitResource {
+  id: string;
+  kind: 'LINK' | 'VIDEO' | 'BOOK' | 'WORKSHEET' | 'OTHER';
+  title: string;
+  url: string | null;
+  note: string | null;
+  addedBy: string;
+  addedAt: string;
+  mine: boolean;
+}
