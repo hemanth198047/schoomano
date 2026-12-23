@@ -134,6 +134,7 @@ jobs:
           $P -f backend/db/tests/activity_fee_test.sql
           $P -f backend/db/tests/staff_attendance_test.sql
           $P -f backend/db/tests/partial_payment_test.sql
+          $P -f backend/db/tests/notice_preference_test.sql
           $P -f backend/db/tests/leave_carry_forward_test.sql
           $P -f backend/db/tests/admission_followup_test.sql
           $P -f backend/db/tests/compliance_test.sql

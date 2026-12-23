@@ -4936,6 +4936,15 @@ paths:
       summary: Attendance of each current member of an activity (B153)
       responses:
         '200': {description: Sessions held, attended and percent per member}
+  /api/v1/notices/preferences:
+    get:
+      summary: Whether the signed-in person gets text messages for announcements (B154)
+      responses:
+        '200': {description: smsAnnouncements, true when nothing is set}
+    put:
+      summary: Choose text messages for announcements on or off (B154)
+      responses:
+        '200': {description: The saved choice}
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

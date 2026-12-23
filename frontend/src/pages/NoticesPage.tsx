@@ -16,6 +16,7 @@ import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
+import { NoticePreferences } from './NoticePreferences';
 import { QuietHours } from './QuietHours';
 import { formatDateTime, localInputToIsoIst } from '../lib/format';
 
@@ -39,6 +40,7 @@ export function NoticesPage({
     <>
       <PageHeader title="Notices" lead="What the school has told you, and what you can tell parents." />
       <Inbox />
+      {me.children.length > 0 && <NoticePreferences />}
       {me.roles.some((r) => r.roleKey === 'group_admin') && <QuietHours />}
       {canSend(me) && <Compose me={me} campuses={campuses} selectedCampusId={selectedCampusId} />}
     </>

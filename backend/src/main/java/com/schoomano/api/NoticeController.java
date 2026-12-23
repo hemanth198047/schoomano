@@ -377,6 +377,31 @@ public class NoticeController {
                 rs.getObject(5, OffsetDateTime.class), rs.getBoolean(6)), ctx.actor().personId()));
     }
 
+    public record PreferenceView(boolean smsAnnouncements) { }
+
+    public record PreferenceChange(boolean smsAnnouncements) { }
+
+    /** B154: whether the signed-in person gets text messages for ordinary announcements (the app notice always comes). */
+    @GetMapping("/notices/preferences")
+    public PreferenceView preferences(RequestContext ctx) {
+        return tenantTx.run(ctx.tenant(), jdbc -> new PreferenceView(jdbc.query(
+            "select sms_announcements from notice_preference where person_id = ?", (rs, i) -> rs.getBoolean(1), ctx.actor().personId())
+            .stream().findFirst().orElse(true)));
+    }
+
+    @PutMapping("/notices/preferences")
+    public PreferenceView changePreferences(RequestContext ctx, @RequestBody PreferenceChange req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            jdbc.update("""
+                insert into notice_preference (tenant_id, person_id, sms_announcements) values (?, ?, ?)
+                on conflict (tenant_id, person_id) do update set sms_announcements = excluded.sms_announcements, updated_at = now()
+                """, ctx.tenant().value(), ctx.actor().personId(), req.smsAnnouncements());
+            audit.write(jdbc, ctx, "notice.preference_changed", "person", ctx.actor().personId().toString(), "SUCCESS", null,
+                Map.of("smsAnnouncements", req.smsAnnouncements()));
+            return new PreferenceView(req.smsAnnouncements());
+        });
+    }
+
     @PostMapping("/notices/{deliveryId}/read")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void read(RequestContext ctx, @PathVariable UUID deliveryId) {
