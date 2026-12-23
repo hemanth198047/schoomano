@@ -67,5 +67,8 @@ class TripDeclarationApiIT extends ApiITSupport {
             .andExpect(jsonPath("$.children[0].medicalDeclaration").value("Asthma, inhaler in the bag"))
             .andExpect(jsonPath("$.children[0].emergencyPhone").value("+919800000010"));
         mvc.perform(get(base + "/day-sheet").header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());
+
+        // Cancelled, so the other trip tests see only their own trips on the child's list.
+        mvc.perform(post("/api/v1/trips/" + trip + "/cancel").header("Authorization", dev("dev-td-6c1"))).andExpect(status().isOk());
     }
 }
