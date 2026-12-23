@@ -56,5 +56,20 @@ class AdmissionStepApiIT extends ApiITSupport {
         mvc.perform(json(post("/api/v1/admissions/" + app + "/transition"), "dev-asha", "{\"to\":\"WITHDRAWN\",\"reason\":\"Test finished\"}")).andExpect(status().isOk());
         mvc.perform(json(post(url), "dev-asha", "{\"kind\":\"INTERVIEW\",\"scheduledOn\":\"" + today + "\"}")).andExpect(status().isConflict())
             .andExpect(jsonPath("$.code").value("application_closed"));
+        cleanUp(app);
+    }
+
+    private void cleanUp(String app) {
+        ownerUpdate("""
+            alter table admission_event disable trigger admission_event_no_change;
+            alter table admission_step disable trigger admission_step_guard;
+            alter table admission_application disable trigger admission_guard_check;
+            delete from admission_step where application_id = '%1$s';
+            delete from admission_event where application_id = '%1$s';
+            delete from admission_application where id = '%1$s';
+            alter table admission_application enable trigger admission_guard_check;
+            alter table admission_step enable trigger admission_step_guard;
+            alter table admission_event enable trigger admission_event_no_change;
+            """.formatted(app));
     }
 }
