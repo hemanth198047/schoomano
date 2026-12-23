@@ -218,6 +218,33 @@ describe('NoticesPage', () => {
     expect(calls.some((c) => c.url.endsWith('/notices/scheduled/sc1/cancel'))).toBe(true);
   });
 
+  it('sends chosen files with a scheduled notice', async () => {
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/notices/mine')) return { body: [] };
+      if (url.endsWith('/notices/scheduled/sc2/files') && init.method === 'POST')
+        return { status: 201, body: [] };
+      if (url.endsWith('/notices') && init.method === 'POST')
+        return { status: 201, body: { id: 'sc2', scheduled: true, sendAt: 'x' } };
+      if (url.endsWith('/notices') || url.endsWith('/notices/scheduled')) return { body: [] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    renderWithApp(<NoticesPage me={teacher} campuses={campuses} selectedCampusId="n" />);
+    await userEvent.type(await screen.findByLabelText(/^Title/), 'Sports day');
+    await userEvent.type(screen.getByLabelText(/^Message/), 'Form attached.');
+    await userEvent.selectOptions(screen.getByLabelText(/^To/), 's5a');
+    await userEvent.type(screen.getByLabelText(/^Send later/), '2026-12-04T18:00');
+    await userEvent.upload(
+      screen.getByLabelText(/^Files/),
+      new File(['%PDF'], 'form.pdf', { type: 'application/pdf' }),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Schedule notice' }));
+    expect(await screen.findByText(/^Scheduled for/)).toBeInTheDocument();
+    expect(
+      calls.some((c) => c.url.endsWith('/notices/scheduled/sc2/files') && c.init.method === 'POST'),
+    ).toBe(true);
+  });
+
   it('shows how many have read a sent notice and who has not', async () => {
     stubFetch((url) => {
       if (url.includes('/academic-structure')) return { body: structure };

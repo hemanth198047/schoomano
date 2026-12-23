@@ -475,4 +475,48 @@ public class NoticeController {
             return files.download(jdbc, ctx, "NOTICE", id, fileId);
         });
     }
+
+    // ---- files waiting with a scheduled notice -----------------------------------------------------------------
+
+    /** The writer and office staff may see and add files while the notice still waits; they are copied to the notice when it goes out. */
+    private Map<String, Object> scheduledOwner(JdbcTemplate jdbc, RequestContext ctx, UUID id) {
+        Map<String, Object> row = jdbc.queryForList("select campus_id, created_by, status from notice_scheduled where id = ?", id)
+            .stream().findFirst().orElseThrow(ApiException::notFound);
+        requireSender(jdbc, ctx, (UUID) row.get("campus_id"));
+        boolean office = ctx.actor().grants().stream().anyMatch(g -> OFFICE_ROLES.contains(g.roleKey()));
+        if (!office && !ctx.actor().personId().equals(row.get("created_by"))) {
+            throw ApiException.notFound();
+        }
+        return row;
+    }
+
+    @PostMapping("/notices/scheduled/{id}/files")
+    @ResponseStatus(HttpStatus.CREATED)
+    public List<AttachmentStore.FileView> addScheduledFile(RequestContext ctx, @PathVariable UUID id, @RequestPart("file") MultipartFile file) {
+        UploadedFile up = UploadedFile.accept(file, scanner);
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Map<String, Object> row = scheduledOwner(jdbc, ctx, id);
+            if (!"SCHEDULED".equals(row.get("status"))) {
+                throw new ApiException(HttpStatus.CONFLICT, "already_settled", "This notice has already gone out or been cancelled.");
+            }
+            files.add(jdbc, ctx, "NOTICE_SCHEDULED", id, up);
+            return files.list(jdbc, "NOTICE_SCHEDULED", id);
+        });
+    }
+
+    @GetMapping("/notices/scheduled/{id}/files")
+    public List<AttachmentStore.FileView> scheduledFiles(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            scheduledOwner(jdbc, ctx, id);
+            return files.list(jdbc, "NOTICE_SCHEDULED", id);
+        });
+    }
+
+    @GetMapping("/notices/scheduled/{id}/files/{fileId}")
+    public ResponseEntity<byte[]> scheduledFile(RequestContext ctx, @PathVariable UUID id, @PathVariable UUID fileId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            scheduledOwner(jdbc, ctx, id);
+            return files.download(jdbc, ctx, "NOTICE_SCHEDULED", id, fileId);
+        });
+    }
 }

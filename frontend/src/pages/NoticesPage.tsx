@@ -150,6 +150,7 @@ function Compose({
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [sendAt, setSendAt] = useState('');
+  const [pending, setPending] = useState<File[]>([]);
   const [moving, setMoving] = useState<string | null>(null);
   const [newTime, setNewTime] = useState('');
   const [scheduled, reloadScheduled] = useApiResource<ScheduledNotice[]>(
@@ -226,7 +227,7 @@ function Compose({
     setMessage(null);
     setError(null);
     try {
-      const r = await apiRequest<{ people?: number; scheduled?: boolean }>(
+      const r = await apiRequest<{ id?: string; people?: number; scheduled?: boolean }>(
         session,
         `/api/v1/campuses/${campusId}/notices`,
         {
@@ -241,6 +242,24 @@ function Compose({
           },
         },
       );
+      let failed = 0;
+      for (const file of pending) {
+        try {
+          const form = new FormData();
+          form.append('file', file);
+          await apiRequest(session, `/api/v1/notices/${r.scheduled ? 'scheduled/' : ''}${r.id}/files`, {
+            method: 'POST',
+            form,
+          });
+        } catch {
+          failed += 1;
+        }
+      }
+      if (failed > 0)
+        setError(
+          `${failed} of ${pending.length} files could not be attached. Open the notice's files to add them again.`,
+        );
+      setPending([]);
       if (r.scheduled) {
         setMessage(`Scheduled for ${formatDateTime(localInputToIsoIst(sendAt))}.`);
         reloadScheduled();
@@ -418,6 +437,21 @@ function Compose({
             <input {...p} type="datetime-local" value={sendAt} onChange={(e) => setSendAt(e.target.value)} />
           )}
         </Field>
+        <Field
+          label="Files"
+          hint="Optional. Up to 5 PDF, PNG or JPEG files of 5 MB each, sent with the notice."
+        >
+          {(p) => (
+            <input
+              {...p}
+              type="file"
+              multiple
+              accept="application/pdf,image/png,image/jpeg"
+              onChange={(e) => setPending(Array.from(e.target.files ?? []).slice(0, 5))}
+            />
+          )}
+        </Field>
+        {pending.length > 0 && <p className="muted">{pending.map((f) => f.name).join(', ')}</p>}
         <p className="muted">Text messages are not sent between 9 pm and 7 am; they wait until morning.</p>
         <Button type="submit" variant="primary" busy={busy} disabled={!ready}>
           {sendAt ? 'Schedule notice' : 'Send notice'}
@@ -440,6 +474,9 @@ function Compose({
                 <Button variant="quiet" onClick={() => void cancelScheduled(n.id)}>
                   {`Cancel scheduled notice ${n.title}`}
                 </Button>
+                {n.status === 'SCHEDULED' && (
+                  <AttachedFiles path={`/api/v1/notices/scheduled/${n.id}/files`} what={n.title} canAdd />
+                )}
                 {moving === n.id && (
                   <span>
                     <Field label={`New time for ${n.title}`}>

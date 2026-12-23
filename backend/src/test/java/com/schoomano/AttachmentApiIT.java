@@ -111,4 +111,31 @@ class AttachmentApiIT extends ApiITSupport {
         mvc.perform(get("/api/v1/notices/mine").header("Authorization", dev("dev-meera")))
             .andExpect(jsonPath("$[?(@.title=='ZZ file notice')].fileCount").value(org.hamcrest.Matchers.hasItem(1)));
     }
+
+    @Test
+    void filesWaitWithAScheduledNoticeAndGoOutWithIt() throws Exception {
+        String campus = "12000000-0000-4000-8000-000000000001";
+        String when = java.time.OffsetDateTime.now().plusHours(3).toString();
+        String sched = JsonPath.read(mvc.perform(json(post("/api/v1/campuses/" + campus + "/notices"), "dev-asha",
+            "{\"title\":\"ZZ timed notice\",\"body\":\"Form attached\",\"familyOfStudentId\":\"13000000-0000-4000-8000-000000000020\",\"sendAt\":\"" + when + "\"}"))
+            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+        String url = "/api/v1/notices/scheduled/" + sched + "/files";
+        try {
+            upload(url, "dev-meera", "form.pdf", PDF).andExpect(status().isNotFound());
+            upload(url, "dev-asha", "form.pdf", PDF).andExpect(status().isCreated());
+            mvc.perform(get(url).header("Authorization", dev("dev-asha"))).andExpect(status().isOk()).andExpect(jsonPath("$", org.hamcrest.Matchers.hasSize(1)));
+            mvc.perform(get(url).header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());
+            ownerUpdate("alter table notice_scheduled disable trigger notice_scheduled_check; "
+                + "update notice_scheduled set send_at = now() - interval '1 minute' where id = '" + sched + "'; "
+                + "alter table notice_scheduled enable trigger notice_scheduled_check; select notice_release_due(10)");
+            mvc.perform(get("/api/v1/notices/mine").header("Authorization", dev("dev-meera")))
+                .andExpect(jsonPath("$[?(@.title=='ZZ timed notice')].fileCount").value(org.hamcrest.Matchers.hasItem(1)));
+            upload(url, "dev-asha", "late.pdf", PDF).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("already_settled"));
+        } finally {
+            ownerUpdate("alter table notice_scheduled disable trigger notice_scheduled_check; "
+                + "delete from attachment where kind = 'NOTICE_SCHEDULED' and owner_id = '" + sched + "'; "
+                + "delete from notice_scheduled where id = '" + sched + "'; "
+                + "alter table notice_scheduled enable trigger notice_scheduled_check");
+        }
+    }
 }

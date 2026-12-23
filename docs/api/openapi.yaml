@@ -5142,6 +5142,21 @@ paths:
       summary: Ordered waitlist (sibling, then staff ward, then the rest by time), optionally per grade
       responses:
         '200': { description: Entries with position }
+  /api/v1/notices/scheduled/{id}/files:
+    get:
+      summary: Files waiting with a scheduled notice (writer and office staff)
+      responses:
+        '200': { description: File list }
+    post:
+      summary: Add a PDF, PNG or JPEG (max 5 files, 5 MB each) to a notice that has not gone out
+      responses:
+        '201': { description: File list }
+        '409': { description: already_settled }
+  /api/v1/notices/scheduled/{id}/files/{fileId}:
+    get:
+      summary: Download a waiting file
+      responses:
+        '200': { description: The file }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
