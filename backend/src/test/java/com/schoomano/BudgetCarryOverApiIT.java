@@ -62,7 +62,7 @@ class BudgetCarryOverApiIT extends ApiITSupport {
                 .andExpect(jsonPath("$[?(@.category=='ZZ carry sports')].amountPaise").value(hasItem(250000)));
         } finally {
             ownerUpdate("""
-                delete from budget where category like 'ZZ carry%';
+                delete from budget where category like 'ZZ carry%%';
                 delete from academic_year where id = '%s';
                 """.formatted(OLD));
         }
