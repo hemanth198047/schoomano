@@ -5223,6 +5223,34 @@ paths:
       summary: Correct designation, department and employment kind, also after the person has left; a reason is required and audited
       responses:
         '200': { description: Saved }
+  /api/v1/purchase-requests/{id}/quotes:
+    get:
+      summary: Quotes on a request, cheapest first, with the cheapest and the chosen one flagged
+      responses:
+        '200': { description: Quotes }
+    post:
+      summary: Add a vendor's quote while the request waits (one per vendor, up to six)
+      responses:
+        '201': { description: Quotes }
+        '409': { description: vendor_quoted or quotes_closed }
+  /api/v1/quotes/{quoteId}/choose:
+    post:
+      summary: Choose a quote (approvers); any but the cheapest needs a reason of 5 to 300 characters
+      responses:
+        '200': { description: Quotes }
+        '400': { description: reason_needed }
+        '409': { description: already_chosen or quotes_closed }
+  /api/v1/quotes/{quoteId}:
+    delete:
+      summary: Remove a quote that is not chosen, while the request waits
+      responses:
+        '200': { description: Quotes }
+  /api/v1/purchase-requests/{id}/order:
+    get:
+      summary: The purchase order document of an approved or paid request
+      responses:
+        '200': { description: Order }
+        '409': { description: not_approved }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

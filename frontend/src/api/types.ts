@@ -1771,3 +1771,32 @@ export interface Payslip {
   paidOn: string | null;
   note: string | null;
 }
+
+export interface PurchaseQuote {
+  id: string;
+  vendorId: string;
+  vendor: string;
+  amountPaise: number;
+  deliveryDays: number | null;
+  note: string | null;
+  cheapest: boolean;
+  chosen: boolean;
+  chosenReason: string | null;
+  chosenBy: string | null;
+}
+export interface PurchaseOrder {
+  number: string;
+  campus: string;
+  vendor: string | null;
+  vendorContact: string | null;
+  title: string;
+  description: string | null;
+  category: string;
+  amountPaise: number;
+  requestedBy: string;
+  requestedOn: string;
+  approvedBy: string | null;
+  status: string;
+  deliveryDays: number | null;
+  quoteNote: string | null;
+}

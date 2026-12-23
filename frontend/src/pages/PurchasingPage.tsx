@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { AttachedFiles } from '../components/AttachedFiles';
+import { PurchaseQuotes } from './PurchaseQuotes';
 import { ApiError, apiRequest } from '../api/client';
 import type {
   WorkflowChain,
@@ -175,7 +176,13 @@ function Body({
           ) : (
             <ul className="plain-list">
               {requests.data.map((r) => (
-                <RequestRow key={r.id} me={me} r={r} onChanged={refresh} />
+                <RequestRow
+                  key={r.id}
+                  me={me}
+                  r={r}
+                  vendors={vendors.status === 'ready' ? vendors.data : []}
+                  onChanged={refresh}
+                />
               ))}
             </ul>
           ))}
@@ -477,7 +484,17 @@ function Raise({
   );
 }
 
-function RequestRow({ me, r, onChanged }: { me: Me; r: PurchaseRequest; onChanged: () => void }) {
+function RequestRow({
+  me,
+  r,
+  vendors,
+  onChanged,
+}: {
+  me: Me;
+  r: PurchaseRequest;
+  vendors: Vendor[];
+  onChanged: () => void;
+}) {
   const session = useApiSession();
   const [note, setNote] = useState('');
   const [reference, setReference] = useState('');
@@ -538,6 +555,14 @@ function RequestRow({ me, r, onChanged }: { me: Me; r: PurchaseRequest; onChange
         path={`/api/v1/purchase-requests/${r.id}/files`}
         what={r.title}
         canAdd={r.status === 'SUBMITTED' || r.status === 'APPROVED'}
+      />
+      <PurchaseQuotes
+        requestId={r.id}
+        title={r.title}
+        status={r.status}
+        vendors={vendors}
+        canChoose={canApprove(me) && !mine}
+        canAdd={mine || canApprove(me) || canRaise(me)}
       />
       {r.status === 'SUBMITTED' && (
         <div>
