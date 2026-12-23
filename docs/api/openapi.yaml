@@ -5096,6 +5096,18 @@ paths:
   /api/v1/notices/{id}/files/{fileId}:
     get:
       summary: Download a notice file
+  /api/v1/campuses/{campusId}/staff/{personId}/payroll/{month}:
+    put:
+      summary: Set one person's pay record for a month (draft until paid; HR_MANAGE)
+  /api/v1/campuses/{campusId}/payroll:
+    get:
+      summary: The campus's pay records for a month (query month=YYYY-MM)
+  /api/v1/payroll/{id}/paid:
+    post:
+      summary: Mark a draft record paid on a day not in the future; final afterwards
+  /api/v1/payroll/{id}:
+    delete:
+      summary: Remove a draft record
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

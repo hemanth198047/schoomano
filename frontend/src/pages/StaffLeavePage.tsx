@@ -1,3 +1,4 @@
+import { Payroll } from './Payroll';
 import { StaffRecord } from './StaffRecord';
 import { StaffRegister } from './StaffRegister';
 import { useState } from 'react';
@@ -401,6 +402,11 @@ function Hr({ campusId, yearId }: { campusId: string; yearId: string }) {
       </section>
       <StaffRegister campusId={campusId} today={todayIstDay()} />
       <StaffRecord campusId={campusId} staff={staff.status === 'ready' ? staff.data : []} />
+      <Payroll
+        campusId={campusId}
+        staff={staff.status === 'ready' ? staff.data : []}
+        thisMonth={todayIstDay().slice(0, 7)}
+      />
       <AllowanceForm yearId={yearId} />
       <CarryForm yearId={yearId} staff={staff.status === 'ready' ? staff.data : []} />
     </>

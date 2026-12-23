@@ -1685,3 +1685,25 @@ export interface SupportShare {
   at: string;
   withdrawn: boolean;
 }
+
+export interface PayrollEntry {
+  id: string;
+  personId: string;
+  name: string;
+  month: string;
+  basicPaise: number;
+  allowancesPaise: number;
+  deductionsPaise: number;
+  netPaise: number;
+  note: string | null;
+  status: 'DRAFT' | 'PAID';
+  paidOn: string | null;
+}
+
+export interface PayrollRun {
+  month: string;
+  people: number;
+  netPaise: number;
+  paid: number;
+  entries: PayrollEntry[];
+}
