@@ -5,6 +5,7 @@ import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
 import { Field } from '../components/Field';
+import { HouseLeaders } from './HouseLeaders';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 
 const message = (e: unknown) => (e instanceof ApiError ? e.detail : 'Something went wrong. Try again.');
@@ -59,6 +60,9 @@ export function Houses({
             </li>
           ))}
         </ul>
+      )}
+      {houses.status === 'ready' && (
+        <HouseLeaders campusId={campusId} yearId={yearId} canManage={canManage} houses={houses.data} />
       )}
       {canManage && <NewHouse campusId={campusId} onSaved={reload} />}
     </section>

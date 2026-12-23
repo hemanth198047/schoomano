@@ -4957,6 +4957,23 @@ paths:
       responses:
         '200': {description: invoiced, alreadyInvoiced, totalPaise}
         '400': {description: no_fee or wrong_year}
+  /api/v1/campuses/{campusId}/house-leaders:
+    get:
+      summary: Current house captains and vice-captains (B156)
+      responses:
+        '200': {description: One entry per open post}
+  /api/v1/houses/{id}/leaders:
+    put:
+      summary: Appoint a captain or vice-captain from the house's own children (B156)
+      responses:
+        '200': {description: The campus's current posts}
+        '400': {description: not_in_house}
+  /api/v1/houses/{id}/leaders/{role}/end:
+    post:
+      summary: End a house post (B156)
+      responses:
+        '200': {description: The campus's current posts}
+        '409': {description: no_holder}
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

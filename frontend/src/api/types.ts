@@ -1473,6 +1473,15 @@ export interface HouseView {
   members: number;
 }
 
+export interface HouseLeader {
+  houseId: string;
+  house: string;
+  role: 'CAPTAIN' | 'VICE_CAPTAIN';
+  studentId: string;
+  student: string;
+  appointedOn: string;
+}
+
 export interface HouseStanding {
   houseId: string;
   name: string;

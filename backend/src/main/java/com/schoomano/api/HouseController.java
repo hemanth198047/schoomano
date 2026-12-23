@@ -124,6 +124,68 @@ public class HouseController {
         });
     }
 
+    public record LeaderSet(@NotNull @Pattern(regexp = "CAPTAIN|VICE_CAPTAIN") String role, @NotNull UUID studentId) { }
+
+    public record LeaderView(UUID houseId, String house, String role, UUID studentId, String student, java.time.LocalDate appointedOn) { }
+
+    /** B156: appoint a captain or vice-captain from the house's own children; whoever held the post, or any other post the child held, ends. */
+    @PutMapping("/houses/{id}/leaders")
+    public List<LeaderView> appoint(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody LeaderSet req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID campusId = houseCampus(jdbc, id);
+            manage(jdbc, ctx, campusId);
+            try {
+                jdbc.update("update house_leader set ended_on = greatest(current_date, appointed_on) where house_id = ? and role = ? and ended_on is null", id, req.role());
+                jdbc.update("update house_leader set ended_on = greatest(current_date, appointed_on) where student_person_id = ? and ended_on is null", req.studentId());
+                jdbc.update("insert into house_leader (tenant_id, house_id, student_person_id, role, appointed_by) values (?, ?, ?, ?, ?)",
+                    ctx.tenant().value(), id, req.studentId(), req.role(), ctx.actor().personId());
+            } catch (DataIntegrityViolationException e) {
+                String m = String.valueOf(e.getMostSpecificCause().getMessage());
+                if (m.contains("retired")) {
+                    throw new ApiException(HttpStatus.CONFLICT, "house_retired", "This house is retired.");
+                }
+                throw ApiException.badRequest("not_in_house", "A house leader must be a child in that house.");
+            }
+            audit.write(jdbc, ctx, "house.leader_appointed", "house", id.toString(), "SUCCESS", null,
+                Map.of("role", req.role(), "studentId", req.studentId().toString()));
+            return leaders(jdbc, campusId);
+        });
+    }
+
+    @PostMapping("/houses/{id}/leaders/{role}/end")
+    public List<LeaderView> endPost(RequestContext ctx, @PathVariable UUID id, @PathVariable String role) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID campusId = houseCampus(jdbc, id);
+            manage(jdbc, ctx, campusId);
+            if (!role.equals("CAPTAIN") && !role.equals("VICE_CAPTAIN")) {
+                throw ApiException.badRequest("bad_role", "The post is CAPTAIN or VICE_CAPTAIN.");
+            }
+            if (jdbc.update("update house_leader set ended_on = greatest(current_date, appointed_on) where house_id = ? and role = ? and ended_on is null", id, role) == 0) {
+                throw new ApiException(HttpStatus.CONFLICT, "no_holder", "Nobody holds that post.");
+            }
+            audit.write(jdbc, ctx, "house.leader_ended", "house", id.toString(), "SUCCESS", null, Map.of("role", role));
+            return leaders(jdbc, campusId);
+        });
+    }
+
+    @GetMapping("/campuses/{campusId}/house-leaders")
+    public List<LeaderView> leaderList(RequestContext ctx, @PathVariable UUID campusId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            read(jdbc, ctx, campusId);
+            return leaders(jdbc, campusId);
+        });
+    }
+
+    private List<LeaderView> leaders(JdbcTemplate jdbc, UUID campusId) {
+        return jdbc.query("""
+            select l.house_id, h.name, l.role, l.student_person_id, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), l.appointed_on
+              from house_leader l join house h on h.tenant_id = l.tenant_id and h.id = l.house_id
+              join person p on p.tenant_id = l.tenant_id and p.id = l.student_person_id
+             where h.campus_id = ? and l.ended_on is null order by h.name, l.role
+            """, (rs, i) -> new LeaderView(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getObject(4, UUID.class), rs.getString(5),
+                rs.getObject(6, java.time.LocalDate.class)), campusId);
+    }
+
     @PostMapping("/campuses/{campusId}/house-points")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, UUID> award(RequestContext ctx, @PathVariable UUID campusId, @Valid @RequestBody PointAward req) {
