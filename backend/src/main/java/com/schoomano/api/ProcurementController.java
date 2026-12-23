@@ -1,5 +1,10 @@
 package com.schoomano.api;
 
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.http.ResponseEntity;
+import com.schoomano.platform.UploadedFile;
+import com.schoomano.platform.FileScanner;
 import com.schoomano.domain.access.Permission;
 import com.schoomano.domain.access.Resource;
 import com.schoomano.domain.tenancy.ScopePath;
@@ -49,9 +54,13 @@ public class ProcurementController {
     private final Authorizer authz;
     private final AuditWriter audit;
     private final AcademicAccess access;
+    private final AttachmentStore files;
+    private final FileScanner scanner;
     private final ApprovalNotifier notifier;
 
-    public ProcurementController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, ApprovalNotifier notifier) {
+    public ProcurementController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, ApprovalNotifier notifier, AttachmentStore files, FileScanner scanner) {
+        this.files = files;
+        this.scanner = scanner;
         this.notifier = notifier;
         this.tenantTx = tenantTx;
         this.authz = authz;
@@ -457,5 +466,49 @@ public class ProcurementController {
 
     private static String blank(String s) {
         return s == null || s.isBlank() ? null : s.trim();
+    }
+
+    // ---- quotes and papers kept with a request ---------------------------------------------------------------
+
+    /** Who may see a request: approvers and finance, or the person who raised it. */
+    private void requireRequestRead(JdbcTemplate jdbc, RequestContext ctx, Req r) {
+        Resource scope = Resource.ordinary("purchase_request", r.id(), access.campusPath(jdbc, ctx, r.campusId()), null);
+        if (!authz.check(jdbc, ctx, Permission.PROCUREMENT_READ, scope).allowed()) {
+            authz.requireOrNotFound(jdbc, ctx, Permission.PROCUREMENT_REQUEST, scope);
+            if (!ctx.actor().personId().equals(r.requestedBy())) {
+                throw ApiException.notFound();
+            }
+        }
+    }
+
+    @PostMapping("/purchase-requests/{id}/files")
+    @ResponseStatus(HttpStatus.CREATED)
+    public List<AttachmentStore.FileView> addFile(RequestContext ctx, @PathVariable UUID id, @RequestPart("file") MultipartFile file) {
+        UploadedFile up = UploadedFile.accept(file, scanner);
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Req r = load(jdbc, id);
+            requireRequestRead(jdbc, ctx, r);
+            if (!"SUBMITTED".equals(r.status()) && !"APPROVED".equals(r.status())) {
+                throw new ApiException(HttpStatus.CONFLICT, "request_closed", "This request is closed and takes no more files.");
+            }
+            files.add(jdbc, ctx, "PURCHASE_REQUEST", id, up);
+            return files.list(jdbc, "PURCHASE_REQUEST", id);
+        });
+    }
+
+    @GetMapping("/purchase-requests/{id}/files")
+    public List<AttachmentStore.FileView> fileList(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireRequestRead(jdbc, ctx, load(jdbc, id));
+            return files.list(jdbc, "PURCHASE_REQUEST", id);
+        });
+    }
+
+    @GetMapping("/purchase-requests/{id}/files/{fileId}")
+    public ResponseEntity<byte[]> file(RequestContext ctx, @PathVariable UUID id, @PathVariable UUID fileId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireRequestRead(jdbc, ctx, load(jdbc, id));
+            return files.download(jdbc, ctx, "PURCHASE_REQUEST", id, fileId);
+        });
     }
 }

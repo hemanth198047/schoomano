@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { AttachedFiles } from '../components/AttachedFiles';
 import { ApiError, apiRequest } from '../api/client';
 import type { StaffContract, StaffExit, StaffMember } from '../api/types';
 import { useApiSession } from '../app/session';
@@ -86,6 +87,11 @@ function Record({ campusId, person }: { campusId: string; person: StaffMember })
                 {KINDS[c.kind]}, from {formatDay(c.startsOn)}
                 {c.endsOn ? ` to ${formatDay(c.endsOn)}` : ''}
                 {c.status === 'ENDED' && c.closedOn ? `, closed ${formatDay(c.closedOn)}` : ', running'}
+                <AttachedFiles
+                  path={`/api/v1/contracts/${c.id}/files`}
+                  what={`${KINDS[c.kind].toLowerCase()} contract from ${formatDay(c.startsOn)}`}
+                  canAdd
+                />
               </li>
             ))}
           </ul>

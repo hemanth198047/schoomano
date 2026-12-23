@@ -60,8 +60,10 @@ public class LearningController {
     private final ScopeDirectory scopes;
 
     private final FileScanner scanner;
+    private final AttachmentStore files;
 
-    public LearningController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, ScopeDirectory scopes, FileScanner scanner) {
+    public LearningController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, ScopeDirectory scopes, FileScanner scanner, AttachmentStore files) {
+        this.files = files;
         this.scanner = scanner;
         this.tenantTx = tenantTx;
         this.authz = authz;
@@ -789,5 +791,54 @@ public class LearningController {
 
     private static String blank(String s) {
         return s == null || s.isBlank() ? null : s.trim();
+    }
+
+    // ---- worksheets kept with homework -----------------------------------------------------------------------
+
+    @PostMapping("/homework/{id}/files")
+    @ResponseStatus(HttpStatus.CREATED)
+    public List<AttachmentStore.FileView> addHomeworkFile(RequestContext ctx, @PathVariable UUID id, @RequestPart("file") MultipartFile file) {
+        UploadedFile up = UploadedFile.accept(file, scanner);
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Homework h = homework(jdbc, id);
+            requireSection(jdbc, ctx, h.sectionId(), Permission.LEARNING_WRITE, true);
+            TeachingRule.requireMayTeach(jdbc, ctx, h.sectionId(), h.subjectId(), LocalDate.now(), "attach to its homework");
+            files.add(jdbc, ctx, "HOMEWORK", id, up);
+            return files.list(jdbc, "HOMEWORK", id);
+        });
+    }
+
+    /** Staff who can read the class, and guardians of a child enrolled in it, may see the worksheets. */
+    private void requireHomeworkRead(JdbcTemplate jdbc, RequestContext ctx, Homework h) {
+        try {
+            requireSection(jdbc, ctx, h.sectionId(), Permission.LEARNING_READ, false);
+            return;
+        } catch (ApiException e) {
+            // not staff of this class: a guardian of an enrolled child may still read it
+        }
+        List<UUID> kids = jdbc.queryForList("select student_person_id from student_enrollment where class_section_id = ? and status = 'ENROLLED'", UUID.class, h.sectionId());
+        for (UUID kid : kids) {
+            java.util.Optional<ScopePath> path = scopes.studentPath(jdbc, ctx.tenant(), kid);
+            if (path.isPresent() && authz.check(jdbc, ctx, Permission.STUDENT_READ_ACADEMIC, Resource.ordinary("homework", null, path.get(), kid)).allowed()) {
+                return;
+            }
+        }
+        throw ApiException.notFound();
+    }
+
+    @GetMapping("/homework/{id}/files")
+    public List<AttachmentStore.FileView> homeworkFiles(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireHomeworkRead(jdbc, ctx, homework(jdbc, id));
+            return files.list(jdbc, "HOMEWORK", id);
+        });
+    }
+
+    @GetMapping("/homework/{id}/files/{fileId}")
+    public ResponseEntity<byte[]> homeworkFile(RequestContext ctx, @PathVariable UUID id, @PathVariable UUID fileId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireHomeworkRead(jdbc, ctx, homework(jdbc, id));
+            return files.download(jdbc, ctx, "HOMEWORK", id, fileId);
+        });
     }
 }

@@ -5034,6 +5034,38 @@ paths:
   /api/v1/academic-years/{yearId}/budgets/carry-over:
     post:
       summary: Start a year's budgets from an earlier year of the same campus, same amounts or only what was left
+  /api/v1/admissions/{id}/files:
+    get:
+      summary: Files kept with an application
+    post:
+      summary: Add a file (PDF, PNG or JPEG, up to 5 MB, five per record)
+  /api/v1/admissions/{id}/files/{fileId}:
+    get:
+      summary: Download a file as an attachment
+  /api/v1/homework/{id}/files:
+    get:
+      summary: Worksheets kept with homework
+    post:
+      summary: Add a worksheet
+  /api/v1/homework/{id}/files/{fileId}:
+    get:
+      summary: Download a worksheet
+  /api/v1/purchase-requests/{id}/files:
+    get:
+      summary: Quotes and papers kept with a purchase request
+    post:
+      summary: Add a quote or paper
+  /api/v1/purchase-requests/{id}/files/{fileId}:
+    get:
+      summary: Download a file
+  /api/v1/contracts/{id}/files:
+    get:
+      summary: Documents kept with a staff contract
+    post:
+      summary: Add a contract document
+  /api/v1/contracts/{id}/files/{fileId}:
+    get:
+      summary: Download a contract document
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { AttachedFiles } from '../components/AttachedFiles';
 import { ApiError, apiRequest } from '../api/client';
 import type {
   WorkflowChain,
@@ -533,6 +534,11 @@ function RequestRow({ me, r, onChanged }: { me: Me; r: PurchaseRequest; onChange
           {error}
         </p>
       )}
+      <AttachedFiles
+        path={`/api/v1/purchase-requests/${r.id}/files`}
+        what={r.title}
+        canAdd={r.status === 'SUBMITTED' || r.status === 'APPROVED'}
+      />
       {r.status === 'SUBMITTED' && (
         <div>
           {r.workflowRequestId && (

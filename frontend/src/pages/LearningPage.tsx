@@ -1,4 +1,5 @@
 import { LessonLog } from './LessonLog';
+import { AttachedFiles } from '../components/AttachedFiles';
 import { SchemeOfWork } from './SchemeOfWork';
 import { LessonPlans } from './LessonPlans';
 import { useState } from 'react';
@@ -181,6 +182,11 @@ function Homework({ me, cls }: { me: Me; cls: ClassChoice }) {
                   )}
                 </p>
                 {h.instructions && <p className="muted">{h.instructions}</p>}
+                <AttachedFiles
+                  path={`/api/v1/homework/${h.id}/files`}
+                  what={h.title}
+                  canAdd={canTeach(me) && h.status === 'ACTIVE'}
+                />
                 {canTeach(me) && h.status === 'ACTIVE' && <Progress homework={h} />}
               </li>
             ))}

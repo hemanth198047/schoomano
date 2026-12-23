@@ -1,0 +1,97 @@
+package com.schoomano;
+
+import static org.hamcrest.Matchers.hasSize;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.jayway.jsonpath.JsonPath;
+import java.nio.charset.StandardCharsets;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+/** B163: files kept with an admission application and with homework, by the people who may and for the people who may see them. */
+class AttachmentApiIT extends ApiITSupport {
+
+    static final String YEAR = "15000000-0000-4000-8000-000000000001";
+    static final byte[] PDF = "%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF".getBytes(StandardCharsets.ISO_8859_1);
+
+    private static MockHttpServletRequestBuilder json(MockHttpServletRequestBuilder b, String who, String body) {
+        return b.header("Authorization", dev(who)).contentType(MediaType.APPLICATION_JSON).content(body);
+    }
+
+    private ResultActions upload(String url, String who, String name, byte[] bytes) throws Exception {
+        return mvc.perform(multipart(url).file(new MockMultipartFile("file", name, "application/pdf", bytes)).header("Authorization", dev(who)));
+    }
+
+    @Test
+    void admissionDocumentsAreKeptForTheOffice() throws Exception {
+        String grade = ownerString("select g.id from grade_level g join programme p on p.id = g.programme_id where p.code = 'CBSE-K12' and g.code = 'G10'");
+        String app = JsonPath.read(mvc.perform(json(post("/api/v1/academic-years/" + YEAR + "/admissions"), "dev-asha", """
+            {"gradeLevelId":"%s","childGivenName":"Attach","childFamilyName":"Child","guardianGivenName":"Parent","guardianMobile":"9845077792","source":"WALK_IN"}"""
+            .formatted(grade))).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+        String url = "/api/v1/admissions/" + app + "/files";
+        try {
+            upload(url, "dev-ravi", "birth.pdf", PDF).andExpect(status().isNotFound());
+            upload(url, "dev-meera", "birth.pdf", PDF).andExpect(status().isNotFound());
+            upload(url, "dev-asha", "notes.txt", "plain text".getBytes(StandardCharsets.UTF_8)).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("unsupported_file"));
+            String id = JsonPath.read(upload(url, "dev-asha", "birth certificate.pdf", PDF).andExpect(status().isCreated())
+                .andExpect(jsonPath("$", hasSize(1))).andReturn().getResponse().getContentAsString(), "$[0].id");
+            mvc.perform(get(url).header("Authorization", dev("dev-ravi"))).andExpect(status().isNotFound());
+            mvc.perform(get(url + "/" + id).header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());
+            mvc.perform(get(url + "/" + id).header("Authorization", dev("dev-asha"))).andExpect(status().isOk())
+                .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.startsWith("attachment")))
+                .andExpect(content().bytes(PDF));
+            for (int i = 2; i <= 5; i++) {
+                upload(url, "dev-asha", "page" + i + ".pdf", (new String(PDF, StandardCharsets.ISO_8859_1) + i).getBytes(StandardCharsets.ISO_8859_1)).andExpect(status().isCreated());
+            }
+            upload(url, "dev-asha", "page6.pdf", (new String(PDF, StandardCharsets.ISO_8859_1) + 6).getBytes(StandardCharsets.ISO_8859_1))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("too_many_files"));
+        } finally {
+            ownerUpdate("""
+                alter table attachment disable trigger attachment_check;
+                alter table admission_event disable trigger admission_event_no_change;
+                alter table admission_application disable trigger admission_guard_check;
+                delete from attachment where owner_id = '%1$s';
+                delete from admission_event where application_id = '%1$s';
+                delete from admission_application where id = '%1$s';
+                alter table admission_application enable trigger admission_guard_check;
+                alter table admission_event enable trigger admission_event_no_change;
+                alter table attachment enable trigger attachment_check;
+                """.formatted(app));
+        }
+    }
+
+    @Test
+    void homeworkWorksheetsReachTheClassAndItsGuardians() throws Exception {
+        String sec = ownerString("select md5('section-CBSE-K12-5-A')::uuid");
+        String sci = ownerString("select s.id from subject s join programme p on p.id = s.programme_id where p.code = 'CBSE-K12' and s.code = 'SCI'");
+        String due = ownerString("select (current_date + 3)::text");
+        String hw = JsonPath.read(mvc.perform(json(post("/api/v1/sections/" + sec + "/homework"), "dev-ravi",
+            "{\"subjectId\":\"" + sci + "\",\"title\":\"ZZ worksheet homework\",\"dueOn\":\"" + due + "\"}")).andExpect(status().isCreated())
+            .andReturn().getResponse().getContentAsString(), "$.id");
+        String url = "/api/v1/homework/" + hw + "/files";
+        try {
+            upload(url, "dev-meera", "sheet.pdf", PDF).andExpect(status().isNotFound());
+            String id = JsonPath.read(upload(url, "dev-ravi", "sheet.pdf", PDF).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$[0].id");
+            mvc.perform(get(url + "/" + id).header("Authorization", dev("dev-ravi"))).andExpect(status().isOk());
+            mvc.perform(get(url + "/" + id).header("Authorization", dev("dev-meera"))).andExpect(status().isOk()).andExpect(content().bytes(PDF));
+            mvc.perform(get(url).header("Authorization", dev("dev-other"))).andExpect(status().isNotFound());
+        } finally {
+            ownerUpdate("""
+                alter table attachment disable trigger attachment_check;
+                delete from attachment where owner_id = '%1$s';
+                alter table attachment enable trigger attachment_check;
+                update homework set status = 'CANCELLED' where id = '%1$s';
+                """.formatted(hw));
+        }
+    }
+}

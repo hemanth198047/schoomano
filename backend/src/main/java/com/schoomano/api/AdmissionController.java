@@ -1,5 +1,10 @@
 package com.schoomano.api;
 
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.http.ResponseEntity;
+import com.schoomano.platform.UploadedFile;
+import com.schoomano.platform.FileScanner;
 import com.schoomano.domain.access.Permission;
 import com.schoomano.domain.access.Resource;
 import com.schoomano.domain.people.IndianMobile;
@@ -49,8 +54,12 @@ public class AdmissionController {
     private final Authorizer authz;
     private final AuditWriter audit;
     private final AcademicAccess access;
+    private final AttachmentStore files;
+    private final FileScanner scanner;
 
-    public AdmissionController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access) {
+    public AdmissionController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, AttachmentStore files, FileScanner scanner) {
+        this.files = files;
+        this.scanner = scanner;
         this.tenantTx = tenantTx;
         this.authz = authz;
         this.audit = audit;
@@ -529,5 +538,37 @@ public class AdmissionController {
 
     private static String blank(String s) {
         return s == null || s.isBlank() ? null : s.trim();
+    }
+
+    // ---- documents kept with an application ------------------------------------------------------------------
+
+    @PostMapping("/admissions/{id}/files")
+    @ResponseStatus(HttpStatus.CREATED)
+    public List<AttachmentStore.FileView> addFile(RequestContext ctx, @PathVariable UUID id, @RequestPart("file") MultipartFile file) {
+        UploadedFile up = UploadedFile.accept(file, scanner);
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Application a = loadOrNotFound(jdbc, id);
+            requireManage(jdbc, ctx, campusOf(jdbc, ctx, a.yearId()), id);
+            files.add(jdbc, ctx, "ADMISSION", id, up);
+            return files.list(jdbc, "ADMISSION", id);
+        });
+    }
+
+    @GetMapping("/admissions/{id}/files")
+    public List<AttachmentStore.FileView> fileList(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Application a = loadOrNotFound(jdbc, id);
+            requireRead(jdbc, ctx, campusOf(jdbc, ctx, a.yearId()), id);
+            return files.list(jdbc, "ADMISSION", id);
+        });
+    }
+
+    @GetMapping("/admissions/{id}/files/{fileId}")
+    public ResponseEntity<byte[]> file(RequestContext ctx, @PathVariable UUID id, @PathVariable UUID fileId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Application a = loadOrNotFound(jdbc, id);
+            requireRead(jdbc, ctx, campusOf(jdbc, ctx, a.yearId()), id);
+            return files.download(jdbc, ctx, "ADMISSION", id, fileId);
+        });
     }
 }

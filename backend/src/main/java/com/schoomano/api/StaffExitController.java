@@ -1,5 +1,10 @@
 package com.schoomano.api;
 
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.http.ResponseEntity;
+import com.schoomano.platform.UploadedFile;
+import com.schoomano.platform.FileScanner;
 import com.schoomano.domain.access.Permission;
 import com.schoomano.domain.access.Resource;
 import com.schoomano.platform.ApiException;
@@ -44,8 +49,12 @@ public class StaffExitController {
     private final Authorizer authz;
     private final AuditWriter audit;
     private final AcademicAccess access;
+    private final AttachmentStore files;
+    private final FileScanner scanner;
 
-    public StaffExitController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access) {
+    public StaffExitController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, AttachmentStore files, FileScanner scanner) {
+        this.files = files;
+        this.scanner = scanner;
         this.tenantTx = tenantTx;
         this.authz = authz;
         this.audit = audit;
@@ -249,5 +258,42 @@ public class StaffExitController {
 
     private void read(JdbcTemplate jdbc, RequestContext ctx, UUID campusId, UUID personId) {
         authz.requireOrNotFound(jdbc, ctx, Permission.HR_READ, Resource.ordinary("staff_profile", personId, access.campusPath(jdbc, ctx, campusId), null));
+    }
+
+    // ---- contract documents ----------------------------------------------------------------------------------
+
+    private Object[] contractOwner(JdbcTemplate jdbc, UUID id) {
+        return jdbc.query("select c.person_id, p.campus_id from staff_contract c join staff_profile p on p.tenant_id = c.tenant_id and p.person_id = c.person_id where c.id = ?",
+            (rs, i) -> new Object[] {rs.getObject(1, UUID.class), rs.getObject(2, UUID.class)}, id).stream().findFirst().orElseThrow(ApiException::notFound);
+    }
+
+    @PostMapping("/contracts/{id}/files")
+    @ResponseStatus(HttpStatus.CREATED)
+    public List<AttachmentStore.FileView> addContractFile(RequestContext ctx, @PathVariable UUID id, @RequestPart("file") MultipartFile file) {
+        UploadedFile up = UploadedFile.accept(file, scanner);
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Object[] c = contractOwner(jdbc, id);
+            manage(jdbc, ctx, (UUID) c[1], (UUID) c[0]);
+            files.add(jdbc, ctx, "STAFF_CONTRACT", id, up);
+            return files.list(jdbc, "STAFF_CONTRACT", id);
+        });
+    }
+
+    @GetMapping("/contracts/{id}/files")
+    public List<AttachmentStore.FileView> contractFiles(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Object[] c = contractOwner(jdbc, id);
+            read(jdbc, ctx, (UUID) c[1], (UUID) c[0]);
+            return files.list(jdbc, "STAFF_CONTRACT", id);
+        });
+    }
+
+    @GetMapping("/contracts/{id}/files/{fileId}")
+    public ResponseEntity<byte[]> contractFile(RequestContext ctx, @PathVariable UUID id, @PathVariable UUID fileId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Object[] c = contractOwner(jdbc, id);
+            read(jdbc, ctx, (UUID) c[1], (UUID) c[0]);
+            return files.download(jdbc, ctx, "STAFF_CONTRACT", id, fileId);
+        });
     }
 }

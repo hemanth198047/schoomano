@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { AttachedFiles } from '../components/AttachedFiles';
 import { ApiError, apiRequest } from '../api/client';
 import type {
   AcademicStructure,
@@ -413,6 +414,11 @@ function Row({
       {manage && ['ENQUIRY', 'APPLIED', 'OFFERED', 'ACCEPTED'].includes(item.status) && (
         <AddFollowUp applicationId={item.id} childName={item.childName} onAdded={onFollowUp} />
       )}
+      <AttachedFiles
+        path={`/api/v1/admissions/${item.id}/files`}
+        what={`${item.childName}'s application`}
+        canAdd={manage}
+      />
       <StepsToggle
         applicationId={item.id}
         childName={item.childName}

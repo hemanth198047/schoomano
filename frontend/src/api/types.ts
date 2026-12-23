@@ -1633,3 +1633,12 @@ export interface AdmissionStep {
   score: number | null;
   note: string | null;
 }
+
+export interface AttachedFile {
+  id: string;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  by: string;
+  at: string;
+}
