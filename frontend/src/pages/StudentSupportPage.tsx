@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { CaseShares } from './SupportMessages';
 import { ApiError, apiRequest } from '../api/client';
 import type {
   AcademicStructure,
@@ -373,6 +374,7 @@ function CaseView({
         onChanged={reload}
       />
       <CaseFiles caseId={id} files={files} closed={closed} onChanged={reload} />
+      <CaseShares caseId={id} closed={closed} />
       {closed && closedReason && <p className="notice">Closed: {closedReason}</p>}
       {error && (
         <p className="notice" role="alert">

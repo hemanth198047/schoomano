@@ -1,4 +1,5 @@
 import type { Campus, GuardianCapability, Me } from '../api/types';
+import { GuardianSupportMessages } from './SupportMessages';
 import { useApiResource } from '../app/useApiResource';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
@@ -94,6 +95,9 @@ function GuardianToday({ me }: { me: Me }) {
             <p className="child__meta">
               {c.campusName ?? 'Campus not assigned'} · {c.schoolRef}
             </p>
+            {c.capabilities.includes('VIEW_ACADEMIC') && (
+              <GuardianSupportMessages studentId={c.studentId} childName={c.displayName} />
+            )}
             <p className="child__caps-label">What you can do</p>
             <ul className="child__caps">
               {c.capabilities.map((cap) => (

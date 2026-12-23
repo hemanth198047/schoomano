@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { SafeguardingEmergency } from './SafeguardingEmergency';
 import { ApiError, apiRequest } from '../api/client';
 import type {
   AcademicStructure,
@@ -101,6 +102,7 @@ export function SafeguardingPage({
             <>
               <Raise key={`r-${structure.data.year.id}`} yearId={structure.data.year.id} />
               <Assigned />
+              <SafeguardingEmergency />
               <Reports key={structure.data.year.id} yearId={structure.data.year.id} />
             </>
           )}

@@ -1674,3 +1674,12 @@ export interface SchoolFigures {
     attendancePercent: number | null;
   };
 }
+
+export interface SupportShare {
+  id: string;
+  caseId: string;
+  summary: string;
+  by: string;
+  at: string;
+  withdrawn: boolean;
+}

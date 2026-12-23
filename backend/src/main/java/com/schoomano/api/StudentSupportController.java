@@ -660,6 +660,69 @@ public class StudentSupportController {
             """, UUID.class, ctx.tenant().value(), caseId, body, ctx.actor().personId());
     }
 
+    // ---- messages for guardians ---------------------------------------------------------------------------------
+
+    public record ShareCreate(@NotBlank @Size(min = 5, max = 1000) String summary) { }
+
+    public record ShareView(UUID id, UUID caseId, String summary, String by, OffsetDateTime at, boolean withdrawn) { }
+
+    private static final String SHARE_SQL = """
+        select s.id, s.case_id, s.summary, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), s.shared_at, s.withdrawn_at is not null
+          from support_share s left join person p on p.tenant_id = s.tenant_id and p.id = s.shared_by
+        """;
+
+    private static ShareView shareRow(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new ShareView(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4),
+            rs.getObject(5, OffsetDateTime.class), rs.getBoolean(6));
+    }
+
+    /** Writes a short message for the child's guardians. The case, its notes and files are never shown to them. */
+    @PostMapping("/support-cases/{id}/shares")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ShareView share(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody ShareCreate req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            CaseSummary s = summary(jdbc, id);
+            requireStudent(jdbc, ctx, s.studentId(), true);
+            UUID sid = jdbc.queryForObject("insert into support_share (tenant_id, case_id, student_person_id, summary, shared_by) values (?, ?, ?, ?, ?) returning id",
+                UUID.class, ctx.tenant().value(), id, s.studentId(), req.summary().trim(), ctx.actor().personId());
+            audit.write(jdbc, ctx, "support_case.shared", "student_support_case", id.toString(), "SUCCESS", null, Map.of("shareId", sid.toString()));
+            return jdbc.query(SHARE_SQL + " where s.id = ?", (rs, i) -> shareRow(rs), sid).get(0);
+        });
+    }
+
+    @GetMapping("/support-cases/{id}/shares")
+    public List<ShareView> shares(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            CaseSummary s = summary(jdbc, id);
+            requireStudent(jdbc, ctx, s.studentId(), false);
+            return jdbc.query(SHARE_SQL + " where s.case_id = ? order by s.shared_at", (rs, i) -> shareRow(rs), id);
+        });
+    }
+
+    @PostMapping("/support-shares/{id}/withdraw")
+    public ShareView withdrawShare(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID student = jdbc.query("select student_person_id from support_share where id = ?", (rs, i) -> rs.getObject(1, UUID.class), id)
+                .stream().findFirst().orElseThrow(ApiException::notFound);
+            requireStudent(jdbc, ctx, student, true);
+            if (jdbc.update("update support_share set withdrawn_by = ?, withdrawn_at = now() where id = ? and withdrawn_at is null", ctx.actor().personId(), id) == 0) {
+                throw new ApiException(HttpStatus.CONFLICT, "already_withdrawn", "This message is already withdrawn.");
+            }
+            audit.write(jdbc, ctx, "support_case.share_withdrawn", "support_share", id.toString(), "SUCCESS", null, Map.of());
+            return jdbc.query(SHARE_SQL + " where s.id = ?", (rs, i) -> shareRow(rs), id).get(0);
+        });
+    }
+
+    /** What the school has chosen to tell this child's guardians. Guardians who may see the child's school record can read it. */
+    @GetMapping("/students/{studentId}/support-messages")
+    public List<ShareView> messages(RequestContext ctx, @PathVariable UUID studentId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            ScopePath path = scopes.studentPath(jdbc, ctx.tenant(), studentId).orElseThrow(ApiException::notFound);
+            authz.requireOrNotFound(jdbc, ctx, Permission.STUDENT_READ_ACADEMIC, Resource.ordinary("support_message", null, path, studentId));
+            return jdbc.query(SHARE_SQL + " where s.student_person_id = ? and s.withdrawn_at is null order by s.shared_at desc", (rs, i) -> shareRow(rs), studentId);
+        });
+    }
+
     private void requireStudent(JdbcTemplate jdbc, RequestContext ctx, UUID studentId, boolean write) {
         ScopePath path = scopes.studentPath(jdbc, ctx.tenant(), studentId).orElseThrow(ApiException::notFound);
         Resource r = Resource.ordinary("support_case", null, path, studentId);
