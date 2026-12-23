@@ -57,7 +57,7 @@ class VisitorGroupApiIT extends ApiITSupport {
             .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("unknown_host"));
         mvc.perform(json(post(base + "/group"), "dev-vg-3a1", body)).andExpect(status().isCreated()).andExpect(jsonPath("$.checkedIn").value(2));
         assertEquals(2, ownerCount("select count(*) from visitor_visit where purpose = 'Annual audit' and checked_out_at is null"));
-        assertEquals(1, ownerCount("select count(*) from notice n join notice_delivery d on d.notice_id = n.id where n.title = 'A group of 2 is here to see you' and d.recipient_person_id = '" + HOST + "'"));
+        assertEquals(1, ownerCount("select count(*) from notice n join notice_delivery d on d.notice_id = n.id where n.title = 'A group of 2 is here to see you' and d.channel = 'IN_APP' and d.recipient_person_id = '" + HOST + "'"));
 
         // Nobody has been inside three hours yet; once the clock is wound back both show, the host is told once per press.
         mvc.perform(as(get(base + "/long-stay"), "dev-vg-3a1")).andExpect(status().isOk()).andExpect(jsonPath("$[?(@.visitorName=='Group Guest One')]").isEmpty());
@@ -72,7 +72,7 @@ class VisitorGroupApiIT extends ApiITSupport {
         mvc.perform(json(post(base + "/remind-hosts?hours=3"), "dev-vg-3a2", "{}")).andExpect(status().isNotFound());
         mvc.perform(json(post(base + "/remind-hosts?hours=3"), "dev-vg-3a1", "{}")).andExpect(status().isOk())
             .andExpect(jsonPath("$.hosts").value(1)).andExpect(jsonPath("$.visitors").value(2));
-        assertEquals(1, ownerCount("select count(*) from notice n join notice_delivery d on d.notice_id = n.id where n.title = 'Your visitor is still inside' and d.recipient_person_id = '" + HOST + "'"));
+        assertEquals(1, ownerCount("select count(*) from notice n join notice_delivery d on d.notice_id = n.id where n.title = 'Your visitor is still inside' and d.channel = 'IN_APP' and d.recipient_person_id = '" + HOST + "'"));
         mvc.perform(json(post(base + "/remind-hosts?hours=0"), "dev-vg-3a1", "{}")).andExpect(status().isBadRequest());
 
         // The register for a date range: the principal and office may read it, teachers may not; the range is capped.
