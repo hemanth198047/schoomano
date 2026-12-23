@@ -4945,6 +4945,18 @@ paths:
       summary: Choose text messages for announcements on or off (B154)
       responses:
         '200': {description: The saved choice}
+  /api/v1/routes/{routeId}/fee:
+    put:
+      summary: Set the yearly fee of a transport route (B155)
+      responses:
+        '200': {description: The route}
+        '409': {description: fee_fixed once students are invoiced}
+  /api/v1/routes/{routeId}/invoices:
+    post:
+      summary: Invoice the route fee to each student on the route for a year, once (B155)
+      responses:
+        '200': {description: invoiced, alreadyInvoiced, totalPaise}
+        '400': {description: no_fee or wrong_year}
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

@@ -88,7 +88,13 @@ public class TransportController {
     public record StopView(UUID id, int sequence, String name, LocalTime pickupTime) { }
 
     public record RouteView(UUID id, String name, UUID vehicleId, String vehicle, Integer capacity, String driverName, String driverPhone,
-                            int assigned, List<StopView> stops) { }
+                            int assigned, long feePaise, List<StopView> stops) { }
+
+    public record RouteFee(@Min(0) @Max(10000000) long feePaise) { }
+
+    public record RouteInvoice(@NotNull UUID academicYearId, @NotNull LocalDate dueOn) { }
+
+    public record RouteInvoiceResult(int invoiced, int alreadyInvoiced, long totalPaise) { }
 
     public record AssignmentCreate(@NotNull UUID studentId, @NotNull UUID routeId, @NotNull UUID stopId) { }
 
@@ -214,6 +220,64 @@ public class TransportController {
             }
             audit.write(jdbc, ctx, "transport.route_edited", "route", routeId.toString(), "SUCCESS", null, Map.of());
             return routes(jdbc, campusId, routeId).stream().findFirst().orElseThrow(ApiException::notFound);
+        });
+    }
+
+    @PutMapping("/routes/{routeId}/fee")
+    public RouteView setFee(RequestContext ctx, @PathVariable UUID routeId, @Valid @RequestBody RouteFee req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID campusId = routeCampus(jdbc, routeId);
+            manage(jdbc, ctx, campusId);
+            try {
+                jdbc.update("update transport_route set fee_paise = ? where id = ? and active", req.feePaise(), routeId);
+            } catch (DataIntegrityViolationException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "fee_fixed", "Students have been invoiced for this route, so its fee cannot change.");
+            }
+            audit.write(jdbc, ctx, "transport.route_fee_set", "route", routeId.toString(), "SUCCESS", null, Map.of("feePaise", req.feePaise()));
+            return routes(jdbc, campusId, routeId).stream().findFirst().orElseThrow(ApiException::notFound);
+        });
+    }
+
+    /** B155: one invoice per student on the route this year, once. */
+    @PostMapping("/routes/{routeId}/invoices")
+    public RouteInvoiceResult invoice(RequestContext ctx, @PathVariable UUID routeId, @Valid @RequestBody RouteInvoice req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID campusId = routeCampus(jdbc, routeId);
+            authz.requireOrNotFound(jdbc, ctx, Permission.FEE_MANAGE, Resource.ordinary("invoice", null, access.campusPath(jdbc, ctx, campusId), null));
+            AcademicAccess.Year year = access.loadYear(jdbc, ctx, req.academicYearId());
+            if (!year.campusId().equals(campusId)) {
+                throw ApiException.badRequest("wrong_year", "That academic year belongs to another campus.");
+            }
+            record Row(String name, long fee) { }
+            Row r = jdbc.queryForObject("select name, fee_paise from transport_route where id = ? and active", (rs, i) -> new Row(rs.getString(1), rs.getLong(2)), routeId);
+            if (r.fee() <= 0) {
+                throw ApiException.badRequest("no_fee", "This route has no fee.");
+            }
+            String batchKey = "transport-" + routeId + "-" + req.academicYearId();
+            List<UUID> students = jdbc.queryForList("select student_person_id from transport_assignment where route_id = ? and academic_year_id = ? and status = 'ACTIVE' order by 1",
+                UUID.class, routeId, req.academicYearId());
+            int invoiced = 0;
+            int already = 0;
+            try {
+                for (UUID student : students) {
+                    if (jdbc.queryForObject("select count(*) from invoice where batch_key = ? and student_person_id = ?", Integer.class, batchKey, student) > 0) {
+                        already++;
+                        continue;
+                    }
+                    String number = jdbc.queryForObject("select fee_next_invoice_number(?)", String.class, req.academicYearId());
+                    UUID invoice = jdbc.queryForObject("""
+                        insert into invoice (tenant_id, campus_id, academic_year_id, student_person_id, number, due_on, total_paise, batch_key, issued_by)
+                        values (?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
+                        """, UUID.class, ctx.tenant().value(), campusId, req.academicYearId(), student, number, req.dueOn(), r.fee(), batchKey, ctx.actor().personId());
+                    jdbc.update("insert into invoice_line (tenant_id, invoice_id, fee_head_id, description, amount_paise) values (?, ?, null, ?, ?)",
+                        ctx.tenant().value(), invoice, "Transport: " + r.name(), r.fee());
+                    invoiced++;
+                }
+            } catch (DataIntegrityViolationException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "invoicing_failed", "The fee could not be invoiced. Try again, and check the route's students.");
+            }
+            audit.write(jdbc, ctx, "transport.fee_invoiced", "route", routeId.toString(), "SUCCESS", null, Map.of("invoiced", invoiced, "alreadyInvoiced", already));
+            return new RouteInvoiceResult(invoiced, already, (long) invoiced * r.fee());
         });
     }
 
@@ -479,11 +543,11 @@ public class TransportController {
     private List<RouteView> routes(JdbcTemplate jdbc, UUID campusId, UUID only) {
         return jdbc.query("""
             select r.id, r.name, r.vehicle_id, v.registration, v.capacity, r.driver_name, r.driver_phone,
-                   (select count(*) from transport_assignment a where a.route_id = r.id and a.status = 'ACTIVE')
+                   (select count(*) from transport_assignment a where a.route_id = r.id and a.status = 'ACTIVE'), r.fee_paise
               from transport_route r left join vehicle v on v.tenant_id = r.tenant_id and v.id = r.vehicle_id
              where r.campus_id = ? and r.active and (?::uuid is null or r.id = ?::uuid) order by r.name
             """, (rs, i) -> new RouteView(rs.getObject(1, UUID.class), rs.getString(2), rs.getObject(3, UUID.class), rs.getString(4), (Integer) rs.getObject(5), rs.getString(6),
-                rs.getString(7), rs.getInt(8), jdbc.query("select id, sequence, name, pickup_time from route_stop where route_id = ? order by sequence",
+                rs.getString(7), rs.getInt(8), rs.getLong(9), jdbc.query("select id, sequence, name, pickup_time from route_stop where route_id = ? order by sequence",
                 (r2, j) -> new StopView(r2.getObject(1, UUID.class), r2.getInt(2), r2.getString(3), r2.getObject(4, LocalTime.class)), rs.getObject(1, UUID.class))),
             campusId, only, only);
     }

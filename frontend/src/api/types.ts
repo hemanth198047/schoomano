@@ -1026,6 +1026,7 @@ export interface TransportRoute {
   driverName: string;
   driverPhone: string | null;
   assigned: number;
+  feePaise?: number;
   stops: TransportStop[];
 }
 

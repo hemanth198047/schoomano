@@ -17,6 +17,7 @@ import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { TransportDocuments } from './TransportDocuments';
+import { RouteFee } from './RouteFee';
 import { RetiredList, RouteEditor, StopRow, VehicleList } from './TransportEdit';
 
 const has = (me: Me, ...keys: string[]) => me.roles.some((r) => keys.includes(r.roleKey));
@@ -138,6 +139,17 @@ function Body({ me, campusId, yearId }: { me: Me; campusId: string; yearId: stri
                     />
                   )}
                   {canManageTransport(me) && <StopForm route={r} onSaved={reloadRoutes} />}
+                  {canManageTransport(me) && (
+                    <RouteFee
+                      routeId={r.id}
+                      routeName={r.name}
+                      feePaise={r.feePaise ?? 0}
+                      canSet={canManageTransport(me)}
+                      canBill={me.roles.some((x) => ['finance_officer', 'group_admin'].includes(x.roleKey))}
+                      yearId={yearId}
+                      onChanged={reloadRoutes}
+                    />
+                  )}
                   {canRecordBoarding(me) && <Roster route={r} />}
                 </li>
               ))}
