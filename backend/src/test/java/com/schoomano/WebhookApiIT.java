@@ -86,6 +86,19 @@ class WebhookApiIT extends ApiITSupport {
         mvc.perform(as(get("/api/v1/webhooks/" + id + "/deliveries"), "dev-asha")).andExpect(jsonPath("$.length()").value(2))
             .andExpect(jsonPath("$[?(@.eventType=='webhook.ping')]").isNotEmpty());
 
+        // A delivery that failed can be sent again; one that is still waiting cannot; only an administrator may.
+        java.util.List<String> pingIds = JsonPath.read(mvc.perform(as(get("/api/v1/webhooks/" + id + "/deliveries"), "dev-asha")).andReturn().getResponse().getContentAsString(),
+            "$[?(@.eventType=='webhook.ping')].id");
+        String pingDelivery = pingIds.get(0);
+        String replay = "/api/v1/webhooks/" + id + "/deliveries/" + pingDelivery + "/replay";
+        mvc.perform(json(post(replay), "dev-asha", "{}")).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("still_pending"));
+        ownerUpdate("update webhook_delivery set status = 'FAILED', attempts = 5 where id = '" + pingDelivery + "'");
+        mvc.perform(json(post(replay), "dev-wh-d61", "{}")).andExpect(status().isNotFound());
+        mvc.perform(json(post(replay), "dev-other", "{}")).andExpect(status().isNotFound());
+        mvc.perform(json(post(replay), "dev-asha", "{}")).andExpect(status().isAccepted());
+        mvc.perform(as(get("/api/v1/webhooks/" + id + "/deliveries"), "dev-asha")).andExpect(jsonPath("$[?(@.id=='" + pingDelivery + "')].replayCount").value(org.hamcrest.Matchers.hasItem(1)));
+        mvc.perform(json(post("/api/v1/webhooks/" + id + "/deliveries/" + id + "/replay"), "dev-asha", "{}")).andExpect(status().isNotFound());
+
         // Replacing the secret: only an administrator, the new one is shown once, the old one stays valid for a while.
         mvc.perform(json(post("/api/v1/webhooks/" + id + "/rotate-secret"), "dev-wh-d61", "{}")).andExpect(status().isNotFound());
         mvc.perform(json(post("/api/v1/webhooks/" + id + "/rotate-secret"), "dev-other", "{}")).andExpect(status().isNotFound());

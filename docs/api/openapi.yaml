@@ -5290,6 +5290,12 @@ paths:
         '201': { description: Report detail with guardianDecisions }
         '400': { description: reason_needed or invalid_decision }
         '409': { description: report_closed }
+  /api/v1/webhooks/{id}/deliveries/{deliveryId}/replay:
+    post:
+      summary: Send a SENT or FAILED delivery again (up to five times, events under 30 days old, endpoint switched on)
+      responses:
+        '202': { description: Queued }
+        '409': { description: still_pending, too_old, replay_limit or endpoint_off }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

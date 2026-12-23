@@ -1434,6 +1434,7 @@ export interface WebhookDelivery {
   lastError: string | null;
   createdAt: string;
   sentAt: string | null;
+  replayCount?: number;
 }
 
 export interface ScheduledNotice {

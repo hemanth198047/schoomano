@@ -154,6 +154,10 @@ describe('IntegrationsPage', () => {
     await user.click(screen.getByRole('button', { name: 'I have copied the secret' }));
     await user.click(screen.getByRole('button', { name: 'Deliveries of Library system' }));
     expect(await screen.findByText('SENT')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^Send .* again$/ }));
+    expect(
+      calls.some((c) => /\/webhooks\/w1\/deliveries\/[^/]+\/replay$/.test(c.url) && c.init.method === 'POST'),
+    ).toBe(true);
     await user.click(screen.getByRole('button', { name: 'Switch off Library system' }));
     expect(calls.some((c) => c.url.endsWith('/webhooks/w1/disable'))).toBe(true);
   });

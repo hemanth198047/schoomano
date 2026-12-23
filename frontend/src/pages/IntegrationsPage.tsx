@@ -358,24 +358,47 @@ function Webhooks() {
 }
 
 function Deliveries({ id }: { id: string }) {
-  const [list] = useApiResource<WebhookDelivery[]>(`/api/v1/webhooks/${id}/deliveries`);
+  const session = useApiSession();
+  const [list, reload] = useApiResource<WebhookDelivery[]>(`/api/v1/webhooks/${id}/deliveries`);
+  const [replayError, setReplayError] = useState<string | null>(null);
+  async function replay(deliveryId: string) {
+    setReplayError(null);
+    try {
+      await apiRequest(session, `/api/v1/webhooks/${id}/deliveries/${deliveryId}/replay`, { method: 'POST' });
+      reload();
+    } catch (e) {
+      setReplayError(e instanceof ApiError ? e.detail : 'Something went wrong. Try again.');
+    }
+  }
   if (list.status === 'loading') return <LoadingState label="Loading deliveries" />;
   if (list.status === 'error') return <p role="alert">Could not load deliveries.</p>;
   if (list.data.length === 0) return <p className="muted">Nothing has been sent yet.</p>;
   return (
-    <ul className="plain-list">
-      {list.data.map((d) => (
-        <li key={d.id}>
-          {d.eventType}{' '}
-          <StatusBadge tone={d.status === 'SENT' ? 'success' : d.status === 'FAILED' ? 'danger' : 'info'}>
-            {d.status}
-          </StatusBadge>{' '}
-          <span className="muted">
-            {formatDateTime(d.createdAt)}, {d.attempts} {d.attempts === 1 ? 'try' : 'tries'}
-            {d.lastError ? `, ${d.lastError}` : ''}
-          </span>
-        </li>
-      ))}
-    </ul>
+    <>
+      {replayError && <p role="alert">{replayError}</p>}
+      <ul className="plain-list">
+        {list.data.map((d) => (
+          <li key={d.id}>
+            {d.eventType}{' '}
+            <StatusBadge tone={d.status === 'SENT' ? 'success' : d.status === 'FAILED' ? 'danger' : 'info'}>
+              {d.status}
+            </StatusBadge>{' '}
+            <span className="muted">
+              {formatDateTime(d.createdAt)}, {d.attempts} {d.attempts === 1 ? 'try' : 'tries'}
+              {d.lastError ? `, ${d.lastError}` : ''}
+              {d.replayCount ? `, sent again ${d.replayCount} ${d.replayCount === 1 ? 'time' : 'times'}` : ''}
+            </span>
+            {d.status !== 'PENDING' && (
+              <>
+                {' '}
+                <Button variant="quiet" onClick={() => void replay(d.id)}>
+                  {`Send ${d.eventType} again`}
+                </Button>
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }

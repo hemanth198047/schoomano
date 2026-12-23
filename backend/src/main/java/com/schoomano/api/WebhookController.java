@@ -72,7 +72,7 @@ public class WebhookController {
     public record EndpointIssued(EndpointView endpoint, String secret) { }
 
     public record DeliveryView(UUID id, String eventType, String status, int attempts, Integer lastStatus, String lastError,
-                               OffsetDateTime createdAt, OffsetDateTime sentAt) { }
+                               OffsetDateTime createdAt, OffsetDateTime sentAt, int replayCount) { }
 
     public record Ping(UUID deliveryId) { }
 
@@ -182,11 +182,34 @@ public class WebhookController {
                 throw ApiException.notFound();
             }
             return jdbc.query("""
-                select d.id, ev.event_type, d.status, d.attempts, d.last_status, d.last_error, d.created_at, d.sent_at
+                select d.id, ev.event_type, d.status, d.attempts, d.last_status, d.last_error, d.created_at, d.sent_at, d.replay_count
                   from webhook_delivery d join outbox_event ev on ev.id = d.outbox_event_id
                  where d.endpoint_id = ? order by d.created_at desc limit 50
                 """, (rs, i) -> new DeliveryView(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getInt(4),
-                    (Integer) rs.getObject(5), rs.getString(6), rs.getObject(7, OffsetDateTime.class), rs.getObject(8, OffsetDateTime.class)), id);
+                    (Integer) rs.getObject(5), rs.getString(6), rs.getObject(7, OffsetDateTime.class), rs.getObject(8, OffsetDateTime.class), rs.getInt(9)), id);
+        });
+    }
+
+    /** Sends a delivery that failed (or that the receiver says it lost) again: up to five times, for events under 30 days old. */
+    @PostMapping("/webhooks/{id}/deliveries/{deliveryId}/replay")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public Map<String, Object> replay(RequestContext ctx, @PathVariable UUID id, @PathVariable UUID deliveryId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            require(jdbc, ctx);
+            if (jdbc.queryForObject("select count(*) from webhook_delivery where id = ? and endpoint_id = ?", Integer.class, deliveryId, id) == 0) {
+                throw ApiException.notFound();
+            }
+            String result = jdbc.queryForObject("select webhook_replay(?)", String.class, deliveryId);
+            switch (result == null ? "NOT_FOUND" : result) {
+                case "OK" -> { }
+                case "STILL_PENDING" -> throw new ApiException(HttpStatus.CONFLICT, "still_pending", "This delivery is still waiting to be sent.");
+                case "TOO_OLD" -> throw new ApiException(HttpStatus.CONFLICT, "too_old", "Events older than 30 days cannot be sent again.");
+                case "LIMIT" -> throw new ApiException(HttpStatus.CONFLICT, "replay_limit", "This delivery has already been sent again five times.");
+                case "ENDPOINT_OFF" -> throw new ApiException(HttpStatus.CONFLICT, "endpoint_off", "Switch the endpoint on before sending again.");
+                default -> throw ApiException.notFound();
+            }
+            audit.write(jdbc, ctx, "webhook.delivery_replayed", "webhook_delivery", deliveryId.toString(), "SUCCESS", null, Map.of("endpointId", id.toString()));
+            return Map.<String, Object>of("queued", true);
         });
     }
 
