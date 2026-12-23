@@ -411,7 +411,7 @@ public class ProcurementController {
               join budget b on b.tenant_id = r.tenant_id and b.id = r.budget_id
               left join vendor v on v.tenant_id = r.tenant_id and v.id = r.vendor_id
               left join person q on q.tenant_id = r.tenant_id and q.id = r.requested_by
-              left join lateral (select sum(p.amount_paise) as total,
+              left join lateral (select sum(p.amount_paise)::bigint as total,
                                         (array_agg(p.reference order by p.paid_on desc, p.id desc))[1] as reference
                                    from vendor_payment p where p.tenant_id = r.tenant_id and p.request_id = r.id) pay on pay.total is not null
              where r.id = ?

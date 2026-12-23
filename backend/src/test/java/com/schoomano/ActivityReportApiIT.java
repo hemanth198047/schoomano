@@ -41,6 +41,12 @@ class ActivityReportApiIT extends ApiITSupport {
             "{\"name\":\"IT Report Club\",\"kind\":\"CLUB\",\"capacity\":5}")).andExpect(status().isCreated())
             .andReturn().getResponse().getContentAsString(), "$.id");
         mvc.perform(json(post("/api/v1/activities/" + activity + "/members"), "dev-ar-7f1", "{\"studentId\":\"" + ANAYA + "\"}")).andExpect(status().isCreated());
+        // Joined a week ago, so earlier sessions count for this member.
+        ownerUpdate("""
+            alter table activity_member disable trigger activity_member_check;
+            update activity_member set joined_on = current_date - 7 where activity_id = '%s';
+            alter table activity_member enable trigger activity_member_check;
+            """.formatted(activity));
         java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
         for (int i = 0; i < 3; i++) {
             String session = JsonPath.read(mvc.perform(json(post("/api/v1/activities/" + activity + "/sessions"), "dev-ar-7f1",
@@ -67,5 +73,10 @@ class ActivityReportApiIT extends ApiITSupport {
         // A guardian never sees the school-wide report.
         mvc.perform(get(report).header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());
         mvc.perform(get("/api/v1/activities/" + activity + "/participation").header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());
+
+        // Leave no member behind for the other activity tests.
+        String member = JsonPath.read(mvc.perform(get("/api/v1/activities/" + activity + "/members").header("Authorization", dev("dev-ar-7f1")))
+            .andReturn().getResponse().getContentAsString(), "$[0].id");
+        mvc.perform(post("/api/v1/activity-members/" + member + "/withdraw").header("Authorization", dev("dev-ar-7f1"))).andExpect(status().isOk());
     }
 }

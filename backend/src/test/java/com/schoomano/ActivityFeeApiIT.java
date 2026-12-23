@@ -73,11 +73,14 @@ class ActivityFeeApiIT extends ApiITSupport {
                 .andExpect(jsonPath("$.code").value("fee_fixed"));
         } finally {
             ownerUpdate("""
+                alter table activity_member disable trigger activity_member_check;
+                delete from activity_member where activity_id = '%2$s';
+                alter table activity_member enable trigger activity_member_check;
                 alter table invoice_line disable trigger invoice_line_immutable;
                 delete from invoice_line where invoice_id in (select id from invoice where batch_key = '%1$s');
                 delete from invoice where batch_key = '%1$s';
                 alter table invoice_line enable trigger invoice_line_immutable;
-                """.formatted(batch));
+                """.formatted(batch, activity));
         }
     }
 }
