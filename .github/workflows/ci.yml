@@ -130,6 +130,7 @@ jobs:
           $P -f backend/db/tests/credit_note_test.sql
           $P -f backend/db/tests/saturday_schedule_test.sql
           $P -f backend/db/tests/health_form_test.sql
+          $P -f backend/db/tests/notice_family_test.sql
           $P -f backend/db/tests/leave_carry_forward_test.sql
           $P -f backend/db/tests/admission_followup_test.sql
           $P -f backend/db/tests/compliance_test.sql

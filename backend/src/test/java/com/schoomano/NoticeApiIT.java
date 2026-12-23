@@ -188,6 +188,41 @@ class NoticeApiIT extends ApiITSupport {
     }
 
     @Test
+    void aNoticeCanGoToOneFamilyOnly() throws Exception {
+        fixture();
+        String section = ownerString("select md5('section-CBSE-K12-5-B')::uuid::text");
+        String url = "/api/v1/campuses/" + NORTH + "/notices";
+        String title = "\"title\":\"Meeting request\",\"body\":\"Please see the principal.\"";
+        String family = ",\"familyOfStudentId\":\"" + ZOYA + "\"";
+
+        // Only office staff, one audience at a time, and only a child enrolled at this campus.
+        mvc.perform(json(post(url), "dev-ravi", "{" + title + family + "}")).andExpect(status().isForbidden());
+        mvc.perform(json(post(url), "dev-asha", "{" + title + family + ",\"sectionId\":\"" + section + "\"}"))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("one_audience"));
+        mvc.perform(json(post(url), "dev-asha", "{" + title + ",\"familyOfStudentId\":\"13000000-0000-4000-8000-000000000001\"}"))
+            .andExpect(status().isNotFound());
+        mvc.perform(json(post(url), "dev-g711", "{" + title + family + "}")).andExpect(status().isNotFound());
+
+        // Zoya's active guardian and the restricted one who receives notices are told; the suspended one and other families are not.
+        String notice = JsonPath.read(mvc.perform(json(post(url), "dev-asha", "{" + title + family + "}"))
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.people").value(2)).andReturn().getResponse().getContentAsString(), "$.id");
+        mvc.perform(as(get("/api/v1/notices/mine"), "dev-g711")).andExpect(jsonPath("$[?(@.title=='Meeting request')]", hasSize(1)));
+        mvc.perform(as(get("/api/v1/notices/mine"), "dev-g712")).andExpect(jsonPath("$[?(@.title=='Meeting request')]", hasSize(1)));
+        mvc.perform(as(get("/api/v1/notices/mine"), "dev-g713")).andExpect(jsonPath("$[?(@.title=='Meeting request')]", hasSize(0)));
+        mvc.perform(as(get("/api/v1/notices/mine"), "dev-meera")).andExpect(jsonPath("$[?(@.title=='Meeting request')]", hasSize(0)));
+        mvc.perform(as(get(url), "dev-asha")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[?(@.id=='" + notice + "')].audience").value(hasItem("Family of Zoya")));
+
+        // Scheduled, it keeps its family.
+        String later = JsonPath.read(mvc.perform(json(post(url), "dev-asha", "{\"title\":\"Later meeting\",\"body\":\"x\"" + family
+            + ",\"sendAt\":\"" + java.time.OffsetDateTime.now().plusHours(3) + "\"}")).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.scheduled").value(true)).andReturn().getResponse().getContentAsString(), "$.id");
+        mvc.perform(as(get(url + "/scheduled"), "dev-asha")).andExpect(status().isOk())
+            .andExpect(jsonPath("$[?(@.id=='" + later + "')].audience").value(hasItem("Family of Zoya")));
+        mvc.perform(as(post("/api/v1/notices/scheduled/" + later + "/cancel"), "dev-asha")).andExpect(status().is2xxSuccessful());
+    }
+
+    @Test
     void aNoticeCanBeScheduledCancelledAndIsSentWhenItsTimeComes() throws Exception {
         fixture();
         String section = ownerString("select md5('section-CBSE-K12-5-B')::uuid::text");

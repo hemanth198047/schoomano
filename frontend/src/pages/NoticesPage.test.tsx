@@ -130,6 +130,36 @@ describe('NoticesPage', () => {
     expect(JSON.parse(String(post.init.body))).toMatchObject({ programmeId: 'pr', sectionId: null });
   });
 
+  it('lets the office write to one family after finding the child', async () => {
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure'))
+        return { body: { ...structure, year: { id: 'y1', label: '2026-27' } } };
+      if (url.includes('/notices/mine')) return { body: [] };
+      if (url.includes('/students?'))
+        return { body: { students: [{ id: 'k1', displayName: 'Zoya', schoolRef: 'STU-1', guardians: 2 }] } };
+      if (url.endsWith('/notices') && init.method === 'POST')
+        return { status: 201, body: { id: 'n1', people: 2 } };
+      if (url.endsWith('/notices')) return { body: [] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    renderWithApp(<NoticesPage me={base} campuses={campuses} selectedCampusId="n" />);
+    await userEvent.type(await screen.findByLabelText(/^Title/), 'Meeting request');
+    await userEvent.type(screen.getByLabelText(/^Message/), 'Please see the principal.');
+    await userEvent.selectOptions(screen.getByLabelText(/^To/), 'One family…');
+    expect(screen.getByRole('button', { name: 'Send notice' })).toBeDisabled();
+    await userEvent.type(screen.getByLabelText(/Find the child/), 'Zoy');
+    await userEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Send to the family of Zoya' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Send notice' }));
+    expect(await screen.findByText('Sent to 2 people.')).toBeInTheDocument();
+    const post = calls.find((c) => c.init.method === 'POST')!;
+    expect(JSON.parse(String(post.init.body))).toMatchObject({
+      familyOfStudentId: 'k1',
+      programmeId: null,
+      sectionId: null,
+    });
+  });
+
   it('shows a teacher only their classes', async () => {
     stubFetch((url) => {
       if (url.includes('/academic-structure')) return { body: structure };

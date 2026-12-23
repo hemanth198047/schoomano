@@ -138,6 +138,9 @@ function Compose({
   );
   const [templateId, setTemplateId] = useState('');
   const [sectionId, setSectionId] = useState('');
+  const [familyChild, setFamilyChild] = useState<{ id: string; name: string } | null>(null);
+  const [familyQuery, setFamilyQuery] = useState('');
+  const [familySearch, setFamilySearch] = useState('');
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [sendAt, setSendAt] = useState('');
@@ -158,7 +161,18 @@ function Compose({
       : [];
   const programmes =
     structure.status === 'ready' ? structure.data.programmes.map((p) => ({ id: p.id, name: p.name })) : [];
-  const ready = title.trim().length >= 3 && body.trim().length > 0 && (office || sectionId !== '');
+  const toFamily = sectionId === 'family';
+  const yearId = structure.status === 'ready' ? (structure.data.year?.id ?? null) : null;
+  const [foundKids] = useApiResource<{ students: { id: string; displayName: string; schoolRef: string }[] }>(
+    toFamily && yearId && familySearch
+      ? `/api/v1/academic-years/${yearId}/students?limit=8&q=${encodeURIComponent(familySearch)}`
+      : null,
+  );
+  const ready =
+    title.trim().length >= 3 &&
+    body.trim().length > 0 &&
+    (office || sectionId !== '') &&
+    (!toFamily || familyChild !== null);
 
   async function templateAction(path: string, method: 'POST' | 'DELETE', body?: unknown) {
     setMessage(null);
@@ -214,8 +228,9 @@ function Compose({
           body: {
             title,
             body,
-            sectionId: sectionId && !sectionId.startsWith('p:') ? sectionId : null,
+            sectionId: sectionId && !sectionId.startsWith('p:') && !toFamily ? sectionId : null,
             programmeId: sectionId.startsWith('p:') ? sectionId.slice(2) : null,
+            familyOfStudentId: toFamily ? familyChild?.id : null,
             ...(sendAt ? { sendAt: localInputToIsoIst(sendAt) } : {}),
           },
         },
@@ -270,6 +285,7 @@ function Compose({
           {(p) => (
             <select {...p} value={sectionId} onChange={(e) => setSectionId(e.target.value)}>
               <option value="">{office ? 'Whole campus' : 'Choose a class'}</option>
+              {office && <option value="family">One family…</option>}
               {office &&
                 programmes.map((g) => (
                   <option key={g.id} value={`p:${g.id}`}>
@@ -284,6 +300,49 @@ function Compose({
             </select>
           )}
         </Field>
+        {toFamily && (
+          <div role="group" aria-label="Choose the family">
+            {familyChild ? (
+              <p>
+                {`Family of ${familyChild.name}: their guardians and the guardians of children in the same household.`}{' '}
+                <Button variant="quiet" onClick={() => setFamilyChild(null)}>
+                  Choose another child
+                </Button>
+              </p>
+            ) : (
+              <>
+                <Field label="Find the child" hint="Name or school reference">
+                  {(p) => (
+                    <input {...p} value={familyQuery} onChange={(e) => setFamilyQuery(e.target.value)} />
+                  )}
+                </Field>
+                <p className="form__actions">
+                  <Button
+                    disabled={familyQuery.trim().length < 2}
+                    onClick={() => setFamilySearch(familyQuery.trim())}
+                  >
+                    Search
+                  </Button>
+                </p>
+                {foundKids.status === 'ready' && (
+                  <ul className="plain-list">
+                    {foundKids.data.students.map((k) => (
+                      <li key={k.id}>
+                        {k.displayName} <span className="muted">{k.schoolRef}</span>{' '}
+                        <Button
+                          variant="quiet"
+                          onClick={() => setFamilyChild({ id: k.id, name: k.displayName })}
+                        >
+                          {`Send to the family of ${k.displayName}`}
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )}
+          </div>
+        )}
         {templates.status === 'ready' && templates.data.length > 0 && (
           <Field label="Start from a template" hint="Fills in the title and message; you can change them">
             {(p) => (

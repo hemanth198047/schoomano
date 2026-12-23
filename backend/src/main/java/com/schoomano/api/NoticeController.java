@@ -55,7 +55,7 @@ public class NoticeController {
     }
 
     public record NoticeRequest(@NotBlank @Size(min = 3, max = 120) String title, @NotBlank @Size(max = 2000) String body,
-                                UUID sectionId, UUID programmeId, OffsetDateTime sendAt) { }
+                                UUID sectionId, UUID programmeId, UUID familyOfStudentId, OffsetDateTime sendAt) { }
 
     public record Reschedule(@jakarta.validation.constraints.NotNull OffsetDateTime sendAt) { }
 
@@ -122,7 +122,21 @@ public class NoticeController {
             ScopePath path = access.campusPath(jdbc, ctx, campusId);
             authz.requireOrNotFound(jdbc, ctx, Permission.CAMPUS_READ, Resource.ordinary("notice", campusId, path, null));
             authz.requireOrForbidden(jdbc, ctx, Permission.NOTICE_SEND, Resource.ordinary("notice", campusId, path, null));
-            if (req.programmeId() != null) {
+            if (req.familyOfStudentId() != null) {
+                if (req.sectionId() != null || req.programmeId() != null) {
+                    throw ApiException.badRequest("one_audience", "Choose a family, a class or a programme, not several.");
+                }
+                boolean officeSender = ctx.actor().grants().stream().anyMatch(g -> OFFICE_ROLES.contains(g.roleKey()));
+                if (!officeSender) {
+                    throw ApiException.forbidden("Only office staff may write to one family.");
+                }
+                Integer enrolled = jdbc.queryForObject(
+                    "select count(*) from student_enrollment where student_person_id = ? and campus_id = ? and status = 'ENROLLED'",
+                    Integer.class, req.familyOfStudentId(), campusId);
+                if (enrolled == null || enrolled == 0) {
+                    throw ApiException.notFound();
+                }
+            } else if (req.programmeId() != null) {
                 if (req.sectionId() != null) {
                     throw ApiException.badRequest("one_audience", "Choose a class or a programme, not both.");
                 }
@@ -151,9 +165,9 @@ public class NoticeController {
             if (req.sendAt() != null) {
                 try {
                     UUID later = jdbc.queryForObject("""
-                        insert into notice_scheduled (tenant_id, campus_id, class_section_id, programme_id, title, body, sms_text, send_at, created_by)
-                        values (?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
-                        """, UUID.class, ctx.tenant().value(), campusId, req.sectionId(), req.programmeId(), req.title().trim(), req.body().trim(), sms,
+                        insert into notice_scheduled (tenant_id, campus_id, class_section_id, programme_id, family_student_id, title, body, sms_text, send_at, created_by)
+                        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
+                        """, UUID.class, ctx.tenant().value(), campusId, req.sectionId(), req.programmeId(), req.familyOfStudentId(), req.title().trim(), req.body().trim(), sms,
                         req.sendAt(), ctx.actor().personId());
                     audit.write(jdbc, ctx, "notice.scheduled", "notice_scheduled", later.toString(), "SUCCESS", null,
                         Map.of("campusId", campusId.toString(), "sectionId", String.valueOf(req.sectionId()), "sendAt", req.sendAt().toString()));
@@ -163,9 +177,9 @@ public class NoticeController {
                 }
             }
             UUID id = jdbc.queryForObject("""
-                insert into notice (tenant_id, campus_id, class_section_id, programme_id, kind, title, body, sms_text, created_by)
-                values (?, ?, ?, ?, 'ANNOUNCEMENT', ?, ?, ?, ?) returning id
-                """, UUID.class, ctx.tenant().value(), campusId, req.sectionId(), req.programmeId(), req.title().trim(), req.body().trim(), sms,
+                insert into notice (tenant_id, campus_id, class_section_id, programme_id, family_student_id, kind, title, body, sms_text, created_by)
+                values (?, ?, ?, ?, ?, 'ANNOUNCEMENT', ?, ?, ?, ?) returning id
+                """, UUID.class, ctx.tenant().value(), campusId, req.sectionId(), req.programmeId(), req.familyOfStudentId(), req.title().trim(), req.body().trim(), sms,
                 ctx.actor().personId());
             Integer people = jdbc.queryForObject("select notice_publish(?)", Integer.class, id);
             audit.write(jdbc, ctx, "notice.sent", "notice", id.toString(), "SUCCESS", null,
@@ -181,7 +195,7 @@ public class NoticeController {
             authz.requireOrNotFound(jdbc, ctx, Permission.CAMPUS_READ, Resource.ordinary("notice", campusId, path, null));
             authz.requireOrForbidden(jdbc, ctx, Permission.NOTICE_SEND, Resource.ordinary("notice", campusId, path, null));
             return jdbc.query("""
-                select n.id, n.title, coalesce(g.name || ' ' || s.code, pr.name, 'Whole campus'), n.created_at,
+                select n.id, n.title, coalesce(g.name || ' ' || s.code, pr.name, 'Family of ' || fam.given_name, 'Whole campus'), n.created_at,
                        count(*) filter (where d.channel = 'IN_APP'),
                        count(*) filter (where d.channel = 'IN_APP' and d.read_at is not null),
                        count(*) filter (where d.channel = 'SMS' and d.status = 'SENT'),
@@ -192,9 +206,10 @@ public class NoticeController {
                   left join class_section s on s.id = n.class_section_id
                   left join grade_level g on g.id = s.grade_level_id
                   left join programme pr on pr.id = n.programme_id
+                  left join person fam on fam.tenant_id = n.tenant_id and fam.id = n.family_student_id
                   left join notice_delivery d on d.notice_id = n.id
                  where n.campus_id = ? and n.kind = 'ANNOUNCEMENT'
-                 group by n.id, g.name, s.code, pr.name
+                 group by n.id, g.name, s.code, pr.name, fam.given_name
                  order by n.created_at desc limit 50
                 """, (rs, i) -> new SentNotice(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
                     rs.getObject(4, OffsetDateTime.class), rs.getInt(5), rs.getInt(6), rs.getInt(7), rs.getInt(8), rs.getInt(9), rs.getInt(10)),
@@ -210,12 +225,13 @@ public class NoticeController {
             boolean office = ctx.actor().grants().stream().anyMatch(g -> OFFICE_ROLES.contains(g.roleKey()));
             UUID me = ctx.actor().personId();
             return jdbc.query("""
-                select n.id, n.title, coalesce(g.name || ' ' || s.code, pr.name, 'Whole campus'), n.send_at, n.status,
+                select n.id, n.title, coalesce(g.name || ' ' || s.code, pr.name, 'Family of ' || fam.given_name, 'Whole campus'), n.send_at, n.status,
                        trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), n.created_by, n.last_error
                   from notice_scheduled n
                   left join class_section s on s.tenant_id = n.tenant_id and s.id = n.class_section_id
                   left join grade_level g on g.id = s.grade_level_id
                   left join programme pr on pr.tenant_id = n.tenant_id and pr.id = n.programme_id
+                  left join person fam on fam.tenant_id = n.tenant_id and fam.id = n.family_student_id
                   join person p on p.tenant_id = n.tenant_id and p.id = n.created_by
                  where n.campus_id = ? and n.status in ('SCHEDULED', 'FAILED') and (? or n.created_by = ?)
                  order by n.send_at
