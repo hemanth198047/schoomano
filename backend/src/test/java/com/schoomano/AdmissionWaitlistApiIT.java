@@ -43,8 +43,8 @@ class AdmissionWaitlistApiIT extends ApiITSupport {
             mvc.perform(json(put("/api/v1/admissions/" + second + "/priority"), "dev-asha", "{\"priority\":\"SIBLING\",\"note\":\"Sister in Grade 4\"}")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.priority").value("SIBLING"));
             String body = mvc.perform(get(list).header("Authorization", dev("dev-asha"))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-            int p1 = JsonPath.read(body, "$[?(@.id=='" + first + "')].position[0]");
-            int p2 = JsonPath.read(body, "$[?(@.id=='" + second + "')].position[0]");
+            int p1 = ((java.util.List<Integer>) JsonPath.read(body, "$[?(@.id=='" + first + "')].position")).get(0);
+            int p2 = ((java.util.List<Integer>) JsonPath.read(body, "$[?(@.id=='" + second + "')].position")).get(0);
             org.junit.jupiter.api.Assertions.assertTrue(p2 < p1, "the sibling is ahead");
             mvc.perform(json(post("/api/v1/admissions/" + first + "/transition"), "dev-asha", "{\"to\":\"OFFERED\"}")).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("waitlist_order"));
