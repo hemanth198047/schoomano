@@ -5017,6 +5017,9 @@ paths:
   /api/v1/staff-exits/{id}/withdraw:
     post:
       summary: Withdraw an open exit
+  /api/v1/academic-years/{yearId}/admission-funnel:
+    get:
+      summary: Enquiries, applications, offers and enrolments by source and grade
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

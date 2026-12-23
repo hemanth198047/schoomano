@@ -16,6 +16,7 @@ import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
 import { AddFollowUp, FollowUps } from './AdmissionFollowUps';
+import { FunnelReport } from './AdmissionFunnel';
 
 /** The server enforces ADMISSION_MANAGE regardless; this only decides whether to show the buttons. */
 export const canManageAdmissions = (me: Me) =>
@@ -161,6 +162,7 @@ function Funnel({ me, structure, yearId }: { me: Me; structure: AcademicStructur
         </section>
       )}
       {canManageAdmissions(me) && <NewEnquiry yearId={yearId} grades={grades} onCreated={reload} />}
+      <FunnelReport key={`funnel-${followKey}`} yearId={yearId} />
       <FollowUps key={followKey} yearId={yearId} canManage={canManageAdmissions(me)} />
       <section aria-labelledby="apps-h">
         <h2 id="apps-h">Applications</h2>

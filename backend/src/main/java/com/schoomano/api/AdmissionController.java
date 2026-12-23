@@ -243,6 +243,43 @@ public class AdmissionController {
         });
     }
 
+    // ---- funnel report ---------------------------------------------------------------------------------------
+
+    public record FunnelRow(String key, String label, int enquiries, int applied, int offered, int enrolled, int lost, Integer conversionPercent) { }
+
+    public record Funnel(List<FunnelRow> bySource, List<FunnelRow> byGrade, FunnelRow total) { }
+
+    private static final String FUNNEL_SQL = """
+        select %1$s, %2$s,
+               count(*)::int,
+               count(*) filter (where exists (select 1 from admission_event e where e.application_id = a.id and e.to_status in ('APPLIED','OFFERED','ACCEPTED','ENROLLED')))::int,
+               count(*) filter (where exists (select 1 from admission_event e where e.application_id = a.id and e.to_status in ('OFFERED','ACCEPTED','ENROLLED')))::int,
+               count(*) filter (where a.status = 'ENROLLED')::int,
+               count(*) filter (where a.status in ('DECLINED','WITHDRAWN','REJECTED'))::int
+          from admission_application a join grade_level g on g.id = a.grade_level_id
+         where a.academic_year_id = ? group by 1, 2 order by 3 desc, 2
+        """;
+
+    private static FunnelRow funnelRow(String key, String label, int enq, int app, int off, int enr, int lost) {
+        return new FunnelRow(key, label, enq, app, off, enr, lost, enq == 0 ? null : (int) Math.round(enr * 100.0 / enq));
+    }
+
+    /** Where enquiries come from and how many reach each stage; counts every application of the year, however it ended. */
+    @GetMapping("/academic-years/{yearId}/admission-funnel")
+    public Funnel funnel(RequestContext ctx, @PathVariable UUID yearId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            AcademicAccess.Year year = access.loadYear(jdbc, ctx, yearId);
+            requireRead(jdbc, ctx, access.campusPath(jdbc, ctx, year.campusId()), null);
+            java.util.function.Function<String[], List<FunnelRow>> run = cols -> jdbc.query(FUNNEL_SQL.formatted(cols[0], cols[1]),
+                (rs, i) -> funnelRow(rs.getString(1), rs.getString(2), rs.getInt(3), rs.getInt(4), rs.getInt(5), rs.getInt(6), rs.getInt(7)), yearId);
+            List<FunnelRow> bySource = run.apply(new String[] {"a.source", "a.source"});
+            List<FunnelRow> byGrade = run.apply(new String[] {"g.id::text", "g.name"});
+            FunnelRow total = funnelRow("all", "All", bySource.stream().mapToInt(FunnelRow::enquiries).sum(), bySource.stream().mapToInt(FunnelRow::applied).sum(),
+                bySource.stream().mapToInt(FunnelRow::offered).sum(), bySource.stream().mapToInt(FunnelRow::enrolled).sum(), bySource.stream().mapToInt(FunnelRow::lost).sum());
+            return new Funnel(bySource, byGrade, total);
+        });
+    }
+
     // ---- moves ----------------------------------------------------------------------------------------------
 
     @PostMapping("/admissions/{id}/transition")

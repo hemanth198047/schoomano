@@ -29,7 +29,7 @@ web (mobile where useful), tests, docs, CI. The detail for each module is in its
 18. **M08 learning delivery** (L): ~~homework status per child with comments~~ and ~~parent acknowledgement~~ (B86); children uploading their work and marks (needs item 3), resources, ~~lesson log linked to the timetable~~ (B92), ~~teacher-to-class assignment~~ (B95 lesson log, B97 homework and assessments).
 19. **M10 student support** (M): ~~counsellor role~~ (B99), ~~teachers raising a concern~~ (B87), ~~referrals~~ (B99), ~~a notice to the counsellor and accept/decline~~ (B102), sharing with guardians, ~~support plans with goals~~ (B90), ~~overdue-review alerts~~ (already flagged on cases), break-glass for outside roles.
 20. **M11 safeguarding** (M): ~~case team assignment~~ (B89), break-glass screen and emergency-access request from the screen, ~~external referrals~~ (B88), rules for telling guardians, other incident types. (Retention and deletion rules wait on D7.)
-21. **M02 admissions** (L): public enquiry form, ~~follow-up tasks~~ (B133), entrance tests and interviews, documents, application fees, waitlist ordering, sibling and staff-ward rules, source and conversion reports, offer by message.
+21. **M02 admissions** (L): public enquiry form, ~~follow-up tasks~~ (B133), entrance tests and interviews, documents, application fees, waitlist ordering, sibling and staff-ward rules, ~~source and conversion reports~~ (B160), offer by message.
 
 ## Wave D. Platform and decisions
 22. **M26 workflow** (L): routing by amount or condition, parallel and any-of approvals, delegation, repeating reminders, escalation to a named person, more kinds of linked request, triggers and automations (last).

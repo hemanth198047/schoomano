@@ -1605,3 +1605,20 @@ export interface StaffExit {
   done: { item: string; doneBy: string; doneAt: string; note: string | null }[];
   remaining: string[];
 }
+
+export interface FunnelRow {
+  key: string;
+  label: string;
+  enquiries: number;
+  applied: number;
+  offered: number;
+  enrolled: number;
+  lost: number;
+  conversionPercent: number | null;
+}
+
+export interface AdmissionFunnel {
+  bySource: FunnelRow[];
+  byGrade: FunnelRow[];
+  total: FunnelRow;
+}
