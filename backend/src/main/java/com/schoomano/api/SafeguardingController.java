@@ -58,7 +58,7 @@ public class SafeguardingController {
         this.scopes = scopes;
     }
 
-    public record ReportCreate(@NotNull @Pattern(regexp = "^(PHYSICAL|EMOTIONAL|NEGLECT|ONLINE|BULLYING|OTHER)$") String category,
+    public record ReportCreate(@NotNull @Pattern(regexp = "^(PHYSICAL|EMOTIONAL|NEGLECT|ONLINE|BULLYING|OTHER|SEXUAL|SELF_HARM_RISK|SUBSTANCE|DISCRIMINATION|MISSING_CHILD|HOME_CONCERN)$") String category,
                                @NotNull @Pattern(regexp = "^(LOW|MEDIUM|HIGH|IMMEDIATE)$") String severity,
                                @NotBlank @Size(min = 10, max = 4000) String description, LocalDate occurredOn) { }
 
@@ -75,8 +75,12 @@ public class SafeguardingController {
 
     public record TeamAdd(@NotNull UUID personId) { }
 
+    public record GuardianDecision(String decision, String reason, LocalDate reviewOn, String by, OffsetDateTime at, boolean reviewOverdue) { }
+
+    public record DecisionCreate(@NotNull @Pattern(regexp = "^(INFORMED|WITHHELD)$") String decision, @Size(max = 1000) String reason, LocalDate reviewOn) { }
+
     public record ReportDetail(ReportSummary summary, String description, LocalDate occurredOn, String reportedBy, List<ActionView> actions,
-                               List<ReferralView> referrals, List<TeamMember> team) { }
+                               List<ReferralView> referrals, List<TeamMember> team, List<GuardianDecision> guardianDecisions) { }
 
     public record ReferralCreate(@NotNull @Pattern(regexp = "^(POLICE|CHILD_WELFARE_COMMITTEE|CHILDLINE|HEALTH_SERVICE|SOCIAL_WORKER|OTHER)$") String agency,
                                  @NotNull LocalDate referredOn, @Size(min = 2, max = 120) String reference, @Size(max = 2000) String note) { }
@@ -146,6 +150,11 @@ public class SafeguardingController {
             if ("CLOSED".equals(s.status())) {
                 throw new ApiException(HttpStatus.CONFLICT, "report_closed", "A closed report takes no more actions.");
             }
+            if ("CLOSED".equals(req.toStatus()) && ("HIGH".equals(s.severity()) || "IMMEDIATE".equals(s.severity()))
+                && jdbc.queryForObject("select count(*) from safeguarding_guardian_decision where report_id = ?", Integer.class, id) == 0) {
+                throw new ApiException(HttpStatus.CONFLICT, "guardian_decision_needed",
+                    "Record whether the guardians were told, or why not, before closing a high or immediate concern.");
+            }
             // The action is written before the move: once a report is closed the database refuses further actions.
             jdbc.update("""
                 insert into safeguarding_action (tenant_id, report_id, from_status, to_status, note, actor_person_id) values (?, ?, ?, ?, ?, ?)
@@ -159,6 +168,30 @@ public class SafeguardingController {
             }
             audit.write(jdbc, ctx, "safeguarding.acted", "safeguarding_report", id.toString(), "SUCCESS", null,
                 Map.of("from", s.status(), "to", req.toStatus() == null ? s.status() : req.toStatus()));
+            return detailBody(jdbc, id);
+        });
+    }
+
+    /** The lead records that the guardians were told, or that telling them is held back (reason and a date to look again are required). */
+    @PostMapping("/safeguarding-reports/{id}/guardian-decisions")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ReportDetail decideGuardians(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody DecisionCreate req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            ReportSummary s = requireLead(jdbc, ctx, id);
+            if ("CLOSED".equals(s.status())) {
+                throw new ApiException(HttpStatus.CONFLICT, "report_closed", "A closed report takes no more decisions.");
+            }
+            String reason = req.reason() == null || req.reason().isBlank() ? null : req.reason().trim();
+            if ("WITHHELD".equals(req.decision()) && (reason == null || reason.length() < 10 || req.reviewOn() == null)) {
+                throw ApiException.badRequest("reason_needed", "Holding this back needs a reason (at least 10 characters) and a date to look at it again.");
+            }
+            try {
+                jdbc.update("insert into safeguarding_guardian_decision (tenant_id, report_id, decision, reason, review_on, decided_by) values (?, ?, ?, ?, ?, ?)",
+                    ctx.tenant().value(), id, req.decision(), reason, "WITHHELD".equals(req.decision()) ? req.reviewOn() : null, ctx.actor().personId());
+            } catch (DataIntegrityViolationException e) {
+                throw ApiException.badRequest("invalid_decision", "The date to look again must be within the next 90 days, and only a held-back decision has one.");
+            }
+            audit.write(jdbc, ctx, "safeguarding.guardian_decision", "safeguarding_report", id.toString(), "SUCCESS", null, Map.of("decision", req.decision()));
             return detailBody(jdbc, id);
         });
     }
@@ -274,7 +307,18 @@ public class SafeguardingController {
              where f.report_id = ? order by f.referred_on, f.recorded_at
             """, (rs, i) -> new ReferralView(rs.getObject(1, UUID.class), rs.getString(2), rs.getObject(3, LocalDate.class), rs.getString(4), rs.getString(5),
                 rs.getString(6), rs.getObject(7, OffsetDateTime.class)), id);
-        return new ReportDetail(s, (String) row.get("description"), toLocalDate(row.get("occurred_on")), (String) row.get("reporter"), actions, referrals, team(jdbc, id));
+        return new ReportDetail(s, (String) row.get("description"), toLocalDate(row.get("occurred_on")), (String) row.get("reporter"), actions, referrals, team(jdbc, id), guardianDecisions(jdbc, id));
+    }
+
+    private List<GuardianDecision> guardianDecisions(JdbcTemplate jdbc, UUID id) {
+        return jdbc.query("""
+            select d.decision, d.reason, d.review_on, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), d.decided_at,
+                   d.decision = 'WITHHELD' and d.review_on <= current_date
+                   and d.id = (select x.id from safeguarding_guardian_decision x where x.report_id = d.report_id order by x.decided_at desc limit 1)
+              from safeguarding_guardian_decision d left join person p on p.id = d.decided_by
+             where d.report_id = ? order by d.decided_at, d.id
+            """, (rs, i) -> new GuardianDecision(rs.getString(1), rs.getString(2), rs.getObject(3, LocalDate.class), rs.getString(4),
+                rs.getObject(5, OffsetDateTime.class), rs.getBoolean(6)), id);
     }
 
     private List<TeamMember> team(JdbcTemplate jdbc, UUID id) {

@@ -887,6 +887,16 @@ export interface SafeguardingDetail {
   actions: { from: string; to: string | null; note: string | null; by: string; at: string }[];
   referrals: SafeguardingReferral[];
   team: { personId: string; name: string; addedBy: string; addedAt: string }[];
+  guardianDecisions?: GuardianDecision[];
+}
+
+export interface GuardianDecision {
+  decision: 'INFORMED' | 'WITHHELD';
+  reason: string | null;
+  reviewOn: string | null;
+  by: string;
+  at: string;
+  reviewOverdue: boolean;
 }
 
 export interface SafeguardingReferral {

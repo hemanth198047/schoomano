@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { GuardianDecisions } from './GuardianDecisions';
 import { SafeguardingEmergency } from './SafeguardingEmergency';
 import { ApiError, apiRequest } from '../api/client';
 import type {
@@ -29,6 +30,12 @@ const CATEGORIES: Record<string, string> = {
   ONLINE: 'Online',
   BULLYING: 'Bullying',
   OTHER: 'Other',
+  SEXUAL: 'Sexual harm',
+  SELF_HARM_RISK: 'Risk of self-harm',
+  SUBSTANCE: 'Substance use',
+  DISCRIMINATION: 'Discrimination',
+  MISSING_CHILD: 'Missing child',
+  HOME_CONCERN: 'Concern about home',
 };
 const SEVERITIES: Record<string, string> = {
   LOW: 'Low',
@@ -354,6 +361,16 @@ function ReportView({ id, onChanged }: { id: string; onChanged: () => void }) {
         ))}
       </ol>
       <CaseTeam id={id} team={team} closed={summary.status === 'CLOSED'} onChanged={reload} />
+      <GuardianDecisions
+        id={id}
+        decisions={detail.data.guardianDecisions ?? []}
+        closed={summary.status === 'CLOSED'}
+        severe={summary.severity === 'HIGH' || summary.severity === 'IMMEDIATE'}
+        onSaved={() => {
+          reload();
+          onChanged();
+        }}
+      />
       <h3>Referrals to outside agencies</h3>
       {referrals.length === 0 ? (
         <p className="muted">None recorded.</p>

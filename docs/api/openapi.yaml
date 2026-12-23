@@ -5283,6 +5283,13 @@ paths:
       summary: Undo a match
       responses:
         '200': { description: Unmatched }
+  /api/v1/safeguarding-reports/{id}/guardian-decisions:
+    post:
+      summary: The safeguarding lead records that the guardians were told, or that telling them is held back (reason of 10+ characters and a date within 90 days to look again). Decisions are never changed; a HIGH or IMMEDIATE report cannot be closed without one
+      responses:
+        '201': { description: Report detail with guardianDecisions }
+        '400': { description: reason_needed or invalid_decision }
+        '409': { description: report_closed }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

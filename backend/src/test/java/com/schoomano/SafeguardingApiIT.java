@@ -78,7 +78,20 @@ class SafeguardingApiIT extends ApiITSupport {
         mvc.perform(json(post(act), "dev-farah", "{\"toStatus\":\"UNDER_REVIEW\"}")).andExpect(status().isOk());
         mvc.perform(json(post(act), "dev-farah", "{\"toStatus\":\"ESCALATED\"}")).andExpect(status().isBadRequest());
         mvc.perform(json(post(act), "dev-farah", "{\"toStatus\":\"ESCALATED\",\"note\":\"Referred to child protection services, ref 4471\"}")).andExpect(status().isOk());
+        // A high concern cannot be closed until the lead has recorded whether the guardians were told.
+        mvc.perform(json(post(act), "dev-farah", "{\"toStatus\":\"CLOSED\",\"note\":\"Authority took over the case\"}")).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("guardian_decision_needed"));
+        String decide = "/api/v1/safeguarding-reports/" + high + "/guardian-decisions";
+        mvc.perform(json(post(decide), "dev-ravi", "{\"decision\":\"INFORMED\"}")).andExpect(status().isNotFound());
+        mvc.perform(json(post(decide), "dev-farah", "{\"decision\":\"WITHHELD\",\"reason\":\"short\"}")).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("reason_needed"));
+        mvc.perform(json(post(decide), "dev-farah", "{\"decision\":\"WITHHELD\",\"reason\":\"A parent may be the person of concern\",\"reviewOn\":\"2999-01-01\"}"))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("invalid_decision"));
+        mvc.perform(json(post(decide), "dev-farah", "{\"decision\":\"WITHHELD\",\"reason\":\"A parent may be the person of concern\",\"reviewOn\":\""
+            + java.time.LocalDate.now().plusDays(14) + "\"}")).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.guardianDecisions", hasSize(1))).andExpect(jsonPath("$.guardianDecisions[0].decision").value("WITHHELD"));
         mvc.perform(json(post(act), "dev-farah", "{\"toStatus\":\"CLOSED\",\"note\":\"Authority took over the case\"}")).andExpect(status().isOk());
+        mvc.perform(json(post(decide), "dev-farah", "{\"decision\":\"INFORMED\"}")).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("report_closed"));
         mvc.perform(json(post(act), "dev-farah", "{\"note\":\"Afterthought\"}")).andExpect(status().isConflict());
         mvc.perform(as(get("/api/v1/safeguarding-reports/" + high), "dev-farah")).andExpect(status().isOk())
             .andExpect(jsonPath("$.actions", hasSize(4))).andExpect(jsonPath("$.summary.status").value("CLOSED"))
