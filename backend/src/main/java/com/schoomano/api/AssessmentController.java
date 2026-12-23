@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.schoomano.domain.academic.GradeScale;
 import com.schoomano.domain.access.Permission;
 import com.schoomano.domain.access.Resource;
+import com.schoomano.domain.assessment.AnnualWeighting;
 import com.schoomano.domain.assessment.ClassStanding;
 import com.schoomano.domain.assessment.ReportCalculator;
 import com.schoomano.domain.assessment.ReportCalculator.Kind;
@@ -253,6 +254,131 @@ public class AssessmentController {
     }
 
     // ---- report cards ---------------------------------------------------------------------------------------
+
+    public record WeightEntry(@NotNull UUID termId, @Min(1) @Max(100) int weightPercent) { }
+
+    public record WeightsRequest(@NotNull @Size(min = 1, max = 12) List<@Valid WeightEntry> weights) { }
+
+    public record WeightView(UUID termId, String label, int weightPercent) { }
+
+    public record AnnualStudent(UUID studentId, String name, BigDecimal overallPercent, String grade, Integer rank, List<TermPercent> terms) { }
+
+    public record TermPercent(UUID termId, String label, int weightPercent, BigDecimal percent) { }
+
+    public record AnnualSummary(UUID sectionId, boolean ready, List<String> blockers, List<AnnualStudent> students) { }
+
+    /** B158: how much each term counts towards the year, for one programme. The weights must add up to 100. */
+    @PutMapping("/academic-years/{yearId}/programmes/{programmeId}/term-weights")
+    public List<WeightView> setWeights(RequestContext ctx, @PathVariable UUID yearId, @PathVariable UUID programmeId, @Valid @RequestBody WeightsRequest req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            AcademicAccess.Year year = access.loadYear(jdbc, ctx, yearId);
+            Resource scope = Resource.ordinary("assessment", yearId, access.campusPath(jdbc, ctx, year.campusId()), null);
+            authz.requireOrNotFound(jdbc, ctx, Permission.ASSESSMENT_READ, scope);
+            authz.requireOrForbidden(jdbc, ctx, Permission.REPORT_PUBLISH, scope);
+            if (req.weights().stream().mapToInt(WeightEntry::weightPercent).sum() != 100) {
+                throw ApiException.badRequest("weights_not_100", "The term weights must add up to 100.");
+            }
+            if (req.weights().stream().map(WeightEntry::termId).distinct().count() != req.weights().size()) {
+                throw ApiException.badRequest("duplicate_term", "Each term can be listed once.");
+            }
+            List<UUID> terms = jdbc.queryForList("select id from academic_term where academic_year_id = ? and programme_id = ?", UUID.class, yearId, programmeId);
+            if (!terms.containsAll(req.weights().stream().map(WeightEntry::termId).toList()) || terms.size() != req.weights().size()) {
+                throw ApiException.badRequest("wrong_terms", "Give a weight to every term of this programme and year, and to no other.");
+            }
+            try {
+                jdbc.update("delete from term_weight where term_id in (select id from academic_term where academic_year_id = ? and programme_id = ?)", yearId, programmeId);
+                for (WeightEntry w : req.weights()) {
+                    jdbc.update("insert into term_weight (tenant_id, term_id, weight_percent, set_by) values (?, ?, ?, ?)",
+                        ctx.tenant().value(), w.termId(), w.weightPercent(), ctx.actor().personId());
+                }
+            } catch (org.springframework.dao.DataIntegrityViolationException e) {
+                throw ApiException.badRequest("weights_not_100", "The term weights must add up to 100.");
+            }
+            audit.write(jdbc, ctx, "report_card.term_weights_set", "academic_year", yearId.toString(), "SUCCESS", null, Map.of("programmeId", programmeId.toString()));
+            return weights(jdbc, yearId, programmeId);
+        });
+    }
+
+    @GetMapping("/academic-years/{yearId}/programmes/{programmeId}/term-weights")
+    public List<WeightView> getWeights(RequestContext ctx, @PathVariable UUID yearId, @PathVariable UUID programmeId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            AcademicAccess.Year year = access.loadYear(jdbc, ctx, yearId);
+            authz.requireOrNotFound(jdbc, ctx, Permission.ASSESSMENT_READ, Resource.ordinary("assessment", yearId, access.campusPath(jdbc, ctx, year.campusId()), null));
+            return weights(jdbc, yearId, programmeId);
+        });
+    }
+
+    private List<WeightView> weights(JdbcTemplate jdbc, UUID yearId, UUID programmeId) {
+        return jdbc.query("""
+            select t.id, t.label, w.weight_percent from academic_term t left join term_weight w on w.term_id = t.id
+             where t.academic_year_id = ? and t.programme_id = ? order by t.starts_on
+            """, (rs, i) -> new WeightView(rs.getObject(1, UUID.class), rs.getString(2), rs.getInt(3)), yearId, programmeId);
+    }
+
+    /** B158: the year's percentage for every child in a class, once every weighted term can be reported. */
+    @GetMapping("/sections/{sectionId}/annual-summary")
+    public AnnualSummary annual(RequestContext ctx, @PathVariable UUID sectionId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireRead(jdbc, ctx, sectionId);
+            List<Object[]> terms = jdbc.query("""
+                select t.id, t.label, w.weight_percent, t.ends_on
+                  from class_section s join grade_level g on g.id = s.grade_level_id
+                  join academic_term t on t.programme_id = g.programme_id and t.academic_year_id = s.academic_year_id
+                  left join term_weight w on w.term_id = t.id
+                 where s.id = ? order by t.starts_on
+                """, (rs, i) -> new Object[] {rs.getObject(1, UUID.class), rs.getString(2), (Integer) rs.getObject(3), rs.getObject(4, java.time.LocalDate.class)}, sectionId);
+            List<String> blockers = new ArrayList<>();
+            if (terms.isEmpty() || terms.stream().anyMatch(t -> t[2] == null) || terms.stream().mapToInt(t -> (Integer) t[2]).sum() != 100) {
+                blockers.add("Set the term weights (adding up to 100) for this programme and year first.");
+                return new AnnualSummary(sectionId, false, blockers, List.of());
+            }
+            Map<UUID, List<TermPercent>> perStudent = new java.util.LinkedHashMap<>();
+            Map<UUID, String> names = new HashMap<>();
+            JsonNode lastScale = null;
+            for (Object[] t : terms) {
+                Computation c = compute(jdbc, sectionId, (UUID) t[0]);
+                if (!c.blockers().isEmpty()) {
+                    c.blockers().forEach(b -> blockers.add(t[1] + ": " + b));
+                    continue;
+                }
+                lastScale = c.scaleJson();
+                for (StudentResult r : c.students()) {
+                    names.put(r.studentId(), r.name());
+                    perStudent.computeIfAbsent(r.studentId(), k -> new ArrayList<>()).add(new TermPercent((UUID) t[0], (String) t[1], (Integer) t[2], r.overall()));
+                }
+            }
+            if (!blockers.isEmpty()) {
+                return new AnnualSummary(sectionId, false, blockers, List.of());
+            }
+            List<GradeScale.Band> bands = new ArrayList<>();
+            for (JsonNode b : lastScale.get("bands")) {
+                bands.add(new GradeScale.Band(b.get("grade").asText(), b.get("minPercent").asInt()));
+            }
+            GradeScale scale = new GradeScale(bands);
+            List<Object[]> rows = new ArrayList<>();
+            for (Map.Entry<UUID, List<TermPercent>> e : perStudent.entrySet()) {
+                if (e.getValue().size() != terms.size()) {
+                    blockers.add(names.get(e.getKey()) + " was not graded in every term.");
+                    continue;
+                }
+                BigDecimal overall = AnnualWeighting.combine(e.getValue().stream().map(x -> new AnnualWeighting.Term(x.weightPercent(), x.percent())).toList());
+                rows.add(new Object[] {e.getKey(), overall, e.getValue()});
+            }
+            if (!blockers.isEmpty()) {
+                return new AnnualSummary(sectionId, false, blockers, List.of());
+            }
+            List<ClassStanding.Standing> standing = ClassStanding.of(rows.stream().map(r -> (BigDecimal) r[1]).toList());
+            List<AnnualStudent> out = new ArrayList<>();
+            for (int i = 0; i < rows.size(); i++) {
+                Object[] r = rows.get(i);
+                @SuppressWarnings("unchecked")
+                List<TermPercent> tp = (List<TermPercent>) r[2];
+                out.add(new AnnualStudent((UUID) r[0], names.get((UUID) r[0]), (BigDecimal) r[1], scale.gradeFor(((BigDecimal) r[1]).doubleValue()), standing.get(i).rank(), tp));
+            }
+            out.sort(java.util.Comparator.comparing(AnnualStudent::rank).thenComparing(AnnualStudent::name));
+            return new AnnualSummary(sectionId, true, List.of(), out);
+        });
+    }
 
     @GetMapping("/sections/{sectionId}/report-preview")
     public Preview preview(RequestContext ctx, @PathVariable UUID sectionId, @RequestParam UUID termId) {

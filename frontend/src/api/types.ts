@@ -1565,3 +1565,23 @@ export interface ActivityParticipation {
   attended: number;
   percent: number | null;
 }
+
+export interface TermWeight {
+  termId: string;
+  label: string;
+  weightPercent: number;
+}
+
+export interface AnnualSummary {
+  sectionId: string;
+  ready: boolean;
+  blockers: string[];
+  students: {
+    studentId: string;
+    name: string;
+    overallPercent: number;
+    grade: string;
+    rank: number | null;
+    terms: { termId: string; label: string; weightPercent: number; percent: number }[];
+  }[];
+}

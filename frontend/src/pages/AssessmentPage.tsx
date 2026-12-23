@@ -1,3 +1,4 @@
+import { YearSummary } from './YearSummary';
 import { useState } from 'react';
 import { ApiError, apiRequest } from '../api/client';
 import type {
@@ -29,6 +30,7 @@ export const canPublish = (me: Me) =>
 
 interface SectionChoice {
   id: string;
+  programmeId: string;
   label: string;
   subjects: { id: string; name: string }[];
   terms: { id: string; label: string }[];
@@ -72,6 +74,7 @@ function StaffAssessment({
           p.grades.flatMap((g) =>
             g.sections.map((s) => ({
               id: s.id,
+              programmeId: p.id,
               label: `${g.name} ${s.code}`,
               subjects: p.subjects
                 .filter((x) => x.status === 'ACTIVE')
@@ -152,6 +155,15 @@ function StaffAssessment({
       )}
       {section && termId !== '' && (
         <ClassTerm key={`${sectionId}-${termId}`} me={me} section={section} termId={termId} />
+      )}
+      {section && structure.status === 'ready' && structure.data.year && (
+        <YearSummary
+          key={`year-${sectionId}`}
+          sectionId={section.id}
+          yearId={structure.data.year.id}
+          programmeId={section.programmeId}
+          canSetWeights={canPublish(me)}
+        />
       )}
     </>
   );

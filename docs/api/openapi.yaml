@@ -4980,6 +4980,21 @@ paths:
       responses:
         '200': {description: The decision}
         '400': {description: declaration_needed}
+  /api/v1/academic-years/{yearId}/programmes/{programmeId}/term-weights:
+    get:
+      summary: How much each term counts towards the year (B158)
+      responses:
+        '200': {description: Terms with their weights}
+    put:
+      summary: Set the term weights, adding up to 100 (B158)
+      responses:
+        '200': {description: The saved weights}
+        '400': {description: weights_not_100, wrong_terms or duplicate_term}
+  /api/v1/sections/{sectionId}/annual-summary:
+    get:
+      summary: Year percentage and rank per child, once every weighted term can be reported (B158)
+      responses:
+        '200': {description: ready, blockers and students}
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
