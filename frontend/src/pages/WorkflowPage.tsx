@@ -1,6 +1,13 @@
 import { useState } from 'react';
 import { ApiError, apiRequest } from '../api/client';
-import type { Campus, Me, WorkflowChain, WorkflowRequest } from '../api/types';
+import type {
+  Campus,
+  Me,
+  StaffMember,
+  WorkflowChain,
+  WorkflowDelegation,
+  WorkflowRequest,
+} from '../api/types';
 import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
@@ -9,6 +16,7 @@ import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatDateTime } from '../lib/format';
+import { WorkflowDelegations } from './WorkflowDelegations';
 
 const has = (me: Me, ...keys: string[]) => me.roles.some((r) => keys.includes(r.roleKey));
 export const canDesignWorkflow = (me: Me) => has(me, 'campus_admin', 'group_admin');
@@ -81,18 +89,31 @@ export function WorkflowPage({
 function Body({ me, campusId }: { me: Me; campusId: string }) {
   const base = `/api/v1/campuses/${campusId}`;
   const [mine, reloadMine] = useApiResource<WorkflowRequest[]>(`${base}/workflow-requests?view=mine`);
+  const [delegations, reloadDelegations] = useApiResource<WorkflowDelegation[]>(
+    `${base}/workflow-delegations`,
+  );
+  const delegationList =
+    delegations.status === 'ready' && Array.isArray(delegations.data) ? delegations.data : [];
+  const standingIn = delegationList.some((d) => d.forMe && d.active);
+  const [staff] = useApiResource<StaffMember[]>(canDecideWorkflow(me) ? `${base}/staff` : null);
   const [inbox, reloadInbox] = useApiResource<WorkflowRequest[]>(
-    canDecideWorkflow(me) ? `${base}/workflow-requests?view=inbox` : null,
+    canDecideWorkflow(me) || standingIn ? `${base}/workflow-requests?view=inbox` : null,
   );
   const [chains, reloadChains] = useApiResource<WorkflowChain[]>(`${base}/workflow-chains`);
+  const stepRoles =
+    chains.status === 'ready' ? chains.data.flatMap((c) => c.steps.map((st) => st.roleKey)) : [];
+  const approvalRoles = me.roles
+    .map((r) => r.roleKey)
+    .filter((k, i, all) => all.indexOf(k) === i && stepRoles.includes(k));
   const reload = () => {
     reloadMine();
     reloadInbox();
     reloadChains();
+    reloadDelegations();
   };
   return (
     <>
-      {canDecideWorkflow(me) && (
+      {(canDecideWorkflow(me) || standingIn) && (
         <section aria-labelledby="inbox-h">
           <h2 id="inbox-h">Waiting for you</h2>
           {inbox.status === 'loading' && <LoadingState label="Loading inbox" />}
@@ -111,6 +132,15 @@ function Body({ me, campusId }: { me: Me; campusId: string }) {
               </ul>
             ))}
         </section>
+      )}
+      {(canDecideWorkflow(me) || delegationList.length > 0) && (
+        <WorkflowDelegations
+          campusId={campusId}
+          list={delegationList}
+          staff={staff.status === 'ready' && Array.isArray(staff.data) ? staff.data : []}
+          myRoles={approvalRoles}
+          onChanged={reload}
+        />
       )}
       <section aria-labelledby="mine-h">
         <h2 id="mine-h">My requests</h2>

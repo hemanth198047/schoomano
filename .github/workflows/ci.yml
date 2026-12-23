@@ -170,6 +170,7 @@ jobs:
           $P -f backend/db/tests/webhooks_test.sql
           $P -f backend/db/tests/webhook_replay_test.sql
           $P -f backend/db/tests/workflow_nudges_test.sql
+          $P -f backend/db/tests/workflow_delegation_test.sql
           $P -f backend/db/tests/idempotency_test.sql
           $P -f backend/db/tests/import_purge_test.sql
           $P -f backend/db/tests/break_glass_test.sql

@@ -27,6 +27,7 @@ public class ApprovalNotifier {
         List<UUID> holders = jdbc.queryForList("""
             select distinct person_id from role_grant where role_key = ? and person_id <> ? and (valid_to is null or valid_to > now())
             """, UUID.class, r.get("role_key"), r.get("requester_id"));
+        holders = withDelegates(jdbc, (UUID) r.get("campus_id"), List.of(String.valueOf(r.get("role_key"))), (UUID) r.get("requester_id"), holders);
         tell(jdbc, (UUID) r.get("campus_id"), "Approval waiting: " + r.get("subject"),
             r.get("requester") + " asked for approval (" + r.get("name") + "). It is waiting for you as " + r.get("label") + ".", holders);
     }
@@ -70,13 +71,28 @@ public class ApprovalNotifier {
         return hours < 48 ? Math.max(hours, 1) + (hours <= 1 ? " hour" : " hours") : hours / 24 + " days";
     }
 
+    /** The people standing in for a holder right now are told too, unless they are the requester. */
+    private List<UUID> withDelegates(JdbcTemplate jdbc, UUID campusId, List<String> roles, UUID requester, List<UUID> holders) {
+        List<UUID> out = new java.util.ArrayList<>(holders);
+        for (UUID d : jdbc.queryForList("""
+            select distinct delegate_id from workflow_delegation
+             where role_key = any (?::text[]) and campus_id = ? and revoked_at is null and delegate_id <> ? and delegator_id <> ?
+               and starts_at <= clock_timestamp() and ends_at > clock_timestamp()
+            """, UUID.class, "{" + String.join(",", roles) + "}", campusId, requester, requester)) {
+            if (!out.contains(d)) {
+                out.add(d);
+            }
+        }
+        return out;
+    }
+
     /** People holding one of the roles for this campus (or for the whole school), except the requester. */
     private List<UUID> holders(JdbcTemplate jdbc, UUID campusId, List<String> roles, UUID requester) {
-        return jdbc.queryForList("""
+        return withDelegates(jdbc, campusId, roles, requester, jdbc.queryForList("""
             select distinct person_id from role_grant
              where role_key = any (?::text[]) and person_id <> ? and (valid_to is null or valid_to > now())
                and (scope_level = 'GROUP' or (scope_level = 'CAMPUS' and scope_id = ?))
-            """, UUID.class, "{" + String.join(",", roles) + "}", requester, campusId);
+            """, UUID.class, "{" + String.join(",", roles) + "}", requester, campusId));
     }
 
     /** The request is closed: tell the requester how it ended. */

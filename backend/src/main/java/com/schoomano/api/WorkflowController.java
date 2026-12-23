@@ -165,14 +165,15 @@ public class WorkflowController {
                     ids = jdbc.queryForList("select id from workflow_request where campus_id = ? and requester_id = ? order by submitted_at desc limit 100", UUID.class, campusId, me);
                 }
                 case "inbox" -> {
-                    require(jdbc, ctx, Permission.WORKFLOW_DECIDE, campusId);
+                    requireDecider(jdbc, ctx, campusId);
                     ids = jdbc.queryForList("""
                         select r.id from workflow_request r
                           join workflow_step s on s.tenant_id = r.tenant_id and s.definition_id = r.definition_id and s.position = r.current_step
                          where r.campus_id = ? and r.status = 'PENDING' and r.requester_id <> ?
-                           and exists (select 1 from role_grant g where g.person_id = ? and g.role_key = s.role_key and (g.valid_to is null or g.valid_to > now()))
+                           and (exists (select 1 from role_grant g where g.person_id = ? and g.role_key = s.role_key and (g.valid_to is null or g.valid_to > now()))
+                                or workflow_delegator(r.tenant_id, ?, s.role_key, r.campus_id, r.requester_id) is not null)
                          order by r.submitted_at limit 100
-                        """, UUID.class, campusId, me, me);
+                        """, UUID.class, campusId, me, me, me);
                 }
                 case "all" -> {
                     require(jdbc, ctx, Permission.WORKFLOW_READ, campusId);
@@ -193,7 +194,7 @@ public class WorkflowController {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             Map<String, Object> r = jdbc.queryForList("select campus_id, requester_id, status, current_step, definition_id from workflow_request where id = ?", id)
                 .stream().findFirst().orElseThrow(ApiException::notFound);
-            require(jdbc, ctx, Permission.WORKFLOW_DECIDE, (UUID) r.get("campus_id"));
+            requireDecider(jdbc, ctx, (UUID) r.get("campus_id"));
             if (ctx.actor().personId().equals(r.get("requester_id"))) {
                 throw ApiException.forbidden("You cannot decide your own request.");
             }
@@ -259,7 +260,8 @@ public class WorkflowController {
                 select count(*) from workflow_step s join role_grant g on g.role_key = s.role_key and g.person_id = ? and (g.valid_to is null or g.valid_to > now())
                  where s.definition_id = ?
                 """, Long.class, ctx.actor().personId(), r.get("definition_id")) > 0;
-            if (!mine && !(holdsRole && allowed(jdbc, ctx, Permission.WORKFLOW_DECIDE, campusId)) && !allowed(jdbc, ctx, Permission.WORKFLOW_READ, campusId)) {
+            boolean delegated = hasActiveDelegation(jdbc, ctx.actor().personId(), campusId);
+            if (!mine && !delegated && !(holdsRole && allowed(jdbc, ctx, Permission.WORKFLOW_DECIDE, campusId)) && !allowed(jdbc, ctx, Permission.WORKFLOW_READ, campusId)) {
                 throw ApiException.notFound();
             }
             return request(jdbc, ctx, id);
@@ -299,6 +301,20 @@ public class WorkflowController {
         }
     }
 
+    /** Whoever holds the deciding permission here, or is standing in for someone who does right now. */
+    private void requireDecider(JdbcTemplate jdbc, RequestContext ctx, UUID campusId) {
+        if (!allowed(jdbc, ctx, Permission.WORKFLOW_DECIDE, campusId) && !hasActiveDelegation(jdbc, ctx.actor().personId(), campusId)) {
+            throw ApiException.notFound();
+        }
+    }
+
+    private boolean hasActiveDelegation(JdbcTemplate jdbc, UUID person, UUID campusId) {
+        return jdbc.queryForObject("""
+            select count(*) from workflow_delegation where delegate_id = ? and campus_id = ? and revoked_at is null
+               and starts_at <= clock_timestamp() and ends_at > clock_timestamp()
+            """, Long.class, person, campusId) > 0;
+    }
+
     private boolean allowed(JdbcTemplate jdbc, RequestContext ctx, Permission permission, UUID campusId) {
         return authz.check(jdbc, ctx, permission, Resource.ordinary("workflow", null, access.campusPath(jdbc, ctx, campusId), null)).allowed();
     }
@@ -317,10 +333,13 @@ public class WorkflowController {
 
     private RequestView request(JdbcTemplate jdbc, RequestContext ctx, UUID id) {
         List<StepView> steps = jdbc.query("""
-            select s.position, s.role_key, s.label, d.decision, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), d.note, d.decided_at
+            select s.position, s.role_key, s.label, d.decision, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, ''))
+                   || case when d.delegated_by is null then '' else ' (standing in for ' || trim(coalesce(dp.given_name, '') || ' ' || coalesce(dp.family_name, '')) || ')' end,
+                   d.note, d.decided_at
               from workflow_request r join workflow_step s on s.tenant_id = r.tenant_id and s.definition_id = r.definition_id
                    left join workflow_decision d on d.tenant_id = r.tenant_id and d.request_id = r.id and d.position = s.position
                    left join person p on p.tenant_id = d.tenant_id and p.id = d.decider_id
+                   left join person dp on dp.tenant_id = d.tenant_id and dp.id = d.delegated_by
              where r.id = ? order by s.position
             """, (rs, i) -> new StepView(rs.getInt(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6),
                 rs.getObject(7, OffsetDateTime.class)), id);

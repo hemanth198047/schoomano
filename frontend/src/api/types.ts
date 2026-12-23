@@ -1919,3 +1919,16 @@ export interface RegisterVisit {
   checkedOutAt: string | null;
   idChecked: string | null;
 }
+
+export interface WorkflowDelegation {
+  id: string;
+  roleKey: string;
+  delegator: string;
+  delegate: string;
+  mineToEnd: boolean;
+  forMe: boolean;
+  startsAt: string;
+  endsAt: string;
+  reason: string | null;
+  active: boolean;
+}

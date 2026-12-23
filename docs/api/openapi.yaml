@@ -5326,6 +5326,22 @@ paths:
       summary: The visit register for a date range (at most 92 days; reading is audited)
       responses:
         '200': { description: The lines }
+  /api/v1/campuses/{campusId}/workflow-delegations:
+    get:
+      summary: Delegations still running or coming that involve me (handed over or standing in)
+      responses:
+        '200': { description: The list }
+    post:
+      summary: Hand an approval role you hold to a colleague of the campus for up to 60 days
+      responses:
+        '201': { description: Created }
+        '400': { description: role_not_held, unknown_delegate, ends_in_past or invalid_delegation }
+  /api/v1/workflow-delegations/{id}/end:
+    post:
+      summary: End a delegation early (the delegator only)
+      responses:
+        '200': { description: Ended }
+        '409': { description: already_ended }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
