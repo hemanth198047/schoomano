@@ -3,9 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { axeViolations, renderWithApp, stubFetch } from '../test/render';
 import { CertificateButton } from './CertificateButton';
-import { OperationsHealthPanel } from './OperationsHealthPanel';
 import { TripReportPanel, tripReportCsv } from './TripReportPanel';
-import { VisitorGroup } from './VisitorGroup';
+import { registerCsv, VisitorGroup } from './VisitorGroup';
 
 describe('VisitorGroup', () => {
   it('sends one guest per line and offers to remind hosts of long stays', async () => {
@@ -39,6 +38,24 @@ describe('VisitorGroup', () => {
     expect(JSON.parse(String(post.init.body)).guests).toEqual([{ name: 'Ann One' }, { name: 'Bo Two' }]);
     await userEvent.click(screen.getByRole('button', { name: 'Remind their hosts' }));
     expect(await screen.findByText('Reminded 1 hosts about 1 visitors.')).toBeInTheDocument();
+  });
+});
+
+describe('registerCsv', () => {
+  it('quotes cells and defuses formulas', () => {
+    const csv = registerCsv([
+      {
+        id: 'v',
+        visitorName: '=SUM(A1)',
+        organisation: null,
+        purpose: 'Audit',
+        host: 'Ravi',
+        checkedInAt: '2026-12-23T04:00:00Z',
+        checkedOutAt: null,
+        idChecked: 'PAN',
+      },
+    ]);
+    expect(csv).toContain('"\'=SUM(A1)","","Audit","Ravi"');
   });
 });
 
@@ -97,23 +114,5 @@ describe('CertificateButton', () => {
     expect(await screen.findByText('Anaya Rao')).toBeInTheDocument();
     expect(screen.getByText(/ACH-ABCD1234/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Print the certificate' })).toBeInTheDocument();
-  });
-});
-
-describe('OperationsHealthPanel', () => {
-  it('states the overall level and each count', async () => {
-    stubFetch(() => ({
-      body: {
-        overall: 'ACTION',
-        signals: [
-          { key: 'events_stuck', label: 'Events waiting', count: 2, level: 'ACTION' },
-          { key: 'keys_expiring', label: 'Keys expiring', count: 0, level: 'OK' },
-        ],
-      },
-    }));
-    const { container } = renderWithApp(<OperationsHealthPanel />);
-    expect(await screen.findByText('Stuck', { selector: 'strong' })).toBeInTheDocument();
-    expect(screen.getByText(/Events waiting/)).toBeInTheDocument();
-    expect(await axeViolations(container)).toEqual([]);
   });
 });

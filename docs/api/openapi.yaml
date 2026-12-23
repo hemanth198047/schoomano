@@ -5321,11 +5321,11 @@ paths:
       summary: The facts for a printable certificate (not for voided achievements)
       responses:
         '200': { description: The certificate }
-  /api/v1/operations/health:
+  /api/v1/campuses/{campusId}/visits/register:
     get:
-      summary: Counts of stuck or failing background work (events, notices, webhooks, expiring keys)
+      summary: The visit register for a date range (at most 92 days; reading is audited)
       responses:
-        '200': { description: Overall level and signals }
+        '200': { description: The lines }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

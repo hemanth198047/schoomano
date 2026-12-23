@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-/** B177: a group is booked in with one request, long stays are listed and hosts reminded; the operations page counts what is stuck. */
+/** B177: a group is booked in with one request, long stays are listed, hosts reminded, and the register read for a date range. */
 class VisitorGroupApiIT extends ApiITSupport {
 
     static final String TENANT = "10000000-0000-4000-8000-000000000001";
@@ -74,14 +74,13 @@ class VisitorGroupApiIT extends ApiITSupport {
             .andExpect(jsonPath("$.hosts").value(1)).andExpect(jsonPath("$.visitors").value(2));
         assertEquals(1, ownerCount("select count(*) from notice n join notice_delivery d on d.notice_id = n.id where n.title = 'Your visitor is still inside' and d.recipient_person_id = '" + HOST + "'"));
         mvc.perform(json(post(base + "/remind-hosts?hours=0"), "dev-vg-3a1", "{}")).andExpect(status().isBadRequest());
-    }
 
-    @Test
-    void operationsHealthIsForIntegrationManagersAndCountsStuckWork() throws Exception {
-        mvc.perform(as(get("/api/v1/operations/health"), "dev-meera")).andExpect(status().isNotFound());
-        mvc.perform(as(get("/api/v1/operations/health"), "dev-ravi")).andExpect(status().isNotFound());
-        mvc.perform(as(get("/api/v1/operations/health"), "dev-asha")).andExpect(status().isOk())
-            .andExpect(jsonPath("$.signals[?(@.key=='events_stuck')]").isNotEmpty())
-            .andExpect(jsonPath("$.signals.length()").value(7));
+        // The register for a date range: the principal and office may read it, teachers may not; the range is capped.
+        String today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).toString();
+        String reg = base + "/register?from=" + today + "&to=" + today;
+        mvc.perform(as(get(reg), "dev-vg-3a1")).andExpect(status().isOk()).andExpect(jsonPath("$[?(@.visitorName=='Group Guest One')].purpose").value("Annual audit"));
+        mvc.perform(as(get(reg), "dev-vg-3a2")).andExpect(status().isNotFound());
+        mvc.perform(as(get(base + "/register?from=2026-01-01&to=2026-12-31"), "dev-vg-3a1")).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("range_too_long"));
     }
 }

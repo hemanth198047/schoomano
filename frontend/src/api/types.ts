@@ -1909,14 +1909,13 @@ export interface AchievementCertificate {
   serial: string;
 }
 
-export interface OperationsSignal {
-  key: string;
-  label: string;
-  count: number;
-  level: 'OK' | 'WATCH' | 'ACTION';
-}
-
-export interface OperationsHealth {
-  overall: 'OK' | 'WATCH' | 'ACTION';
-  signals: OperationsSignal[];
+export interface RegisterVisit {
+  id: string;
+  visitorName: string;
+  organisation: string | null;
+  purpose: string;
+  host: string | null;
+  checkedInAt: string;
+  checkedOutAt: string | null;
+  idChecked: string | null;
 }

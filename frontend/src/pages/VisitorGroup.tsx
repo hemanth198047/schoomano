@@ -1,13 +1,28 @@
 import { useState } from 'react';
 import { ApiError, apiRequest } from '../api/client';
-import type { LongStay, VisitHost } from '../api/types';
+import type { LongStay, RegisterVisit, VisitHost } from '../api/types';
 import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
 import { Field } from '../components/Field';
 import { formatDateTime } from '../lib/format';
+import { csvCell } from './InsightsExtras';
 
 const message = (e: unknown) => (e instanceof ApiError ? e.detail : 'Something went wrong. Try again.');
+
+export function registerCsv(rows: RegisterVisit[]): string {
+  const head = ['Visitor', 'Organisation', 'Purpose', 'Host', 'In', 'Out', 'ID checked'];
+  const lines = rows.map((v) => [
+    v.visitorName,
+    v.organisation,
+    v.purpose,
+    v.host,
+    v.checkedInAt,
+    v.checkedOutAt,
+    v.idChecked,
+  ]);
+  return [head, ...lines].map((r) => r.map(csvCell).join(',')).join('\r\n');
+}
 
 /** M21: book a group in together (one name per line), and see who has stayed long with a button to remind their hosts. */
 export function VisitorGroup({ campusId, onChanged }: { campusId: string; onChanged: () => void }) {
@@ -20,6 +35,8 @@ export function VisitorGroup({ campusId, onChanged }: { campusId: string; onChan
   const [org, setOrg] = useState('');
   const [purpose, setPurpose] = useState('');
   const [host, setHost] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [note, setNote] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const guests = names
@@ -58,6 +75,25 @@ export function VisitorGroup({ campusId, onChanged }: { campusId: string; onChan
         { method: 'POST', body: {} },
       );
       setNote(`Reminded ${r.hosts} hosts about ${r.visitors} visitors.`);
+    } catch (e) {
+      setProblem(message(e));
+    }
+  }
+
+  async function download() {
+    setProblem(null);
+    try {
+      const rows = await apiRequest<RegisterVisit[]>(
+        session,
+        `/api/v1/campuses/${campusId}/visits/register?from=${from}&to=${to}`,
+      );
+      const url = URL.createObjectURL(new Blob([registerCsv(rows)], { type: 'text/csv' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `visitor-register-${from}-to-${to}.csv`;
+      link.click();
+      URL.revokeObjectURL(url);
+      setNote(`${rows.length} visits downloaded.`);
     } catch (e) {
       setProblem(message(e));
     }
@@ -115,6 +151,18 @@ export function VisitorGroup({ campusId, onChanged }: { campusId: string; onChan
           </Button>
         </>
       )}
+      <h3>Visitor register</h3>
+      <div className="form form--inline">
+        <Field label="Register from">
+          {(p) => <input {...p} type="date" value={from} onChange={(e) => setFrom(e.target.value)} />}
+        </Field>
+        <Field label="Register to">
+          {(p) => <input {...p} type="date" value={to} onChange={(e) => setTo(e.target.value)} />}
+        </Field>
+        <Button variant="secondary" disabled={!from || !to} onClick={() => void download()}>
+          Download the register
+        </Button>
+      </div>
       {note && <p role="status">{note}</p>}
       {problem && <p role="alert">{problem}</p>}
     </section>

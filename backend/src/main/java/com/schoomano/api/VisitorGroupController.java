@@ -15,7 +15,9 @@ import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -61,6 +63,9 @@ public class VisitorGroupController {
     public record GroupResult(int checkedIn, List<UUID> visitIds) { }
 
     public record LongStay(UUID id, String visitorName, String host, OffsetDateTime checkedInAt, long minutesInside) { }
+
+    public record RegisterLine(UUID id, String visitorName, String organisation, String purpose, String host, OffsetDateTime checkedInAt,
+                               OffsetDateTime checkedOutAt, String idChecked) { }
 
     public record Reminded(int hosts, int visitors) { }
 
@@ -126,6 +131,29 @@ public class VisitorGroupController {
             audit.write(jdbc, ctx, "visitor.hosts_reminded", "campus", campusId.toString(), "SUCCESS", null,
                 Map.of("hosts", rows.size(), "visitors", visitors, "hours", hours));
             return new Reminded(rows.size(), visitors);
+        });
+    }
+
+    /** The visit register for a date range (India time, at most 92 days, newest first, 2000 lines). Reading it is audited. */
+    @GetMapping("/campuses/{campusId}/visits/register")
+    public List<RegisterLine> register(RequestContext ctx, @PathVariable UUID campusId, @RequestParam LocalDate from, @RequestParam LocalDate to) {
+        if (to.isBefore(from) || java.time.temporal.ChronoUnit.DAYS.between(from, to) > 92) {
+            throw ApiException.badRequest("range_too_long", "Choose dates in order, no more than 92 days apart.");
+        }
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            require(jdbc, ctx, Permission.VISITOR_READ, campusId);
+            ZoneId ist = ZoneId.of("Asia/Kolkata");
+            List<RegisterLine> rows = jdbc.query("""
+                select v.id, v.visitor_name, v.organisation, v.purpose, trim(coalesce(h.given_name, '') || ' ' || coalesce(h.family_name, '')),
+                       v.checked_in_at, v.checked_out_at, v.id_checked
+                  from visitor_visit v left join person h on h.tenant_id = v.tenant_id and h.id = v.host_person_id
+                 where v.campus_id = ? and v.checked_in_at >= ? and v.checked_in_at < ? order by v.checked_in_at desc limit 2000
+                """, (rs, i) -> new RegisterLine(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4),
+                    rs.getString(5) == null || rs.getString(5).isBlank() ? null : rs.getString(5), rs.getObject(6, OffsetDateTime.class),
+                    rs.getObject(7, OffsetDateTime.class), rs.getString(8)), campusId,
+                from.atStartOfDay(ist).toOffsetDateTime(), to.plusDays(1).atStartOfDay(ist).toOffsetDateTime());
+            audit.write(jdbc, ctx, "visitor.register_read", "campus", campusId.toString(), "SUCCESS", null, Map.of("from", from.toString(), "to", to.toString()));
+            return rows;
         });
     }
 
