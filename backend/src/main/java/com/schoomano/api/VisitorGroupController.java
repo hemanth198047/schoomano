@@ -8,8 +8,6 @@ import com.schoomano.platform.Authorizer;
 import com.schoomano.platform.RequestContext;
 import com.schoomano.platform.TenantTx;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.Max;
-import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -101,8 +99,9 @@ public class VisitorGroupController {
 
     /** People who have been inside for at least the given number of hours (default 3), longest first. */
     @GetMapping("/campuses/{campusId}/visits/long-stay")
-    public List<LongStay> longStay(RequestContext ctx, @PathVariable UUID campusId, @RequestParam(defaultValue = "3") @Min(1) @Max(24) int hours) {
+    public List<LongStay> longStay(RequestContext ctx, @PathVariable UUID campusId, @RequestParam(defaultValue = "3") int hours) {
         return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireHours(hours);
             require(jdbc, ctx, Permission.VISITOR_READ, campusId);
             return longStayRows(jdbc, campusId, hours);
         });
@@ -110,8 +109,9 @@ public class VisitorGroupController {
 
     /** Tells each host that visitors of theirs are still inside. Pressing it again reminds again; it is a person's choice, not a timer. */
     @PostMapping("/campuses/{campusId}/visits/remind-hosts")
-    public Reminded remind(RequestContext ctx, @PathVariable UUID campusId, @RequestParam(defaultValue = "3") @Min(1) @Max(24) int hours) {
+    public Reminded remind(RequestContext ctx, @PathVariable UUID campusId, @RequestParam(defaultValue = "3") int hours) {
         return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireHours(hours);
             require(jdbc, ctx, Permission.VISITOR_RECORD, campusId);
             List<Map<String, Object>> rows = jdbc.queryForList("""
                 select host_person_id, string_agg(visitor_name, ', ' order by checked_in_at) as names, count(*) as n
@@ -155,6 +155,12 @@ public class VisitorGroupController {
             audit.write(jdbc, ctx, "visitor.register_read", "campus", campusId.toString(), "SUCCESS", null, Map.of("from", from.toString(), "to", to.toString()));
             return rows;
         });
+    }
+
+    private static void requireHours(int hours) {
+        if (hours < 1 || hours > 24) {
+            throw ApiException.badRequest("invalid_hours", "Hours must be from 1 to 24.");
+        }
     }
 
     private List<LongStay> longStayRows(JdbcTemplate jdbc, UUID campusId, int hours) {
