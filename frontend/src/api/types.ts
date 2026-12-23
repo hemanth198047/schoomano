@@ -1169,6 +1169,8 @@ export interface TripDaySheet {
     departed: boolean;
     returned: boolean;
     guardians: { name: string; mobile: string | null }[];
+    medicalDeclaration?: string | null;
+    emergencyPhone?: string | null;
   }[];
 }
 

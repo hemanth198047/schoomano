@@ -63,7 +63,7 @@ public class TripController {
 
     public record TripCreate(@NotBlank @Size(min = 2, max = 120) String name, @NotBlank @Size(min = 2, max = 200) String destination,
                              @NotNull LocalDate tripDate, @Min(0) long costPaise, @NotNull LocalDate consentDeadline,
-                             @Min(1) @Max(1000) Integer capacity) { }
+                             @Min(1) @Max(1000) Integer capacity, Boolean requiresDeclaration) { }
 
     public record TripView(UUID id, String name, String destination, LocalDate tripDate, long costPaise, LocalDate consentDeadline,
                            Integer capacity, String status, int invited, int given, int declined, int departed, int returned) { }
@@ -74,7 +74,9 @@ public class TripController {
 
     public record Participant(UUID id, UUID studentId, String name, String consent, boolean departed, boolean returned) { }
 
-    public record ConsentCreate(@NotNull UUID studentId, @NotNull @Pattern(regexp = "GIVEN|DECLINED") String decision, @Size(max = 500) String note) { }
+    public record ConsentCreate(@NotNull UUID studentId, @NotNull @Pattern(regexp = "GIVEN|DECLINED") String decision, @Size(max = 500) String note,
+                                 @Size(max = 100) String signedName, @Size(max = 1000) String medicalDeclaration,
+                                 @Pattern(regexp = "^\\+?[0-9]{8,15}$") String emergencyPhone) { }
 
     public record ConsentView(UUID tripId, UUID studentId, String decision, boolean replacedEarlier) { }
 
@@ -87,7 +89,7 @@ public class TripController {
     public record HeadcountResult(UUID studentId, String checkpoint, boolean replayed) { }
 
     public record ChildTrip(UUID tripId, String name, String destination, LocalDate tripDate, long costPaise, LocalDate consentDeadline,
-                            String status, String consent, boolean canDecide) { }
+                            String status, String consent, boolean canDecide, boolean requiresDeclaration) { }
 
     public record PlanRequest(@NotBlank @Size(min = 20, max = 4000) String riskAssessment, @Min(1) @Max(60) int maxStudentsPerStaff,
                               @NotBlank @Size(min = 5, max = 40) String emergencyLine) { }
@@ -102,7 +104,8 @@ public class TripController {
 
     public record Reminded(int guardians) { }
 
-    public record DayChild(UUID studentId, String name, boolean departed, boolean returned, List<DayContact> guardians) { }
+    public record DayChild(UUID studentId, String name, boolean departed, boolean returned, List<DayContact> guardians,
+                          String medicalDeclaration, String emergencyPhone) { }
 
     public record DayContact(String name, String mobile) { }
 
@@ -123,10 +126,10 @@ public class TripController {
                 throw ApiException.badRequest("trip_in_past", "Plan trips for today or later.");
             }
             UUID id = jdbc.queryForObject("""
-                insert into trip (tenant_id, campus_id, academic_year_id, name, destination, trip_date, cost_paise, consent_deadline, capacity, created_by)
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
+                insert into trip (tenant_id, campus_id, academic_year_id, name, destination, trip_date, cost_paise, consent_deadline, capacity, created_by, requires_declaration)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
                 """, UUID.class, ctx.tenant().value(), year.campusId(), yearId, req.name().trim(), req.destination().trim(), req.tripDate(),
-                req.costPaise(), req.consentDeadline(), req.capacity(), ctx.actor().personId());
+                req.costPaise(), req.consentDeadline(), req.capacity(), ctx.actor().personId(), Boolean.TRUE.equals(req.requiresDeclaration()));
             audit.write(jdbc, ctx, "trip.planned", "trip", id.toString(), "SUCCESS", null, Map.of());
             return one(jdbc, id);
         });
@@ -270,14 +273,16 @@ public class TripController {
             List<DayChild> children = jdbc.query("""
                 select p.student_person_id, trim(coalesce(s.given_name, '') || ' ' || coalesce(s.family_name, '')),
                        exists (select 1 from trip_headcount h where h.trip_id = p.trip_id and h.student_person_id = p.student_person_id and h.checkpoint = 'DEPARTED'),
-                       exists (select 1 from trip_headcount h where h.trip_id = p.trip_id and h.student_person_id = p.student_person_id and h.checkpoint = 'RETURNED')
+                       exists (select 1 from trip_headcount h where h.trip_id = p.trip_id and h.student_person_id = p.student_person_id and h.checkpoint = 'RETURNED'),
+                       (select c.medical_declaration from trip_consent c where c.trip_id = p.trip_id and c.student_person_id = p.student_person_id order by c.decided_at desc, c.id limit 1),
+                       (select c.emergency_phone from trip_consent c where c.trip_id = p.trip_id and c.student_person_id = p.student_person_id order by c.decided_at desc, c.id limit 1)
                   from trip_participant p join person s on s.tenant_id = p.tenant_id and s.id = p.student_person_id
                  where p.trip_id = ? and p.status = 'INVITED'
                    and (select c.decision from trip_consent c where c.trip_id = p.trip_id and c.student_person_id = p.student_person_id
                          order by c.decided_at desc, c.id limit 1) = 'GIVEN'
                  order by 2
                 """, (rs, i) -> new DayChild(rs.getObject(1, UUID.class), rs.getString(2), rs.getBoolean(3), rs.getBoolean(4),
-                    contacts.getOrDefault(rs.getObject(1, UUID.class), List.of())), id);
+                    contacts.getOrDefault(rs.getObject(1, UUID.class), List.of()), rs.getString(5), rs.getString(6)), id);
             audit.write(jdbc, ctx, "trip.day_sheet_read", "trip", id.toString(), "SUCCESS", null, Map.of("children", children.size()));
             return new DaySheet((String) t[0], (String) t[1], (LocalDate) t[2], line, staffOf(jdbc, id), children);
         });
@@ -339,7 +344,12 @@ public class TripController {
                     if (m.contains("trip full")) {
                         throw new ApiException(HttpStatus.CONFLICT, "trip_full", "This trip has no seats left.");
                     }
-                    if (m.contains("not open")) {
+                    if (m.contains("declaration") || m.contains("sign with") || m.contains("phone number")) {
+                    throw ApiException.badRequest("declaration_needed", m.contains("only a consent")
+                        ? "A declaration goes only with a consent for a trip that asks for one."
+                        : "This trip needs your full name as a signature, a medical declaration (write none if there is nothing) and a phone number for the day.");
+                }
+                if (m.contains("not open")) {
                         throw new ApiException(HttpStatus.CONFLICT, "trip_closed", "This trip is no longer open.");
                     }
                     throw ApiException.badRequest("invalid_student", "Only students enrolled this academic year can be invited.");
@@ -450,8 +460,9 @@ public class TripController {
             authz.requireOrNotFound(jdbc, ctx, Permission.CONSENT_GIVE, Resource.ordinary("trip", id, path, req.studentId()));
             boolean earlier = jdbc.queryForObject("select count(*) from trip_consent where trip_id = ? and student_person_id = ?", Long.class, id, req.studentId()) > 0;
             try {
-                jdbc.update("insert into trip_consent (tenant_id, trip_id, student_person_id, guardian_person_id, decision, note) values (?, ?, ?, ?, ?, ?)",
-                    ctx.tenant().value(), id, req.studentId(), ctx.actor().personId(), req.decision(), req.note() == null ? null : req.note().trim());
+                jdbc.update("insert into trip_consent (tenant_id, trip_id, student_person_id, guardian_person_id, decision, note, signed_name, medical_declaration, emergency_phone) values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    ctx.tenant().value(), id, req.studentId(), ctx.actor().personId(), req.decision(), req.note() == null ? null : req.note().trim(),
+                    blank(req.signedName()), blank(req.medicalDeclaration()), blank(req.emergencyPhone()));
             } catch (DataIntegrityViolationException e) {
                 String m = String.valueOf(e.getMostSpecificCause().getMessage());
                 if (m.contains("deadline")) {
@@ -476,13 +487,13 @@ public class TripController {
             return jdbc.query("""
                 select t.id, t.name, t.destination, t.trip_date, t.cost_paise, t.consent_deadline, t.status,
                        coalesce((select c.decision from trip_consent c where c.trip_id = t.id and c.student_person_id = p.student_person_id
-                                  order by c.decided_at desc, c.id limit 1), 'NONE')
+                                  order by c.decided_at desc, c.id limit 1), 'NONE'), t.requires_declaration
                   from trip_participant p join trip t on t.tenant_id = p.tenant_id and t.id = p.trip_id
                  where p.student_person_id = ? and p.status = 'INVITED' and t.status <> 'CANCELLED' and t.trip_date >= ? - 30
                  order by t.trip_date
                 """, (rs, i) -> new ChildTrip(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getObject(4, LocalDate.class),
                     rs.getLong(5), rs.getObject(6, LocalDate.class), rs.getString(7), rs.getString(8),
-                    "PLANNED".equals(rs.getString(7)) && !today.isAfter(rs.getObject(6, LocalDate.class))), studentId, today);
+                    "PLANNED".equals(rs.getString(7)) && !today.isAfter(rs.getObject(6, LocalDate.class)), rs.getBoolean(9)), studentId, today);
         });
     }
 
@@ -549,5 +560,9 @@ public class TripController {
 
     private void manage(JdbcTemplate jdbc, RequestContext ctx, UUID campusId) {
         authz.requireOrNotFound(jdbc, ctx, Permission.TRIP_MANAGE, Resource.ordinary("trip", null, access.campusPath(jdbc, ctx, campusId), null));
+    }
+
+    private static String blank(String s) {
+        return s == null || s.isBlank() ? null : s.trim();
     }
 }

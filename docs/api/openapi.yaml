@@ -4974,6 +4974,12 @@ paths:
       responses:
         '200': {description: The campus's current posts}
         '409': {description: no_holder}
+  /api/v1/trips/{id}/consent:
+    post:
+      summary: Give or decline consent; on a trip that asks, consent carries signedName, medicalDeclaration and emergencyPhone (B157)
+      responses:
+        '200': {description: The decision}
+        '400': {description: declaration_needed}
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

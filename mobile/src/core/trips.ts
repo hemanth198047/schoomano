@@ -19,3 +19,19 @@ export function consentLine(t: ChildTrip): string {
     ? `Your answer is needed by ${t.consentDeadline}.`
     : 'The time to answer has passed. Please contact the school.';
 }
+
+export interface Declaration {
+  signedName: string;
+  medicalDeclaration: string;
+  emergencyPhone: string;
+}
+
+/** What is still missing from a declaration, in words for the parent; null when it is complete. */
+export function declarationProblem(d: Declaration): string | null {
+  if (d.signedName.trim().length < 3) return 'Type your full name to sign.';
+  if (d.medicalDeclaration.trim().length < 2)
+    return 'Say what the staff should know about your child’s health, or write none.';
+  if (!/^\+?[0-9]{8,15}$/.test(d.emergencyPhone.trim()))
+    return 'Give a phone number that will be answered on the day, digits only.';
+  return null;
+}

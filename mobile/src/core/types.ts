@@ -159,4 +159,6 @@ export interface ChildTrip {
   status: string;
   consent: 'NONE' | 'GIVEN' | 'DECLINED';
   canDecide: boolean;
+  /** The school asks for a signed name, a medical declaration and a phone number with the consent. */
+  requiresDeclaration?: boolean;
 }

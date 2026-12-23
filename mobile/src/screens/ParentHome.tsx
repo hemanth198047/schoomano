@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { ScrollView, TextInput, View } from 'react-native';
 import { ApiError, type Client } from '../core/api';
 import { formatPaise } from '../core/money';
 import { homeworkLine, progressLine } from '../core/homework';
 import { activityLine, leaderLine } from '../core/activities';
 import { deviceLine, otherDevices, type MyDevice } from '../core/devices';
 import { boardingLines, routeLine } from '../core/transport';
-import { consentLine, tripLine } from '../core/trips';
+import { consentLine, declarationProblem, tripLine, type Declaration } from '../core/trips';
 import { reportLines } from '../core/report';
 import type {
   ChildAttendance,
@@ -21,7 +21,7 @@ import type {
   PaymentOrder,
   ReportCard,
 } from '../core/types';
-import { Body, Button, Card, Heading, Notice } from '../ui';
+import { Body, Button, Card, colors, Heading, Notice } from '../ui';
 
 type Child = Me['children'][number];
 
@@ -209,13 +209,28 @@ function Trips({ client, studentId }: { client: Client; studentId: string }) {
   useEffect(() => {
     load();
   }, [load]);
+  const [declaring, setDeclaring] = useState<string | null>(null);
+  const [form, setForm] = useState<Declaration>({
+    signedName: '',
+    medicalDeclaration: '',
+    emergencyPhone: '',
+  });
   async function decide(t: ChildTrip, decision: 'GIVEN' | 'DECLINED') {
     setError(null);
+    const declared = decision === 'GIVEN' && t.requiresDeclaration;
+    if (declared) {
+      const problem = declarationProblem(form);
+      if (problem) {
+        setError(problem);
+        return;
+      }
+    }
     try {
       await client.request(`/api/v1/trips/${t.tripId}/consent`, {
         method: 'POST',
-        json: { studentId, decision },
+        json: declared ? { studentId, decision, ...form } : { studentId, decision },
       });
+      setDeclaring(null);
       load();
     } catch (e) {
       setError(oops(e));
@@ -231,7 +246,46 @@ function Trips({ client, studentId }: { client: Client; studentId: string }) {
         <View key={t.tripId}>
           <Body strong>{tripLine(t)}</Body>
           <Body muted>{consentLine(t)}</Body>
-          {t.canDecide && t.consent !== 'GIVEN' && (
+          {t.canDecide && t.consent !== 'GIVEN' && t.requiresDeclaration && declaring !== t.tripId && (
+            <Button label={`Sign and agree to ${t.name}`} onPress={() => setDeclaring(t.tripId)} />
+          )}
+          {t.canDecide && t.consent !== 'GIVEN' && t.requiresDeclaration && declaring === t.tripId && (
+            <View>
+              <Body muted>This trip needs your signature and a health declaration.</Body>
+              {(
+                [
+                  ['signedName', 'Your full name (your signature)', 'name'],
+                  [
+                    'medicalDeclaration',
+                    'Health conditions or medicines the staff should know (write none if nothing)',
+                    'text',
+                  ],
+                  ['emergencyPhone', 'Phone number answered on the day', 'tel'],
+                ] as const
+              ).map(([key, label]) => (
+                <TextInput
+                  key={key}
+                  accessibilityLabel={`${label} for ${t.name}`}
+                  placeholder={label}
+                  value={form[key]}
+                  onChangeText={(v) => setForm({ ...form, [key]: v })}
+                  multiline={key === 'medicalDeclaration'}
+                  keyboardType={key === 'emergencyPhone' ? 'phone-pad' : 'default'}
+                  style={{
+                    borderWidth: 1,
+                    borderColor: colors.line,
+                    borderRadius: 8,
+                    padding: 12,
+                    marginVertical: 6,
+                    backgroundColor: '#fff',
+                    color: colors.ink,
+                  }}
+                />
+              ))}
+              <Button label={`Confirm and agree to ${t.name}`} onPress={() => void decide(t, 'GIVEN')} />
+            </View>
+          )}
+          {t.canDecide && t.consent !== 'GIVEN' && !t.requiresDeclaration && (
             <Button label={`Agree to ${t.name}`} onPress={() => void decide(t, 'GIVEN')} />
           )}
           {t.canDecide && t.consent !== 'DECLINED' && (

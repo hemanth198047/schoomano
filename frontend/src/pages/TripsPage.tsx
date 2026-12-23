@@ -135,6 +135,7 @@ function CreateForm({ yearId, onSaved }: { yearId: string; onSaved: () => void }
   const [deadline, setDeadline] = useState('');
   const [cost, setCost] = useState('0');
   const [seats, setSeats] = useState('');
+  const [declaration, setDeclaration] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const paise = rupeesToPaise(cost);
   async function add() {
@@ -149,6 +150,7 @@ function CreateForm({ yearId, onSaved }: { yearId: string; onSaved: () => void }
           consentDeadline: deadline,
           costPaise: paise,
           capacity: seats ? Number(seats) : undefined,
+          requiresDeclaration: declaration || undefined,
         },
       });
       setName('');
@@ -157,6 +159,7 @@ function CreateForm({ yearId, onSaved }: { yearId: string; onSaved: () => void }
       setDeadline('');
       setCost('0');
       setSeats('');
+      setDeclaration(false);
       onSaved();
     } catch (e) {
       setError(message(e));
@@ -186,6 +189,12 @@ function CreateForm({ yearId, onSaved }: { yearId: string; onSaved: () => void }
             <input {...p} inputMode="numeric" value={seats} onChange={(e) => setSeats(e.target.value)} />
           )}
         </Field>
+        <p>
+          <label>
+            <input type="checkbox" checked={declaration} onChange={(e) => setDeclaration(e.target.checked)} />{' '}
+            Ask guardians for a signed consent with a medical declaration
+          </label>
+        </p>
       </div>
       {error && (
         <p className="notice" role="alert">
@@ -559,6 +568,9 @@ function Safety({ me, trip }: { me: Me; trip: Trip }) {
                   {c.name}
                   {c.guardians.length > 0 &&
                     `: ${c.guardians.map((g) => `${g.name} ${g.mobile ?? 'no number'}`).join(', ')}`}
+                  {c.medicalDeclaration && (
+                    <span className="muted">{` Health: ${c.medicalDeclaration}. Day phone: ${c.emergencyPhone ?? 'none'}.`}</span>
+                  )}
                 </li>
               ))}
             </ul>

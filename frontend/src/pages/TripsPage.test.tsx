@@ -68,8 +68,10 @@ describe('TripsPage', () => {
     await user.type(screen.getByLabelText('Consent needed by'), '2026-12-10');
     await user.clear(screen.getByLabelText('Cost per child (rupees)'));
     await user.type(screen.getByLabelText('Cost per child (rupees)'), '250');
+    await user.click(screen.getByLabelText(/Ask guardians for a signed consent/));
     await user.click(screen.getByRole('button', { name: 'Plan trip' }));
     expect(JSON.parse(String(calls.find((c) => c.init.method === 'POST')?.init.body))).toMatchObject({
+      requiresDeclaration: true,
       name: 'Fort',
       tripDate: '2026-12-20',
       consentDeadline: '2026-12-10',
@@ -109,6 +111,8 @@ describe('TripsPage', () => {
               {
                 studentId: 's1',
                 name: 'Anaya Rao',
+                medicalDeclaration: 'Asthma, inhaler in the bag',
+                emergencyPhone: '+919800000010',
                 departed: false,
                 returned: false,
                 guardians: [{ name: 'Meera Rao', mobile: '+919800000001' }],
@@ -152,6 +156,9 @@ describe('TripsPage', () => {
     expect(await screen.findByText('Reminded 3 guardians.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Show day sheet for Museum visit' }));
     expect(await screen.findByText(/Anaya Rao: Meera Rao \+919800000001/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Health: Asthma, inhaler in the bag. Day phone: \+919800000010/),
+    ).toBeInTheDocument();
   });
 
   it('lets the group admin invoice the trip fee and says who was left out', async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { consentLine, tripLine } from './trips';
+import { consentLine, declarationProblem, tripLine } from './trips';
 import type { ChildTrip } from './types';
 
 const base: ChildTrip = {
@@ -38,5 +38,12 @@ describe('trips', () => {
     expect(consentLine({ ...base, status: 'COMPLETED', consent: 'GIVEN', canDecide: false })).toBe(
       'You agreed. The trip is over.',
     );
+  });
+  it('checks the declaration before agreeing', () => {
+    const ok = { signedName: 'Meera Rao', medicalDeclaration: 'none', emergencyPhone: '+919800000010' };
+    expect(declarationProblem(ok)).toBeNull();
+    expect(declarationProblem({ ...ok, signedName: 'Me' })).toMatch(/full name/);
+    expect(declarationProblem({ ...ok, medicalDeclaration: ' ' })).toMatch(/health/);
+    expect(declarationProblem({ ...ok, emergencyPhone: 'call me' })).toMatch(/phone/);
   });
 });
