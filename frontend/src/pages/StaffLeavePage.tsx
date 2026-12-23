@@ -1,3 +1,4 @@
+import { StaffRecord } from './StaffRecord';
 import { StaffRegister } from './StaffRegister';
 import { useState } from 'react';
 import { ApiError, apiRequest } from '../api/client';
@@ -399,6 +400,7 @@ function Hr({ campusId, yearId }: { campusId: string; yearId: string }) {
         <ProfileForm campusId={campusId} onSaved={reload} />
       </section>
       <StaffRegister campusId={campusId} today={todayIstDay()} />
+      <StaffRecord campusId={campusId} staff={staff.status === 'ready' ? staff.data : []} />
       <AllowanceForm yearId={yearId} />
       <CarryForm yearId={yearId} staff={staff.status === 'ready' ? staff.data : []} />
     </>

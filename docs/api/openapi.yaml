@@ -4995,6 +4995,28 @@ paths:
       summary: Year percentage and rank per child, once every weighted term can be reported (B158)
       responses:
         '200': {description: ready, blockers and students}
+  /api/v1/campuses/{campusId}/staff/{personId}/contracts:
+    get:
+      summary: A staff member's contracts (HR_READ)
+    post:
+      summary: Record a contract; closes the running one (HR_MANAGE)
+  /api/v1/campuses/{campusId}/staff/{personId}/exit:
+    get:
+      summary: The open or latest exit
+    post:
+      summary: Start leaving, with a last day and reason (HR_MANAGE)
+  /api/v1/contracts/{id}/close:
+    post:
+      summary: Close a contract on a date
+  /api/v1/staff-exits/{id}/clear:
+    post:
+      summary: Mark one clearance item done
+  /api/v1/staff-exits/{id}/complete:
+    post:
+      summary: Complete leaving once all four clearances are done and the last day has come
+  /api/v1/staff-exits/{id}/withdraw:
+    post:
+      summary: Withdraw an open exit
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

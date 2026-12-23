@@ -1585,3 +1585,23 @@ export interface AnnualSummary {
     terms: { termId: string; label: string; weightPercent: number; percent: number }[];
   }[];
 }
+
+export interface StaffContract {
+  id: string;
+  kind: 'PERMANENT' | 'FIXED_TERM' | 'PROBATION' | 'CONSULTANT';
+  startsOn: string;
+  endsOn: string | null;
+  notes: string | null;
+  status: 'RUNNING' | 'ENDED';
+  closedOn: string | null;
+}
+
+export interface StaffExit {
+  id: string;
+  personId: string;
+  lastDay: string;
+  reason: string;
+  status: 'OPEN' | 'COMPLETED' | 'WITHDRAWN';
+  done: { item: string; doneBy: string; doneAt: string; note: string | null }[];
+  remaining: string[];
+}
