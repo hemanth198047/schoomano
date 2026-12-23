@@ -1,3 +1,4 @@
+import { StaffRegister } from './StaffRegister';
 import { useState } from 'react';
 import { ApiError, apiRequest } from '../api/client';
 import type {
@@ -34,6 +35,8 @@ export const canRequestLeave = (me: Me) =>
     'transport_attendant',
     'front_desk',
   );
+const todayIstDay = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
 export const isHr = (me: Me) => has(me, 'campus_admin', 'group_admin');
 export const canDecideLeave = (me: Me) => has(me, 'campus_admin', 'principal', 'group_admin');
 export const canSeeStaffPage = (me: Me) => canRequestLeave(me) || isHr(me);
@@ -395,6 +398,7 @@ function Hr({ campusId, yearId }: { campusId: string; yearId: string }) {
           ))}
         <ProfileForm campusId={campusId} onSaved={reload} />
       </section>
+      <StaffRegister campusId={campusId} today={todayIstDay()} />
       <AllowanceForm yearId={yearId} />
       <CarryForm yearId={yearId} staff={staff.status === 'ready' ? staff.data : []} />
     </>

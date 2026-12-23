@@ -4877,6 +4877,45 @@ paths:
           application/json:
             schema: { type: object, required: [dueOn], properties: { dueOn: { type: string, format: date } } }
       responses: { '200': { description: "invoiced, alreadyInvoiced, totalPaise" } }
+  /api/v1/campuses/{campusId}/staff-attendance:
+    get:
+      tags: [HR]
+      summary: The staff register for a day, with each person's mark and whether they have approved leave that day (HR_READ)
+      parameters:
+        - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: date, in: query, required: true, schema: { type: string, format: date } }
+      responses: { '200': { description: One row per staff member employed that day } }
+    put:
+      tags: [HR]
+      summary: Mark or correct staff attendance for a day (HR_MANAGE). 409 attendance_rejected for a future day, a day outside employment, an unapproved leave mark or an absent mark on approved leave
+      parameters: [{ name: campusId, in: path, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [date, marks]
+              properties:
+                date: { type: string, format: date }
+                marks:
+                  type: array
+                  items:
+                    type: object
+                    required: [personId, status]
+                    properties:
+                      personId: { type: string, format: uuid }
+                      status: { type: string, enum: [PRESENT, LATE, HALF_DAY, ABSENT, ON_LEAVE] }
+                      note: { type: string, maxLength: 300 }
+      responses: { '200': { description: saved count } }
+  /api/v1/campuses/{campusId}/staff-attendance/summary:
+    get:
+      tags: [HR]
+      summary: Counts of each mark per staff member for a month like 2027-01 (HR_READ)
+      parameters:
+        - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: month, in: query, required: true, schema: { type: string, example: "2027-01" } }
+      responses: { '200': { description: Summary rows } }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
