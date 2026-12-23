@@ -17,6 +17,7 @@ import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
 import { AddFollowUp, FollowUps } from './AdmissionFollowUps';
 import { FunnelReport } from './AdmissionFunnel';
+import { StepsToggle } from './AdmissionSteps';
 
 /** The server enforces ADMISSION_MANAGE regardless; this only decides whether to show the buttons. */
 export const canManageAdmissions = (me: Me) =>
@@ -412,6 +413,12 @@ function Row({
       {manage && ['ENQUIRY', 'APPLIED', 'OFFERED', 'ACCEPTED'].includes(item.status) && (
         <AddFollowUp applicationId={item.id} childName={item.childName} onAdded={onFollowUp} />
       )}
+      <StepsToggle
+        applicationId={item.id}
+        childName={item.childName}
+        canManage={manage}
+        live={['ENQUIRY', 'APPLIED', 'OFFERED', 'ACCEPTED'].includes(item.status)}
+      />
       {(ending !== null || override) && (
         <>
           <Field

@@ -243,6 +243,82 @@ public class AdmissionController {
         });
     }
 
+    // ---- entrance tests and interviews -----------------------------------------------------------------------
+
+    public record StepCreate(@NotNull @Pattern(regexp = "^(ENTRANCE_TEST|INTERVIEW)$") String kind, @NotNull LocalDate scheduledOn) { }
+
+    public record StepRecord(@NotNull @Pattern(regexp = "^(PASS|FAIL|HOLD)$") String result,
+                             @jakarta.validation.constraints.Min(0) @jakarta.validation.constraints.Max(100) Integer score,
+                             @Size(max = 500) String note) { }
+
+    public record StepView(UUID id, UUID applicationId, String kind, LocalDate scheduledOn, String status, String result, Integer score, String note) { }
+
+    private static final String STEP_SQL = "select id, application_id, kind, scheduled_on, status, result, score, note from admission_step";
+
+    private static StepView stepRow(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new StepView(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getObject(4, LocalDate.class),
+            rs.getString(5), rs.getString(6), (Integer) rs.getObject(7), rs.getString(8));
+    }
+
+    @PostMapping("/admissions/{id}/steps")
+    @ResponseStatus(HttpStatus.CREATED)
+    public StepView addStep(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody StepCreate req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Application a = loadOrNotFound(jdbc, id);
+            requireManage(jdbc, ctx, campusOf(jdbc, ctx, a.yearId()), id);
+            UUID sid;
+            try {
+                sid = jdbc.queryForObject("insert into admission_step (tenant_id, application_id, kind, scheduled_on, created_by) values (?, ?, ?, ?, ?) returning id",
+                    UUID.class, ctx.tenant().value(), id, req.kind(), req.scheduledOn(), ctx.actor().personId());
+            } catch (org.springframework.dao.DataIntegrityViolationException e) {
+                if (String.valueOf(e.getMostSpecificCause().getMessage()).contains("closed")) {
+                    throw new ApiException(HttpStatus.CONFLICT, "application_closed", "This application is closed.");
+                }
+                throw ApiException.badRequest("invalid_date", "Pick a day from today to 180 days ahead.");
+            }
+            audit.write(jdbc, ctx, "admission.step_added", "admission_application", id.toString(), "SUCCESS", null, Map.of("kind", req.kind()));
+            return jdbc.query(STEP_SQL + " where id = ?", (rs, i) -> stepRow(rs), sid).get(0);
+        });
+    }
+
+    @GetMapping("/admissions/{id}/steps")
+    public List<StepView> steps(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Application a = loadOrNotFound(jdbc, id);
+            requireRead(jdbc, ctx, campusOf(jdbc, ctx, a.yearId()), id);
+            return jdbc.query(STEP_SQL + " where application_id = ? order by scheduled_on, created_at", (rs, i) -> stepRow(rs), id);
+        });
+    }
+
+    @PostMapping("/admission-steps/{id}/record")
+    public StepView recordStep(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody StepRecord req) {
+        return closeStep(ctx, id, "DONE", req.result(), req.score(), blank(req.note()));
+    }
+
+    @PostMapping("/admission-steps/{id}/cancel")
+    public StepView cancelStep(RequestContext ctx, @PathVariable UUID id) {
+        return closeStep(ctx, id, "CANCELLED", null, null, null);
+    }
+
+    private StepView closeStep(RequestContext ctx, UUID id, String to, String result, Integer score, String note) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID app = jdbc.query("select application_id from admission_step where id = ?", (rs, i) -> rs.getObject(1, UUID.class), id)
+                .stream().findFirst().orElseThrow(ApiException::notFound);
+            Application a = loadOrNotFound(jdbc, app);
+            requireManage(jdbc, ctx, campusOf(jdbc, ctx, a.yearId()), app);
+            try {
+                if (jdbc.update("update admission_step set status = ?, result = ?, score = ?, note = ?, closed_by = ?, closed_at = now() where id = ? and status = 'SCHEDULED'",
+                    to, result, score, note, ctx.actor().personId(), id) == 0) {
+                    throw new ApiException(HttpStatus.CONFLICT, "already_closed", "This step is already closed.");
+                }
+            } catch (org.springframework.dao.DataIntegrityViolationException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "too_early", "A step can be recorded only on or after its day.");
+            }
+            audit.write(jdbc, ctx, "admission.step_" + to.toLowerCase(), "admission_application", app.toString(), "SUCCESS", null, Map.of());
+            return jdbc.query(STEP_SQL + " where id = ?", (rs, i) -> stepRow(rs), id).get(0);
+        });
+    }
+
     // ---- funnel report ---------------------------------------------------------------------------------------
 
     public record FunnelRow(String key, String label, int enquiries, int applied, int offered, int enrolled, int lost, Integer conversionPercent) { }

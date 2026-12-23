@@ -1622,3 +1622,14 @@ export interface AdmissionFunnel {
   byGrade: FunnelRow[];
   total: FunnelRow;
 }
+
+export interface AdmissionStep {
+  id: string;
+  applicationId: string;
+  kind: 'ENTRANCE_TEST' | 'INTERVIEW';
+  scheduledOn: string;
+  status: 'SCHEDULED' | 'DONE' | 'CANCELLED';
+  result: 'PASS' | 'FAIL' | 'HOLD' | null;
+  score: number | null;
+  note: string | null;
+}

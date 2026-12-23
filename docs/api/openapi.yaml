@@ -5020,6 +5020,17 @@ paths:
   /api/v1/academic-years/{yearId}/admission-funnel:
     get:
       summary: Enquiries, applications, offers and enrolments by source and grade
+  /api/v1/admissions/{id}/steps:
+    get:
+      summary: Entrance tests and interviews of an application
+    post:
+      summary: Schedule an entrance test or interview
+  /api/v1/admission-steps/{id}/record:
+    post:
+      summary: Record the result (and optional score) of a step on or after its day
+  /api/v1/admission-steps/{id}/cancel:
+    post:
+      summary: Cancel a scheduled step
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
