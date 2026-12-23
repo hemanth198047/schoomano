@@ -1720,3 +1720,39 @@ export interface AdmissionFee {
   waiveReason: string | null;
   closedOn: string | null;
 }
+
+export interface AssessmentFigures {
+  yearId: string;
+  classes: { section: string; children: number; averagePercent: number | null }[];
+  hiddenSmallClasses: number;
+  subjects: { subject: string; marks: number; averagePercent: number | null }[];
+  terms: { term: string; marks: number; averagePercent: number | null }[];
+}
+export interface MonthPoint {
+  month: string;
+  marks: number;
+  attended: number;
+  percent: number | null;
+}
+export interface CampusFigures {
+  campusId: string;
+  campus: string;
+  enrolled: number;
+  attendancePercent: number | null;
+  feesCollectedPercent: number | null;
+}
+export interface SavedReport {
+  id: string;
+  name: string;
+  rangeDays: number;
+}
+export interface AnalyticsThreshold {
+  metric: 'ATTENDANCE_PERCENT' | 'FEES_COLLECTED_PERCENT' | 'STAFF_ATTENDANCE_PERCENT';
+  minPercent: number;
+}
+export interface AnalyticsAlert {
+  metric: string;
+  what: string;
+  actualPercent: number | null;
+  minPercent: number;
+}

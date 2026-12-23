@@ -5157,6 +5157,56 @@ paths:
       summary: Download a waiting file
       responses:
         '200': { description: The file }
+  /api/v1/academic-years/{yearId}/analytics/assessments:
+    get:
+      summary: Average marks by class, subject and term over locked assessments; classes under five children are counted, not listed
+      responses:
+        '200': { description: Figures }
+  /api/v1/academic-years/{yearId}/analytics/trend:
+    get:
+      summary: Attendance by month for the year
+      responses:
+        '200': { description: Monthly points }
+  /api/v1/academic-years/{yearId}/analytics/alerts:
+    get:
+      summary: Figures currently under the campus thresholds
+      responses:
+        '200': { description: Alerts }
+  /api/v1/analytics/campuses:
+    get:
+      summary: Enrolment, 30-day attendance and fees collected for every campus the person may read analytics for
+      responses:
+        '200': { description: One row per campus }
+  /api/v1/campuses/{campusId}/analytics/saved-reports:
+    get:
+      summary: The person's saved views (a name and a range of 7 to 92 days)
+      responses:
+        '200': { description: Views }
+    post:
+      summary: Save a view
+      responses:
+        '201': { description: Saved }
+        '409': { description: name_taken }
+  /api/v1/analytics/saved-reports/{id}:
+    delete:
+      summary: Delete one of the person's own saved views
+      responses:
+        '200': { description: Deleted }
+  /api/v1/campuses/{campusId}/analytics/thresholds:
+    get:
+      summary: Alert thresholds for the campus
+      responses:
+        '200': { description: Thresholds }
+  /api/v1/campuses/{campusId}/analytics/thresholds/{metric}:
+    put:
+      summary: Set a lowest percent for ATTENDANCE_PERCENT, FEES_COLLECTED_PERCENT or STAFF_ATTENDANCE_PERCENT
+      responses:
+        '200': { description: Saved }
+        '400': { description: unknown_metric }
+    delete:
+      summary: Remove a threshold
+      responses:
+        '200': { description: Cleared }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

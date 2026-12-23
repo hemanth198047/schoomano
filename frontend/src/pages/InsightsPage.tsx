@@ -5,6 +5,7 @@ import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { formatDay, formatPaise } from '../lib/format';
+import { ExportButton, InsightsExtras } from './InsightsExtras';
 
 export const canSeeInsights = (me: Me) =>
   me.roles.some((r) => ['campus_admin', 'group_admin', 'principal'].includes(r.roleKey));
@@ -62,7 +63,7 @@ export function InsightsPage({
             <EmptyState title="No academic year yet" />
           )}
           {structure.status === 'ready' && structure.data.year && (
-            <Overview key={structure.data.year.id} yearId={structure.data.year.id} />
+            <Overview key={structure.data.year.id} yearId={structure.data.year.id} campusId={campusId} />
           )}
         </>
       )}
@@ -70,7 +71,7 @@ export function InsightsPage({
   );
 }
 
-function Overview({ yearId }: { yearId: string }) {
+function Overview({ yearId, campusId }: { yearId: string; campusId: string | null }) {
   const [to, setTo] = useState(todayIst());
   const [from, setFrom] = useState(daysBefore(todayIst(), 29));
   const valid = from <= to && Date.parse(to) - Date.parse(from) <= 92 * 86400000;
@@ -94,8 +95,18 @@ function Overview({ yearId }: { yearId: string }) {
       )}
       {valid && data.status === 'loading' && <LoadingState label="Calculating" />}
       {valid && data.status === 'error' && <ErrorState error={data.error} onRetry={reload} />}
+      {valid && data.status === 'ready' && data.data.attendance && <ExportButton d={data.data} />}
       {valid && data.status === 'ready' && <Figures d={data.data} />}
       {valid && <SchoolFiguresSection yearId={yearId} from={from} to={to} />}
+      <InsightsExtras
+        yearId={yearId}
+        campusId={campusId}
+        days={Math.max(7, Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1)}
+        onUseRange={(n) => {
+          setTo(todayIst());
+          setFrom(daysBefore(todayIst(), n - 1));
+        }}
+      />
     </>
   );
 }
