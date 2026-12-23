@@ -130,6 +130,7 @@ describe('WorkflowPage', () => {
         { roleKey: 'principal', label: 'Principal' },
         { roleKey: 'finance_officer', label: 'Finance' },
       ],
+      escalateToPersonId: null,
     });
   });
 });

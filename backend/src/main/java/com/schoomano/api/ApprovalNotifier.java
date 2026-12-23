@@ -47,9 +47,23 @@ public class ApprovalNotifier {
         UUID requester = (UUID) r.get("requester_id");
         tell(jdbc, campus, "Overdue approval: " + r.get("subject"),
             r.get("requester") + "'s request (" + r.get("name") + ") has been waiting " + ago(r) + " for " + r.get("label") + ".",
-            holders(jdbc, campus, List.of("campus_admin", "principal", "group_admin"), requester));
+            named(jdbc, workflowRequestId, requester, holders(jdbc, campus, List.of("campus_admin", "principal", "group_admin"), requester)));
         tell(jdbc, campus, "Still waiting: " + r.get("subject"),
             "Your request has been waiting " + ago(r) + " for " + r.get("label") + ". School leadership has been told.", List.of(requester));
+    }
+
+    /** The person the chain names for escalations is told too, unless they are the requester or already on the list. */
+    private List<UUID> named(JdbcTemplate jdbc, UUID workflowRequestId, UUID requester, List<UUID> people) {
+        List<UUID> out = new java.util.ArrayList<>(people);
+        for (UUID p : jdbc.queryForList("""
+            select d.escalate_to from workflow_request r join workflow_definition d on d.tenant_id = r.tenant_id and d.id = r.definition_id
+             where r.id = ? and d.escalate_to is not null
+            """, UUID.class, workflowRequestId)) {
+            if (!p.equals(requester) && !out.contains(p)) {
+                out.add(p);
+            }
+        }
+        return out;
     }
 
     private Map<String, Object> overdue(JdbcTemplate jdbc, UUID workflowRequestId) {

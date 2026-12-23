@@ -32,7 +32,7 @@ web (mobile where useful), tests, docs, CI. The detail for each module is in its
 21. **M02 admissions** (L): public enquiry form, ~~follow-up tasks~~ (B133), ~~entrance tests and interviews~~ (B161), documents, ~~waitlist and sibling rules~~ (B169), ~~application fees~~ (B168), offers by message, public enquiry form, ~~source and conversion reports~~ (B160), offer by message.
 
 ## Wave D. Platform and decisions
-22. **M26 workflow** (L): routing by amount or condition, parallel and any-of approvals, ~~delegation~~ (B178), repeating reminders, escalation to a named person, more kinds of linked request, triggers and automations (last).
+22. **M26 workflow** (L): routing by amount or condition, parallel and any-of approvals, ~~delegation~~ (B178), ~~repeating reminders~~ (B181), ~~escalation to a named person~~ (B182), more kinds of linked request, triggers and automations (last).
 23. **M25 analytics** (M): ~~assessment figures, trends, campus comparison, CSV export, saved views, threshold lists~~ (B171), ~~homework, admissions, staff and leave figures, hiding small groups~~ (B164), mobile screen; still open: pushing alerts to people, charts, scheduled reports.
 24. **M27 integration** (M): close the DNS rebinding gap in the webhook client, ~~replay of old deliveries~~ (B176), per-key scope, ~~rate limits, usage log~~ (B179), move older idempotency keys onto the common filter, campus-specific endpoints.
 25. **M30 operations** (M): support-staff identity management, a platform-side console for support, dashboards and metrics, the alert channels' code (sending waits on providers).

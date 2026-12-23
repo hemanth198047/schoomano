@@ -56,11 +56,11 @@ public class WorkflowController {
     public record StepInput(@NotBlank @Pattern(regexp = "^[a-z][a-z0-9_]{2,40}$") String roleKey, @NotBlank @Size(min = 2, max = 80) String label) { }
 
     public record ChainCreate(@NotBlank @Pattern(regexp = "^[a-z][a-z0-9-]{2,40}$") String chainKey, @NotBlank @Size(min = 3, max = 120) String name,
-                              @NotEmpty @Size(max = 8) List<@Valid StepInput> steps) { }
+                              @NotEmpty @Size(max = 8) List<@Valid StepInput> steps, UUID escalateToPersonId) { }
 
     public record StepView(int position, String roleKey, String label, String decision, String decidedBy, String note, OffsetDateTime decidedAt) { }
 
-    public record ChainView(UUID id, String chainKey, int version, String name, String status, List<StepView> steps) { }
+    public record ChainView(UUID id, String chainKey, int version, String name, String status, List<StepView> steps, String escalateTo) { }
 
     public record RequestCreate(@NotNull UUID chainId, @NotBlank @Size(min = 3, max = 160) String subject, @Size(max = 2000) String details) { }
 
@@ -76,12 +76,17 @@ public class WorkflowController {
     public ChainView draft(RequestContext ctx, @PathVariable UUID campusId, @Valid @RequestBody ChainCreate req) {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             require(jdbc, ctx, Permission.WORKFLOW_DESIGN, campusId);
+            if (req.escalateToPersonId() != null && jdbc.queryForObject(
+                "select count(*) from staff_profile where person_id = ? and campus_id = ? and status = 'ACTIVE'", Long.class, req.escalateToPersonId(), campusId) == 0) {
+                throw ApiException.badRequest("unknown_escalation_person", "Choose a member of this campus's staff to be told of overdue requests.");
+            }
             Integer last = jdbc.queryForObject("select max(version) from workflow_definition where campus_id = ? and chain_key = ?", Integer.class, campusId, req.chainKey());
             UUID id;
             try {
                 id = jdbc.queryForObject("""
-                    insert into workflow_definition (tenant_id, campus_id, chain_key, version, name, created_by) values (?, ?, ?, ?, ?, ?) returning id
-                    """, UUID.class, ctx.tenant().value(), campusId, req.chainKey(), last == null ? 1 : last + 1, req.name().trim(), ctx.actor().personId());
+                    insert into workflow_definition (tenant_id, campus_id, chain_key, version, name, created_by, escalate_to) values (?, ?, ?, ?, ?, ?, ?) returning id
+                    """, UUID.class, ctx.tenant().value(), campusId, req.chainKey(), last == null ? 1 : last + 1, req.name().trim(), ctx.actor().personId(),
+                    req.escalateToPersonId());
                 int pos = 1;
                 for (StepInput s : req.steps()) {
                     jdbc.update("insert into workflow_step (tenant_id, definition_id, position, role_key, label) values (?, ?, ?, ?, ?)",
@@ -326,8 +331,12 @@ public class WorkflowController {
     private ChainView chain(JdbcTemplate jdbc, UUID id) {
         List<StepView> steps = jdbc.query("select position, role_key, label from workflow_step where definition_id = ? order by position",
             (rs, i) -> new StepView(rs.getInt(1), rs.getString(2), rs.getString(3), null, null, null, null), id);
-        return jdbc.query("select id, chain_key, version, name, status from workflow_definition where id = ?",
-            (rs, i) -> new ChainView(rs.getObject(1, UUID.class), rs.getString(2), rs.getInt(3), rs.getString(4), rs.getString(5), steps), id)
+        return jdbc.query("""
+            select d.id, d.chain_key, d.version, d.name, d.status, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, ''))
+              from workflow_definition d left join person p on p.tenant_id = d.tenant_id and p.id = d.escalate_to where d.id = ?
+            """,
+            (rs, i) -> new ChainView(rs.getObject(1, UUID.class), rs.getString(2), rs.getInt(3), rs.getString(4), rs.getString(5), steps,
+                rs.getString(6) == null || rs.getString(6).isBlank() ? null : rs.getString(6)), id)
             .stream().findFirst().orElseThrow(ApiException::notFound);
     }
 

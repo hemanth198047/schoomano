@@ -1337,6 +1337,7 @@ export interface WorkflowChain {
   name: string;
   status: 'DRAFT' | 'PUBLISHED' | 'RETIRED';
   steps: WorkflowStep[];
+  escalateTo?: string | null;
 }
 
 export interface WorkflowRequest {

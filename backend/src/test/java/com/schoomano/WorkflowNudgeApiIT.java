@@ -53,8 +53,11 @@ class WorkflowNudgeApiIT extends ApiITSupport {
         staff("d72", "dev-nu-d72", "teacher");
         staff("d73", "dev-nu-d73", "principal");
         staff("d74", "dev-nu-d74", "finance_officer");
+        staff("d75", "dev-nu-d75", "teacher");
+        mvc.perform(json(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/api/v1/campuses/" + CAMPUS + "/staff/13000000-0000-4000-8000-000000000d75"), "dev-nu-d71",
+            "{\"employeeNo\":\"E-IT-D75\",\"designation\":\"Teacher\",\"employmentType\":\"FULL_TIME\",\"joinedOn\":\"2020-04-01\"}")).andExpect(status().isOk());
         String chain = create("/api/v1/campuses/" + CAMPUS + "/workflow-chains", "dev-nu-d71",
-            "{\"chainKey\":\"it-nudge\",\"name\":\"IT Nudge\",\"steps\":[{\"roleKey\":\"principal\",\"label\":\"Principal\"},{\"roleKey\":\"finance_officer\",\"label\":\"Finance\"}]}");
+            "{\"chainKey\":\"it-nudge\",\"name\":\"IT Nudge\",\"escalateToPersonId\":\"13000000-0000-4000-8000-000000000d75\",\"steps\":[{\"roleKey\":\"principal\",\"label\":\"Principal\"},{\"roleKey\":\"finance_officer\",\"label\":\"Finance\"}]}");
         mvc.perform(json(post("/api/v1/workflow-chains/" + JsonPath.read(chain, "$.id") + "/publish"), "dev-nu-d71", "{}")).andExpect(status().isOk());
         String reqId = JsonPath.read(create("/api/v1/campuses/" + CAMPUS + "/workflow-requests", "dev-nu-d72",
             "{\"chainId\":\"" + JsonPath.read(chain, "$.id") + "\",\"subject\":\"IT Nudge laptop\"}"), "$.id");
@@ -71,12 +74,22 @@ class WorkflowNudgeApiIT extends ApiITSupport {
         assertEquals(0, told("d74", "Reminder: IT Nudge laptop"));
         assertEquals(0, told("d72", "Reminder: IT Nudge laptop"));
 
+        // B181: with a repeat time the holder is reminded again, in rounds, and never more than three times for one step.
+        nudger.runOnce(Duration.ZERO, Duration.ofDays(3), Duration.ZERO);
+        assertEquals(2, told("d73", "Reminder: IT Nudge laptop"));
+        nudger.runOnce(Duration.ZERO, Duration.ofDays(3), Duration.ZERO);
+        nudger.runOnce(Duration.ZERO, Duration.ofDays(3), Duration.ZERO);
+        nudger.runOnce(Duration.ZERO, Duration.ofDays(3), Duration.ZERO);
+        assertEquals(3, told("d73", "Reminder: IT Nudge laptop"));
+
         // Escalation goes to leadership and tells the requester, once.
         nudger.runOnce(Duration.ZERO, Duration.ZERO);
         nudger.runOnce(Duration.ZERO, Duration.ZERO);
         assertEquals(1, told("d71", "Overdue approval: IT Nudge laptop"));
         assertEquals(1, told("d73", "Overdue approval: IT Nudge laptop"));
         assertEquals(0, told("d72", "Overdue approval: IT Nudge laptop"));
+        // B182: the person the chain names is told as well, once.
+        assertEquals(1, told("d75", "Overdue approval: IT Nudge laptop"));
         assertEquals(1, told("d72", "Still waiting: IT Nudge laptop"));
         assertEquals(0, told("d74", "Overdue approval: IT Nudge laptop"));
 

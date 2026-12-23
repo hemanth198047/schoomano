@@ -168,7 +168,12 @@ function Body({ me, campusId }: { me: Me; campusId: string }) {
         />
       )}
       {canDesignWorkflow(me) && chains.status === 'ready' && (
-        <Design campusId={campusId} chains={chains.data} onSaved={reload} />
+        <Design
+          campusId={campusId}
+          chains={chains.data}
+          staff={staff.status === 'ready' && Array.isArray(staff.data) ? staff.data : []}
+          onSaved={reload}
+        />
       )}
     </>
   );
@@ -319,16 +324,19 @@ function NewRequest({
 function Design({
   campusId,
   chains,
+  staff,
   onSaved,
 }: {
   campusId: string;
   chains: WorkflowChain[];
+  staff: StaffMember[];
   onSaved: () => void;
 }) {
   const session = useApiSession();
   const [key, setKey] = useState('');
   const [name, setName] = useState('');
   const [steps, setSteps] = useState('');
+  const [escalateTo, setEscalateTo] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   // One step per line: "role_key: Label".
@@ -346,11 +354,17 @@ function Design({
     try {
       await apiRequest(session, `/api/v1/campuses/${campusId}/workflow-chains`, {
         method: 'POST',
-        body: { chainKey: key.trim(), name: name.trim(), steps: parsed },
+        body: {
+          chainKey: key.trim(),
+          name: name.trim(),
+          steps: parsed,
+          escalateToPersonId: escalateTo || null,
+        },
       });
       setKey('');
       setName('');
       setSteps('');
+      setEscalateTo('');
       onSaved();
     } catch (e) {
       setError(message(e));
@@ -375,7 +389,10 @@ function Design({
             <StatusBadge tone={c.status === 'PUBLISHED' ? 'success' : 'neutral'}>
               {c.status === 'PUBLISHED' ? 'Published' : c.status === 'DRAFT' ? 'Draft' : 'Retired'}
             </StatusBadge>{' '}
-            <span className="muted">{c.steps.map((s) => s.label).join(', then ')}</span>
+            <span className="muted">
+              {c.steps.map((s) => s.label).join(', then ')}
+              {c.escalateTo ? `. Overdue requests are also reported to ${c.escalateTo}` : ''}
+            </span>
             {c.status === 'DRAFT' && (
               <>
                 {' '}
@@ -397,6 +414,20 @@ function Design({
         </Field>
         <Field label="Steps" hint="One per line, like principal: Principal">
           {(p) => <textarea {...p} value={steps} onChange={(e) => setSteps(e.target.value)} />}
+        </Field>
+        <Field label="Also tell when overdue (optional)">
+          {(p) => (
+            <select {...p} value={escalateTo} onChange={(e) => setEscalateTo(e.target.value)}>
+              <option value="">Only school leadership</option>
+              {staff
+                .filter((m) => m.status === 'ACTIVE')
+                .map((m) => (
+                  <option key={m.personId} value={m.personId}>
+                    {m.name}
+                  </option>
+                ))}
+            </select>
+          )}
         </Field>
         {error && <p role="alert">{error}</p>}
         <Button
