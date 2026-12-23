@@ -5069,6 +5069,17 @@ paths:
   /api/v1/academic-years/{yearId}/analytics/school:
     get:
       summary: Homework, admissions and staff and leave figures for a range (up to three months); classes under five children are counted, not listed
+  /api/v1/support-cases/{id}/shares:
+    get:
+      summary: Messages written for guardians from a support case
+    post:
+      summary: Write a short message for the child's guardians (the case itself is never shown to them)
+  /api/v1/support-shares/{id}/withdraw:
+    post:
+      summary: Withdraw a message, once
+  /api/v1/students/{studentId}/support-messages:
+    get:
+      summary: Messages the school has chosen to tell this child's guardians
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
