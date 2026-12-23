@@ -43,11 +43,13 @@ class HealthFormApiIT extends ApiITSupport {
             String first = JsonPath.read(mvc.perform(json(post(FORMS), "dev-meera", body)).andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("PENDING")).andExpect(jsonPath("$.studentName").exists())
                 .andReturn().getResponse().getContentAsString(), "$.id");
-            mvc.perform(json(post(FORMS), "dev-karan", "{\"conditions\":\"Eczema\"}")).andExpect(status().isConflict())
+            mvc.perform(json(post(FORMS), "dev-meera", "{\"conditions\":\"Eczema\"}")).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("form_rejected"));
 
-            // The other parent sees it; the teacher does not.
-            mvc.perform(as(get(FORMS), "dev-karan")).andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(1)));
+            // The guardian sees it; Karan, whose link is restricted (no consent), and the teacher do not.
+            mvc.perform(as(get(FORMS), "dev-meera")).andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(1)));
+            mvc.perform(as(get(FORMS), "dev-karan")).andExpect(status().isNotFound());
+            mvc.perform(json(post(FORMS), "dev-karan", "{\"conditions\":\"Eczema\"}")).andExpect(status().isNotFound());
             mvc.perform(as(get(FORMS), "dev-ravi")).andExpect(status().isNotFound());
             mvc.perform(as(get("/api/v1/academic-years/" + YEAR + "/health-forms"), "dev-ravi")).andExpect(status().isNotFound());
             mvc.perform(as(get("/api/v1/academic-years/" + YEAR + "/health-forms"), "dev-nisha")).andExpect(status().isOk())
@@ -65,7 +67,7 @@ class HealthFormApiIT extends ApiITSupport {
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("already_reviewed"));
 
             // A second form can be declined, with a reason, and leaves the record alone.
-            String second = JsonPath.read(mvc.perform(json(post(FORMS), "dev-karan", "{\"conditions\":\"Eczema\"}"))
+            String second = JsonPath.read(mvc.perform(json(post(FORMS), "dev-meera", "{\"conditions\":\"Eczema\"}"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
             mvc.perform(json(post("/api/v1/health-forms/" + second + "/decline"), "dev-nisha", "{\"reason\":\"x\"}")).andExpect(status().isBadRequest());
             mvc.perform(json(post("/api/v1/health-forms/" + second + "/decline"), "dev-nisha", "{\"reason\":\"Please bring the doctor's note\"}"))
