@@ -37,8 +37,9 @@ const request = (status: string) => ({
   requestedBy: 'Ravi',
   requestedAt: '2026-11-20T09:00:00Z',
   needsPrincipal: false,
-  paidPaise: null,
-  paymentReference: null,
+  paidPaise: null as number | null,
+  paymentReference: null as string | null,
+  receivedPaise: 0,
   workflowRequestId: null as string | null,
   waitingFor: null as string | null,
   history: [],
@@ -121,6 +122,43 @@ describe('PurchasingPage', () => {
     await user.click(screen.getByRole('button', { name: 'Record payment for Ten microscopes' }));
     const pay = calls.find((c) => c.url.endsWith('/payment'));
     expect(JSON.parse(String(pay?.init.body))).toMatchObject({ amountPaise: 600000, reference: 'NEFT-9' });
+  });
+
+  it('records a part payment and the goods that arrived', async () => {
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/budgets')) return { body: [budget] };
+      if (url.includes('/vendors')) return { body: [] };
+      if (url.endsWith('/payment') && init.method === 'POST') return { body: request('APPROVED') };
+      if (url.endsWith('/receipts') && init.method === 'POST')
+        return { status: 201, body: request('APPROVED') };
+      if (url.includes('/purchase-requests'))
+        return {
+          body: [
+            { ...request('APPROVED'), paidPaise: 100000, paymentReference: 'ADV-1', receivedPaise: 120000 },
+          ],
+        };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    renderWithApp(
+      <PurchasingPage me={person('finance_officer', 'Fin')} campuses={campuses} selectedCampusId="n" />,
+    );
+    await screen.findByText(/Goods received: .* of/);
+    await user.type(screen.getByLabelText(/Amount for Ten microscopes/), '2,000');
+    await user.type(screen.getByLabelText(/Payment reference/), 'NEFT-2');
+    await user.click(screen.getByRole('button', { name: 'Record payment for Ten microscopes' }));
+    const pay = calls.find((c) => c.url.endsWith('/payment'));
+    expect(JSON.parse(String(pay?.init.body))).toMatchObject({ amountPaise: 200000, reference: 'NEFT-2' });
+
+    await user.type(screen.getByLabelText(/Value of goods received/), '1,800');
+    await user.type(screen.getByLabelText(/What arrived/), 'The rest of the shelves');
+    await user.click(screen.getByRole('button', { name: 'Record goods received for Ten microscopes' }));
+    const got = calls.find((c) => c.url.endsWith('/receipts'));
+    expect(JSON.parse(String(got?.init.body))).toMatchObject({
+      valuePaise: 180000,
+      note: 'The rest of the shelves',
+    });
   });
 
   it('sends a request through an approval chain and keeps direct approval off it', async () => {

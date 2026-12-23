@@ -4916,6 +4916,16 @@ paths:
         - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
         - { name: month, in: query, required: true, schema: { type: string, example: "2027-01" } }
       responses: { '200': { description: Summary rows } }
+  /api/v1/purchase-requests/{id}/receipts:
+    get:
+      summary: Goods received against an approved purchase request (B152)
+      responses:
+        '200': {description: The receipts, oldest first}
+    post:
+      summary: Record goods received, in parts, worth no more than the request (B152)
+      responses:
+        '201': {description: The request with receivedPaise}
+        '409': {description: receipt_rejected}
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

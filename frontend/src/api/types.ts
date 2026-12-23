@@ -957,6 +957,8 @@ export interface PurchaseRequest {
   workflowRequestId: string | null;
   waitingFor: string | null;
   history: { from: string | null; to: string; note: string | null; by: string; at: string }[];
+  /** Value of goods received so far, in paise. */
+  receivedPaise?: number;
 }
 
 export interface StaffMember {

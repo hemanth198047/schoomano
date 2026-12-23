@@ -81,7 +81,12 @@ public class ProcurementController {
 
     public record RequestView(UUID id, UUID budgetId, String category, String vendor, String title, String description,
                               long amountPaise, String status, String requestedBy, OffsetDateTime requestedAt, boolean needsPrincipal,
-                              Long paidPaise, String paymentReference, UUID workflowRequestId, String waitingFor, List<EventView> history) { }
+                              Long paidPaise, String paymentReference, UUID workflowRequestId, String waitingFor, List<EventView> history,
+                              long receivedPaise) { }
+
+    public record ReceiptCreate(@Min(1) long valuePaise, @NotNull LocalDate receivedOn, @NotBlank @Size(min = 3, max = 300) String note) { }
+
+    public record ReceiptView(UUID id, long valuePaise, LocalDate receivedOn, String note, String receivedBy) { }
 
     private record Req(UUID id, UUID campusId, UUID yearId, UUID budgetId, long amount, UUID requestedBy, String status) { }
 
@@ -295,20 +300,68 @@ public class ProcurementController {
             if (!"APPROVED".equals(r.status())) {
                 throw new ApiException(HttpStatus.CONFLICT, "not_payable", "Only an approved request can be paid.");
             }
-            if (req.amountPaise() > r.amount()) {
-                throw ApiException.badRequest("too_much", "The payment cannot exceed the approved amount.");
+            long already = jdbc.queryForObject("select coalesce(sum(amount_paise), 0) from vendor_payment where request_id = ?", Long.class, id);
+            if (already + req.amountPaise() > r.amount()) {
+                throw ApiException.badRequest("too_much", "The payments cannot add up to more than the approved amount (" + (r.amount() - already) + " paise is left).");
             }
+            boolean settled = already + req.amountPaise() == r.amount();
             try {
                 jdbc.update("insert into vendor_payment (tenant_id, request_id, amount_paise, paid_on, reference, paid_by) values (?, ?, ?, ?, ?, ?)",
                     ctx.tenant().value(), id, req.amountPaise(), req.paidOn(), req.reference().trim(), ctx.actor().personId());
-                jdbc.update("update purchase_request set status = 'PAID' where id = ?", id);
+                if (settled) {
+                    jdbc.update("update purchase_request set status = 'PAID' where id = ?", id);
+                }
             } catch (DataIntegrityViolationException e) {
                 throw new ApiException(HttpStatus.CONFLICT, "not_payable", "This request cannot be paid.");
             }
-            jdbc.update("insert into purchase_event (tenant_id, request_id, from_status, to_status, note, actor_person_id) values (?, ?, 'APPROVED', 'PAID', ?, ?)",
-                ctx.tenant().value(), id, "Ref " + req.reference().trim(), ctx.actor().personId());
-            audit.write(jdbc, ctx, "procurement.paid", "purchase_request", id.toString(), "SUCCESS", null, Map.of("amountPaise", req.amountPaise()));
+            jdbc.update("insert into purchase_event (tenant_id, request_id, from_status, to_status, note, actor_person_id) values (?, ?, 'APPROVED', ?, ?, ?)",
+                ctx.tenant().value(), id, settled ? "PAID" : "APPROVED", (settled ? "Final payment, ref " : "Part payment, ref ") + req.reference().trim(), ctx.actor().personId());
+            audit.write(jdbc, ctx, "procurement.paid", "purchase_request", id.toString(), "SUCCESS", null, Map.of("amountPaise", req.amountPaise(), "settled", settled));
             return view(jdbc, id);
+        });
+    }
+
+    // ---- goods received ---------------------------------------------------------------------------------------
+
+    @PostMapping("/purchase-requests/{id}/receipts")
+    @ResponseStatus(HttpStatus.CREATED)
+    public RequestView receive(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody ReceiptCreate req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Req r = load(jdbc, id);
+            authz.requireOrNotFound(jdbc, ctx, Permission.PROCUREMENT_REQUEST, Resource.ordinary("purchase_request", id, access.campusPath(jdbc, ctx, r.campusId()), null));
+            try {
+                UUID receipt = jdbc.queryForObject(
+                    "insert into goods_receipt (tenant_id, request_id, value_paise, received_on, note, received_by) values (?, ?, ?, ?, ?, ?) returning id",
+                    UUID.class, ctx.tenant().value(), id, req.valuePaise(), req.receivedOn(), req.note().trim(), ctx.actor().personId());
+                audit.write(jdbc, ctx, "procurement.goods_received", "purchase_request", id.toString(), "SUCCESS", null,
+                    Map.of("receiptId", receipt.toString(), "valuePaise", req.valuePaise()));
+            } catch (DataIntegrityViolationException e) {
+                String raw = String.valueOf(e.getMostSpecificCause().getMessage());
+                String first = raw.lines().findFirst().orElse("");
+                throw new ApiException(HttpStatus.CONFLICT, "receipt_rejected", first.startsWith("ERROR: ") && !first.contains("violates")
+                    ? Character.toUpperCase(first.charAt(7)) + first.substring(8) + "." : "These goods cannot be recorded against this request.");
+            }
+            return view(jdbc, id);
+        });
+    }
+
+    @GetMapping("/purchase-requests/{id}/receipts")
+    public List<ReceiptView> receipts(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Req r = load(jdbc, id);
+            Resource scope = Resource.ordinary("purchase_request", id, access.campusPath(jdbc, ctx, r.campusId()), null);
+            boolean all = authz.check(jdbc, ctx, Permission.PROCUREMENT_READ, scope).allowed();
+            if (!all) {
+                authz.requireOrNotFound(jdbc, ctx, Permission.PROCUREMENT_REQUEST, scope);
+                if (!ctx.actor().personId().equals(r.requestedBy())) {
+                    throw ApiException.notFound();
+                }
+            }
+            return jdbc.query("""
+                select g.id, g.value_paise, g.received_on, g.note, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, ''))
+                  from goods_receipt g left join person p on p.tenant_id = g.tenant_id and p.id = g.received_by
+                 where g.request_id = ? order by g.received_on, g.recorded_at
+                """, (rs, i) -> new ReceiptView(rs.getObject(1, UUID.class), rs.getLong(2), rs.getObject(3, LocalDate.class), rs.getString(4), rs.getString(5)), id);
         });
     }
 
@@ -350,18 +403,22 @@ public class ProcurementController {
             """, (rs, i) -> new EventView(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getObject(5, OffsetDateTime.class)), id);
         return jdbc.query("""
             select r.id, r.budget_id, b.category, v.name, r.title, r.description, r.amount_paise, r.status,
-                   trim(coalesce(q.given_name, '') || ' ' || coalesce(q.family_name, '')), r.requested_at, pay.amount_paise, pay.reference, r.workflow_request_id,
+                   trim(coalesce(q.given_name, '') || ' ' || coalesce(q.family_name, '')), r.requested_at, pay.total, pay.reference, r.workflow_request_id,
                    (select s.label from workflow_request w join workflow_step s on s.tenant_id = w.tenant_id and s.definition_id = w.definition_id and s.position = w.current_step
-                     where w.id = r.workflow_request_id and w.status = 'PENDING')
+                     where w.id = r.workflow_request_id and w.status = 'PENDING'),
+                   (select coalesce(sum(g.value_paise), 0) from goods_receipt g where g.tenant_id = r.tenant_id and g.request_id = r.id)
               from purchase_request r
               join budget b on b.tenant_id = r.tenant_id and b.id = r.budget_id
               left join vendor v on v.tenant_id = r.tenant_id and v.id = r.vendor_id
               left join person q on q.tenant_id = r.tenant_id and q.id = r.requested_by
-              left join vendor_payment pay on pay.tenant_id = r.tenant_id and pay.request_id = r.id
+              left join lateral (select sum(p.amount_paise) as total,
+                                        (array_agg(p.reference order by p.paid_on desc, p.id desc))[1] as reference
+                                   from vendor_payment p where p.tenant_id = r.tenant_id and p.request_id = r.id) pay on pay.total is not null
              where r.id = ?
             """, (rs, i) -> new RequestView(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4),
                 rs.getString(5), rs.getString(6), rs.getLong(7), rs.getString(8), rs.getString(9), rs.getObject(10, OffsetDateTime.class),
-                rs.getLong(7) > LARGE_PAISE, (Long) rs.getObject(11), rs.getString(12), rs.getObject(13, UUID.class), rs.getString(14), history), id).get(0);
+                rs.getLong(7) > LARGE_PAISE, (Long) rs.getObject(11), rs.getString(12), rs.getObject(13, UUID.class), rs.getString(14), history,
+                rs.getLong(15)), id).get(0);
     }
 
     private static String blank(String s) {

@@ -135,6 +135,51 @@ class ProcurementApiIT extends ApiITSupport {
     }
 
     @Test
+    void aRequestCanBePaidInPartsAndGoodsReceivedAreTracked() throws Exception {
+        staff("b01", "dev-chitra901", "campus_admin");
+        staff("b03", "dev-fin903", "finance_officer");
+        String budgets = "/api/v1/academic-years/" + YEAR + "/budgets";
+        String requests = "/api/v1/academic-years/" + YEAR + "/purchase-requests";
+        String budget = JsonPath.read(mvc.perform(json(put(budgets), "dev-fin903", "{\"category\":\"IT Partial\",\"amountPaise\":1000000}"))
+            .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(), "$.id");
+        String req = JsonPath.read(create(requests, "dev-ravi", "{\"budgetId\":\"" + budget + "\",\"title\":\"Library shelves\",\"amountPaise\":300000}"), "$.id");
+        String pay = "/api/v1/purchase-requests/" + req + "/payment";
+        String receipts = "/api/v1/purchase-requests/" + req + "/receipts";
+        String today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).toString();
+        String part = "{\"amountPaise\":100000,\"paidOn\":\"" + today + "\",\"reference\":\"ADV-IT-1\"}";
+        String goods = "{\"valuePaise\":120000,\"receivedOn\":\"" + today + "\",\"note\":\"Four shelves\"}";
+
+        // Nothing is received or paid before approval.
+        mvc.perform(json(post(receipts), "dev-ravi", goods)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("receipt_rejected"));
+        mvc.perform(json(post("/api/v1/purchase-requests/" + req + "/decision"), "dev-chitra901", "{\"decision\":\"APPROVE\"}")).andExpect(status().isOk());
+
+        // Part payments: the request stays approved, and the total can never pass the approved amount.
+        mvc.perform(json(post(pay), "dev-fin903", part)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("APPROVED")).andExpect(jsonPath("$.paidPaise").value(100000));
+        mvc.perform(json(post(pay), "dev-fin903", part.replace("100000", "200001"))).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("too_much"));
+        mvc.perform(json(post(pay), "dev-fin903", part.replace("100000", "200000").replace("ADV-IT-1", "FINAL-IT"))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("PAID")).andExpect(jsonPath("$.paidPaise").value(300000))
+            .andExpect(jsonPath("$.paymentReference").value("FINAL-IT"));
+        mvc.perform(json(post(pay), "dev-fin903", part)).andExpect(status().isConflict());
+
+        // Goods received: the requester records them, in parts, never worth more than the request, never for a future day.
+        mvc.perform(json(post(receipts), "dev-meera", goods)).andExpect(status().isNotFound());
+        mvc.perform(json(post(receipts), "dev-ravi", goods.replace(today, java.time.LocalDate.parse(today).plusDays(1).toString())))
+            .andExpect(status().isConflict()).andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("future")));
+        mvc.perform(json(post(receipts), "dev-ravi", goods)).andExpect(status().isCreated()).andExpect(jsonPath("$.receivedPaise").value(120000));
+        mvc.perform(json(post(receipts), "dev-ravi", goods.replace("120000", "180001"))).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("worth more")));
+        mvc.perform(json(post(receipts), "dev-ravi", goods.replace("120000", "180000").replace("Four shelves", "The rest"))).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.receivedPaise").value(300000));
+        mvc.perform(as(get(receipts), "dev-ravi")).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
+            .andExpect(jsonPath("$[0].note").value("Four shelves"));
+        mvc.perform(as(get(receipts), "dev-fin903")).andExpect(status().isOk());
+        mvc.perform(as(get(receipts), "dev-meera")).andExpect(status().isNotFound());
+        assertEquals(2, ownerCount("select count(*) from audit_event where action = 'procurement.goods_received' and resource_id = '" + req + "'"));
+    }
+
+    @Test
     void financeRenamesAndRetiresAVendorAndNobodyElseMay() throws Exception {
         staff("b03", "dev-fin903", "finance_officer");
         String vendors = "/api/v1/campuses/" + CAMPUS + "/vendors";

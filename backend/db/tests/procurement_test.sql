@@ -52,7 +52,7 @@ do $$ begin
   raise notice 'P3 pass: budget matches campus and year';
 end $$;
 
--- P4: payments need an approved request, cannot exceed it, happen once, and are permanent.
+-- P4: payments need an approved request, cannot exceed it, together never exceed it, and are permanent.
 do $$ declare ok uuid; sub uuid; begin
   select id into ok from purchase_request where title = 'Microscopes';
   insert into purchase_request (tenant_id, campus_id, academic_year_id, budget_id, title, amount_paise, requested_by) values
@@ -70,8 +70,8 @@ do $$ declare ok uuid; sub uuid; begin
     ('10000000-0000-4000-8000-000000000001', ok, 60000, current_date, 'NEFT-3', '13000000-0000-4000-8000-000000000001');
   begin insert into vendor_payment (tenant_id, request_id, amount_paise, paid_on, reference, paid_by) values
     ('10000000-0000-4000-8000-000000000001', ok, 1, current_date, 'NEFT-4', '13000000-0000-4000-8000-000000000001');
-    raise exception 'P4 failed: paid twice';
-  exception when unique_violation then null; end;
+    raise exception 'P4 failed: paid beyond the amount';
+  exception when check_violation then null; end;
   begin update vendor_payment set amount_paise = 1 where request_id = ok; raise exception 'P4 failed: payment edited';
   exception when insufficient_privilege or check_violation then null; end;
   insert into purchase_event (tenant_id, request_id, to_status, actor_person_id) values

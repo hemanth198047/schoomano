@@ -456,9 +456,15 @@ function RequestRow({ me, r, onChanged }: { me: Me; r: PurchaseRequest; onChange
   const session = useApiSession();
   const [note, setNote] = useState('');
   const [reference, setReference] = useState('');
+  const left = r.amountPaise - (r.paidPaise ?? 0);
+  const [payRupees, setPayRupees] = useState('');
+  const [goodsRupees, setGoodsRupees] = useState('');
+  const [goodsNote, setGoodsNote] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const mine = r.requestedBy === me.displayName;
+  const payPaise = payRupees.trim() === '' ? left : rupeesToPaise(payRupees);
+  const goodsPaise = rupeesToPaise(goodsRupees);
 
   async function call(path: string, body: unknown) {
     setBusy(true);
@@ -467,6 +473,9 @@ function RequestRow({ me, r, onChanged }: { me: Me; r: PurchaseRequest; onChange
       await apiRequest(session, `/api/v1/purchase-requests/${r.id}/${path}`, { method: 'POST', body });
       setNote('');
       setReference('');
+      setPayRupees('');
+      setGoodsRupees('');
+      setGoodsNote('');
       onChanged();
     } catch (e) {
       setError(message(e));
@@ -489,8 +498,11 @@ function RequestRow({ me, r, onChanged }: { me: Me; r: PurchaseRequest; onChange
       </p>
       {r.paymentReference && (
         <p className="muted">
-          Paid {formatPaise(r.paidPaise ?? 0)}, ref {r.paymentReference}
+          Paid {formatPaise(r.paidPaise ?? 0)} of {formatPaise(r.amountPaise)}, last ref {r.paymentReference}
         </p>
+      )}
+      {(r.status === 'APPROVED' || r.status === 'PAID') && (
+        <p className="muted">{`Goods received: ${formatPaise(r.receivedPaise ?? 0)} of ${formatPaise(r.amountPaise)}`}</p>
       )}
       {error && (
         <p className="notice" role="alert">
@@ -537,13 +549,26 @@ function RequestRow({ me, r, onChanged }: { me: Me; r: PurchaseRequest; onChange
           <Field label={`Payment reference for ${r.title}`} hint="Bank or cheque reference">
             {(p) => <input {...p} value={reference} onChange={(e) => setReference(e.target.value)} />}
           </Field>
+          <Field
+            label={`Amount for ${r.title}`}
+            hint={`In rupees. Leave empty to pay what is left (${formatPaise(left)}); a smaller amount is a part payment.`}
+          >
+            {(p) => (
+              <input
+                {...p}
+                inputMode="decimal"
+                value={payRupees}
+                onChange={(e) => setPayRupees(e.target.value)}
+              />
+            )}
+          </Field>
           <p className="form__actions">
             <Button
               busy={busy}
-              disabled={reference.trim().length < 2}
+              disabled={reference.trim().length < 2 || payPaise === null || payPaise < 1}
               onClick={() =>
                 void call('payment', {
-                  amountPaise: r.amountPaise,
+                  amountPaise: payPaise,
                   paidOn: new Date().toISOString().slice(0, 10),
                   reference,
                 })
@@ -554,6 +579,40 @@ function RequestRow({ me, r, onChanged }: { me: Me; r: PurchaseRequest; onChange
           </p>
         </div>
       )}
+      {(r.status === 'APPROVED' || r.status === 'PAID') &&
+        (mine || canPay(me)) &&
+        (r.receivedPaise ?? 0) < r.amountPaise && (
+          <div>
+            <Field label={`Value of goods received for ${r.title}`} hint="In rupees">
+              {(p) => (
+                <input
+                  {...p}
+                  inputMode="decimal"
+                  value={goodsRupees}
+                  onChange={(e) => setGoodsRupees(e.target.value)}
+                />
+              )}
+            </Field>
+            <Field label={`What arrived for ${r.title}`}>
+              {(p) => <input {...p} value={goodsNote} onChange={(e) => setGoodsNote(e.target.value)} />}
+            </Field>
+            <p className="form__actions">
+              <Button
+                busy={busy}
+                disabled={goodsPaise === null || goodsPaise < 1 || goodsNote.trim().length < 3}
+                onClick={() =>
+                  void call('receipts', {
+                    valuePaise: goodsPaise,
+                    receivedOn: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
+                    note: goodsNote.trim(),
+                  })
+                }
+              >
+                {`Record goods received for ${r.title}`}
+              </Button>
+            </p>
+          </div>
+        )}
     </li>
   );
 }
