@@ -1078,6 +1078,8 @@ export interface Activity {
   status: 'OPEN' | 'CLOSED';
   members: number;
   sessions: number;
+  /** Fee per member in paise; 0 means free. */
+  feePaise?: number;
 }
 
 export interface ActivityAchievement {

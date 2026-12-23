@@ -17,6 +17,7 @@ import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { Achievements, EditActivity } from './ActivityExtras';
 import { ActivityWaitlist } from './ActivityWaitlist';
+import { ActivityFee } from './ActivityFee';
 import { ActivityFixtures } from './ActivityFixtures';
 import { Houses } from './Houses';
 
@@ -303,6 +304,14 @@ function Detail({
           }}
         />
       )}
+      <ActivityFee
+        activityId={activity.id}
+        feePaise={activity.feePaise ?? 0}
+        canSet={manage}
+        canBill={has(me, 'finance_officer', 'group_admin')}
+        today={day}
+        onChanged={onChanged}
+      />
       <ActivityFixtures activityId={activity.id} manage={manage} />
       <h3>Sessions</h3>
       {sessions.status === 'ready' && sessions.data.length === 0 && <p className="muted">No sessions yet.</p>}

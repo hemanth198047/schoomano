@@ -59,7 +59,8 @@ public class ActivityController {
     public record ActivityCreate(@NotBlank @Size(min = 2, max = 80) String name, @NotNull @Pattern(regexp = "CLUB|SPORT|ARTS|OTHER") String kind,
                                  @Min(1) @Max(500) Integer capacity, @Size(min = 2, max = 80) String leadName) { }
 
-    public record ActivityView(UUID id, String name, String kind, Integer capacity, String leadName, String status, int members, int sessions) { }
+    public record ActivityView(UUID id, String name, String kind, Integer capacity, String leadName, String status, int members, int sessions,
+                               long feePaise) { }
 
     public record MemberCreate(@NotNull UUID studentId) { }
 
@@ -80,7 +81,12 @@ public class ActivityController {
     public record AttendanceView(UUID studentId, String name, boolean present) { }
 
     /** Leave a field out to keep it. An empty lead name clears it. The seat limit can be raised, or lowered down to the current members. */
-    public record ActivityChange(@Min(1) @Max(500) Integer capacity, @Size(max = 80) String leadName) { }
+    public record ActivityChange(@Min(1) @Max(500) Integer capacity, @Size(max = 80) String leadName,
+                                 @Min(0) @Max(10000000) Long feePaise) { }
+
+    public record InvoiceActivity(@NotNull LocalDate dueOn) { }
+
+    public record InvoiceActivityResult(int invoiced, int alreadyInvoiced, long totalPaise) { }
 
     public record AchievementCreate(@NotNull UUID studentId, @NotBlank @Size(min = 3, max = 120) String title,
                                     @NotNull @Pattern(regexp = "SCHOOL|DISTRICT|STATE|NATIONAL|INTERNATIONAL") String level,
@@ -133,12 +139,15 @@ public class ActivityController {
             int n;
             try {
                 n = jdbc.update("""
-                    update activity set capacity = coalesce(?, capacity),
+                    update activity set capacity = coalesce(?, capacity), fee_paise = coalesce(?, fee_paise),
                            lead_name = case when ?::text is null then lead_name else nullif(btrim(?::text), '') end
                      where id = ? and status = 'OPEN'
-                    """, req.capacity(), req.leadName(), req.leadName(), id);
+                    """, req.capacity(), req.feePaise(), req.leadName(), req.leadName(), id);
             } catch (DataIntegrityViolationException e) {
-                throw new ApiException(HttpStatus.CONFLICT, "below_members", "The limit cannot be lower than the number of members.");
+                String why = String.valueOf(e.getMostSpecificCause().getMessage());
+                throw new ApiException(HttpStatus.CONFLICT, why.contains("invoiced") ? "fee_fixed" : "below_members",
+                    why.contains("invoiced") ? "Members have been invoiced, so the fee can no longer change."
+                        : "The limit cannot be lower than the number of members.");
             }
             if (n == 0) {
                 throw new ApiException(HttpStatus.CONFLICT, "activity_closed", "A closed activity cannot be changed.");
@@ -146,6 +155,49 @@ public class ActivityController {
             audit.write(jdbc, ctx, "activity.changed", "activity", id.toString(), "SUCCESS", null,
                 Map.of("capacityChanged", req.capacity() != null, "leadChanged", req.leadName() != null));
             return one(jdbc, id);
+        });
+    }
+
+    /**
+     * Invoices the activity fee to every active member, one invoice each. A second request skips members already invoiced.
+     * Billing is a fee action, so it needs FEE_MANAGE at the campus.
+     */
+    @PostMapping("/activities/{id}/invoices")
+    public InvoiceActivityResult invoiceFee(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody InvoiceActivity req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID campusId = activityCampus(jdbc, id);
+            authz.requireOrNotFound(jdbc, ctx, Permission.FEE_MANAGE, Resource.ordinary("invoice", null, access.campusPath(jdbc, ctx, campusId), null));
+            record Row(String name, long fee, String status, UUID yearId) { }
+            Row a = jdbc.queryForObject("select name, fee_paise, status, academic_year_id from activity where id = ?",
+                (rs, i) -> new Row(rs.getString(1), rs.getLong(2), rs.getString(3), rs.getObject(4, UUID.class)), id);
+            if (a.fee() <= 0) {
+                throw ApiException.badRequest("no_fee", "This activity has no fee.");
+            }
+            String batchKey = "activity-" + id;
+            List<UUID> students = jdbc.queryForList("select student_person_id from activity_member where activity_id = ? and status = 'ACTIVE' order by student_person_id",
+                UUID.class, id);
+            int invoiced = 0;
+            int already = 0;
+            try {
+                for (UUID student : students) {
+                    if (jdbc.queryForObject("select count(*) from invoice where batch_key = ? and student_person_id = ?", Integer.class, batchKey, student) > 0) {
+                        already++;
+                        continue;
+                    }
+                    String number = jdbc.queryForObject("select fee_next_invoice_number(?)", String.class, a.yearId());
+                    UUID invoice = jdbc.queryForObject("""
+                        insert into invoice (tenant_id, campus_id, academic_year_id, student_person_id, number, due_on, total_paise, batch_key, issued_by)
+                        values (?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
+                        """, UUID.class, ctx.tenant().value(), campusId, a.yearId(), student, number, req.dueOn(), a.fee(), batchKey, ctx.actor().personId());
+                    jdbc.update("insert into invoice_line (tenant_id, invoice_id, fee_head_id, description, amount_paise) values (?, ?, null, ?, ?)",
+                        ctx.tenant().value(), invoice, "Activity: " + a.name(), a.fee());
+                    invoiced++;
+                }
+            } catch (DataIntegrityViolationException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "invoicing_failed", "The fee could not be invoiced. Try again, and check the member list.");
+            }
+            audit.write(jdbc, ctx, "activity.fee_invoiced", "activity", id.toString(), "SUCCESS", null, Map.of("invoiced", invoiced, "alreadyInvoiced", already));
+            return new InvoiceActivityResult(invoiced, already, (long) invoiced * a.fee());
         });
     }
 
@@ -486,12 +538,12 @@ public class ActivityController {
     private static final String VIEW_SQL = """
         select a.id, a.name, a.kind, a.capacity, a.lead_name, a.status,
                (select count(*) from activity_member m where m.activity_id = a.id and m.status = 'ACTIVE'),
-               (select count(*) from activity_session s where s.activity_id = a.id)
+               (select count(*) from activity_session s where s.activity_id = a.id), a.fee_paise
           from activity a
         """;
 
     private static final org.springframework.jdbc.core.RowMapper<ActivityView> VIEW = (rs, i) -> new ActivityView(rs.getObject(1, UUID.class),
-        rs.getString(2), rs.getString(3), (Integer) rs.getObject(4), rs.getString(5), rs.getString(6), rs.getInt(7), rs.getInt(8));
+        rs.getString(2), rs.getString(3), (Integer) rs.getObject(4), rs.getString(5), rs.getString(6), rs.getInt(7), rs.getInt(8), rs.getLong(9));
 
     private ActivityView one(JdbcTemplate jdbc, UUID id) {
         return jdbc.query(VIEW_SQL + " where a.id = ?", VIEW, id).stream().findFirst().orElseThrow(ApiException::notFound);

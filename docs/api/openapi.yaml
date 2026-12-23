@@ -4866,6 +4866,17 @@ paths:
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: false, schema: { type: string, format: date } }
       responses: { '200': { description: Lessons needing cover }, '400': { description: Range too long } }
+  /api/v1/activities/{id}/invoices:
+    post:
+      tags: [Activities]
+      summary: Invoice the activity fee to each active member, once (FEE_MANAGE). A second request skips members already invoiced; 400 no_fee when the activity is free
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [dueOn], properties: { dueOn: { type: string, format: date } } }
+      responses: { '200': { description: "invoiced, alreadyInvoiced, totalPaise" } }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
