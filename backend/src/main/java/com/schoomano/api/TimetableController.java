@@ -110,6 +110,10 @@ public class TimetableController {
 
     public record TeacherView(UUID id, String name) { }
 
+    /** A lesson whose teacher is on approved leave that day and has no substitute yet. */
+    public record CoverNeeded(UUID leaveRequestId, UUID teacherId, String teacherName, LocalDate onDate, UUID entryId, String sectionLabel,
+                              int periodOrdinal, String periodLabel, String subjectName, String halfDay) { }
+
     public record MyLesson(LocalDate date, int periodOrdinal, String periodLabel, LocalTime startsAt, LocalTime endsAt,
                            String sectionLabel, String subjectName, String roomName, String coverFor) { }
 
@@ -411,6 +415,51 @@ public class TimetableController {
             requireRead(jdbc, ctx, "timetable", access.campusPath(jdbc, ctx, year.campusId()));
             return jdbc.query(SUBSTITUTION_SQL + " where e.academic_year_id = ? and x.on_date between ? and ? order by x.on_date, p.ordinal",
                 TimetableController::substitution, yearId, from, to == null ? from : to);
+        });
+    }
+
+    /**
+     * Lessons that need a substitute because their teacher has approved leave (B148). Weekends outside the timetable, campus holidays,
+     * lessons that already have a substitute, and the half of the day a teacher is in school are left out.
+     */
+    @GetMapping("/academic-years/{yearId}/substitutions/needed")
+    public List<CoverNeeded> needed(RequestContext ctx, @PathVariable UUID yearId, @RequestParam LocalDate from,
+                                    @RequestParam(required = false) LocalDate to) {
+        LocalDate end = to == null ? from : to;
+        if (end.isBefore(from) || java.time.temporal.ChronoUnit.DAYS.between(from, end) > 31) {
+            throw ApiException.badRequest("invalid_range", "Choose a range of at most 31 days.");
+        }
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            AcademicAccess.Year year = access.loadYear(jdbc, ctx, yearId);
+            requireManage(jdbc, ctx, "timetable", access.campusPath(jdbc, ctx, year.campusId()));
+            return jdbc.query("""
+                with lp as (
+                  select id, row_number() over (order by ordinal) as rn, count(*) over () as n
+                    from period where campus_id = ? and not is_break
+                )
+                select lr.id, lr.person_id, trim(t.given_name || ' ' || coalesce(t.family_name, '')), d.day::date, e.id,
+                       g.name || ' ' || s.code, p.ordinal, p.label, sub.name, lr.half_day
+                  from leave_request lr
+                  join person t on t.id = lr.person_id
+                  cross join lateral generate_series(?::date, ?::date, interval '1 day') as d(day)
+                  join timetable_entry e on e.academic_year_id = lr.academic_year_id and e.teacher_person_id = lr.person_id
+                                        and e.day_of_week = extract(isodow from d.day)::int
+                  join class_section s on s.id = e.class_section_id
+                  join grade_level g on g.id = s.grade_level_id
+                  join period p on p.id = e.period_id
+                  join subject sub on sub.id = e.subject_id
+                  join lp on lp.id = e.period_id
+                 where lr.academic_year_id = ? and lr.status = 'APPROVED' and d.day::date between lr.from_date and lr.to_date
+                   and (lr.half_day is null
+                        or (lr.half_day = 'FIRST' and lp.rn <= (lp.n + 1) / 2)
+                        or (lr.half_day = 'SECOND' and lp.rn > (lp.n + 1) / 2))
+                   and not exists (select 1 from substitution x where x.timetable_entry_id = e.id and x.on_date = d.day::date)
+                   and not exists (select 1 from calendar_event c where c.academic_year_id = lr.academic_year_id and c.kind = 'HOLIDAY'
+                                    and c.programme_id is null and d.day::date between c.starts_on and c.ends_on)
+                 order by d.day, p.ordinal, 6
+                """, (rs, i) -> new CoverNeeded(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3),
+                    rs.getObject(4, LocalDate.class), rs.getObject(5, UUID.class), rs.getString(6), rs.getInt(7), rs.getString(8),
+                    rs.getString(9), rs.getString(10)), year.campusId(), from, end, yearId);
         });
     }
 

@@ -33,6 +33,11 @@ class TimetableApiIT extends ApiITSupport {
         return b.header("Authorization", dev(who));
     }
 
+    /** Leave rows are permanent and final; the test bends them as the table owner with the guard off, then switches it back on. */
+    private static void leaveUpdate(String sql) throws Exception {
+        ownerUpdate("alter table leave_request disable trigger leave_request_check; " + sql + "; alter table leave_request enable trigger leave_request_check");
+    }
+
     private String lesson(String section, int day, String period, String subject, String teacher, int expected) throws Exception {
         var res = mvc.perform(json(post("/api/v1/academic-years/" + NORTH_YEAR + "/timetable/entries"), "dev-asha", """
                 {"sectionId":"%s","day":%d,"periodId":"%s","subjectId":"%s","teacherId":"%s"}"""
@@ -170,6 +175,40 @@ class TimetableApiIT extends ApiITSupport {
                 {"entryId":"%s","onDate":"%s","substituteId":"%s","reason":"Ravi on training"}"""
             .formatted(ravisSecond, MONDAY, SUNITA))).andExpect(status().isCreated())
             .andExpect(jsonPath("$.substituteName").isNotEmpty()).andReturn().getResponse().getContentAsString(), "$.id");
+        // Lessons needing cover (B148): Ravi's approved leave on Monday leaves his first lesson without a substitute.
+        String needed = "/api/v1/academic-years/" + NORTH_YEAR + "/substitutions/needed?from=" + MONDAY + "&to=2027-01-12";
+        ownerUpdate("""
+            insert into staff_profile (tenant_id, person_id, campus_id, employee_no, designation, employment_type, joined_on)
+              select tenant_id, '%1$s', '%2$s', 'E-IT-COVER', 'Teacher', 'FULL_TIME', '2020-04-01' from campus where id = '%2$s'
+              on conflict do nothing;
+            insert into leave_request (id, tenant_id, person_id, campus_id, academic_year_id, leave_type, from_date, to_date, days, status, decided_by, decided_at)
+              select '1b000000-0000-4000-8000-0000000b1148', tenant_id, '%1$s', '%2$s', '%3$s', 'CASUAL', '2027-01-11', '2027-01-12', 2, 'APPROVED', '%1$s', now()
+                from campus where id = '%2$s';
+            """.formatted(RAVI, NORTH, NORTH_YEAR));
+        try {
+            mvc.perform(as(get(needed), "dev-ravi")).andExpect(status().isForbidden());
+            mvc.perform(as(get(needed + "9"), "dev-asha")).andExpect(status().isBadRequest());
+            mvc.perform(as(get(needed), "dev-asha")).andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].teacherId").value(RAVI)).andExpect(jsonPath("$[0].periodOrdinal").value(1))
+                .andExpect(jsonPath("$[0].onDate").value(MONDAY)).andExpect(jsonPath("$[0].leaveRequestId").value("1b000000-0000-4000-8000-0000000b1148"));
+            // A half day in the second half leaves the early lessons alone; the first half needs cover again.
+            leaveUpdate("update leave_request set to_date = '2027-01-11', days = 0.5, half_day = 'SECOND' where id = '1b000000-0000-4000-8000-0000000b1148'");
+            mvc.perform(as(get(needed), "dev-asha")).andExpect(jsonPath("$", hasSize(0)));
+            leaveUpdate("update leave_request set half_day = 'FIRST' where id = '1b000000-0000-4000-8000-0000000b1148'");
+            mvc.perform(as(get(needed), "dev-asha")).andExpect(jsonPath("$", hasSize(1)));
+            // Leave that is not approved asks for nothing.
+            leaveUpdate("update leave_request set half_day = null, days = 1, status = 'CANCELLED' where id = '1b000000-0000-4000-8000-0000000b1148'");
+            mvc.perform(as(get(needed), "dev-asha")).andExpect(jsonPath("$", hasSize(0)));
+        } finally {
+            ownerUpdate("""
+                alter table leave_request disable trigger leave_request_check;
+                alter table staff_profile disable trigger staff_profile_check;
+                delete from leave_request where id = '1b000000-0000-4000-8000-0000000b1148';
+                delete from staff_profile where employee_no = 'E-IT-COVER';
+                alter table leave_request enable trigger leave_request_check;
+                alter table staff_profile enable trigger staff_profile_check;
+                """);
+        }
         // The teachers' own days.
         mvc.perform(as(get("/api/v1/timetable/me?date=" + MONDAY), "dev-sunita"))
             .andExpect(status().isOk())

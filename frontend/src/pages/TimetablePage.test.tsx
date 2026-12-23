@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Campus, Me } from '../api/types';
@@ -217,5 +217,64 @@ describe('TimetablePage', () => {
     expect(await screen.findByText('Period 1 is no longer held on Saturdays.')).toBeInTheDocument();
     const put = calls.find((c) => c.init.method === 'PUT' && c.url.includes('/periods'));
     expect(JSON.parse(String(put?.init.body)).periods[0]).toMatchObject({ ordinal: 1, onSaturday: false });
+  });
+
+  it('lists lessons whose teacher is on approved leave and prefills the cover form', async () => {
+    stubFetch((url) => {
+      if (url.includes('/timetable/me')) return { body: [] };
+      if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/periods')) return { body: periods };
+      if (url.includes('/teachers')) return { body: [] };
+      if (url.includes('/substitutions/needed'))
+        return {
+          body: [
+            {
+              leaveRequestId: 'l1',
+              teacherId: 't9',
+              teacherName: 'Ravi',
+              onDate: '2027-01-11',
+              entryId: 'e1',
+              sectionLabel: 'Grade 8 A',
+              periodOrdinal: 1,
+              periodLabel: 'Period 1',
+              subjectName: 'Mathematics',
+              halfDay: 'FIRST',
+            },
+          ],
+        };
+      if (url.includes('/timetable/status'))
+        return { body: { status: 'DRAFT', version: 0, publishedAt: null, clashes: [] } };
+      if (url.includes('/timetable'))
+        return {
+          body: [
+            {
+              id: 'e1',
+              sectionId: 's8a',
+              sectionLabel: 'Grade 8 A',
+              day: 1,
+              periodId: 'p1',
+              periodOrdinal: 1,
+              periodLabel: 'Period 1',
+              subjectId: 'm',
+              subjectName: 'Mathematics',
+              teacherId: 't9',
+              teacherName: 'Ravi',
+              roomId: null,
+              roomName: null,
+            },
+          ],
+        };
+      if (url.includes('/substitutions')) return { body: [] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    renderWithApp(<TimetablePage me={admin} campuses={campuses} selectedCampusId="n" />);
+    expect(await screen.findByText(/first half-day leave/)).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Arrange cover for Ravi, Period 1 on 2027-01-11' }),
+    );
+    expect(screen.getByLabelText(/Reason/)).toHaveValue('Teacher on approved leave');
+    expect(
+      within(screen.getByRole('form', { name: 'Arrange a substitute' })).getByLabelText(/Date/),
+    ).toHaveValue('2027-01-11');
   });
 });

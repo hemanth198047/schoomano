@@ -4856,6 +4856,15 @@ paths:
           application/json:
             schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 5, maxLength: 300 } } }
       responses: { '200': { description: Declined }, '409': { description: Already reviewed } }
+  /api/v1/academic-years/{yearId}/substitutions/needed:
+    get:
+      tags: [Timetable]
+      summary: Lessons whose teacher is on approved leave and that have no substitute yet, for a range of at most 32 days (TIMETABLE_MANAGE)
+      parameters:
+        - { name: yearId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: false, schema: { type: string, format: date } }
+      responses: { '200': { description: Lessons needing cover }, '400': { description: Range too long } }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

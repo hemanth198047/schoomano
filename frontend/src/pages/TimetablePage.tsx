@@ -14,6 +14,7 @@ import type {
 import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
+import { formatDay } from '../lib/format';
 import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
@@ -436,6 +437,19 @@ function Planner({ campuses, selectedCampusId }: { campuses: Campus[]; selectedC
   );
 }
 
+interface CoverNeeded {
+  leaveRequestId: string;
+  teacherId: string;
+  teacherName: string;
+  onDate: string;
+  entryId: string;
+  sectionLabel: string;
+  periodOrdinal: number;
+  periodLabel: string;
+  subjectName: string;
+  halfDay: 'FIRST' | 'SECOND' | null;
+}
+
 function SubstitutionsPanel({ yearId, teachers }: { yearId: string; teachers: TeacherOption[] }) {
   const session = useApiSession();
   const [date, setDate] = useState(today());
@@ -456,6 +470,11 @@ function SubstitutionsPanel({ yearId, teachers }: { yearId: string; teachers: Te
       : null,
   );
   const choices = free.status === 'ready' ? free.data : teachers;
+  const rangeEnd = new Date(`${date}T00:00:00`);
+  rangeEnd.setDate(rangeEnd.getDate() + 13);
+  const [needed, reloadNeeded] = useApiResource<CoverNeeded[]>(
+    `/api/v1/academic-years/${yearId}/substitutions/needed?from=${date}&to=${rangeEnd.toLocaleDateString('en-CA')}`,
+  );
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -470,6 +489,7 @@ function SubstitutionsPanel({ yearId, teachers }: { yearId: string; teachers: Te
       setReason('');
       reload();
       reloadDay();
+      reloadNeeded();
     } catch (err) {
       setMessage(err instanceof ApiError ? err.detail : 'Something went wrong.');
     } finally {
@@ -480,6 +500,31 @@ function SubstitutionsPanel({ yearId, teachers }: { yearId: string; teachers: Te
   return (
     <section aria-labelledby="sub-h">
       <h2 id="sub-h">Substitutions</h2>
+      {needed.status === 'ready' && needed.data.length > 0 && (
+        <>
+          <h3>Lessons needing cover (teacher on approved leave)</h3>
+          <ul className="plain-list">
+            {needed.data.map((n) => (
+              <li key={`${n.entryId}-${n.onDate}`}>
+                {formatDay(n.onDate)}, {n.periodLabel}, {n.sectionLabel}, {n.subjectName}: {n.teacherName}
+                {n.halfDay ? ` (${n.halfDay === 'FIRST' ? 'first' : 'second'} half-day leave)` : ''}{' '}
+                <Button
+                  variant="quiet"
+                  aria-label={`Arrange cover for ${n.teacherName}, ${n.periodLabel} on ${n.onDate}`}
+                  onClick={() => {
+                    setDate(n.onDate);
+                    setEntryId(n.entryId);
+                    setSubstituteId('');
+                    setReason('Teacher on approved leave');
+                  }}
+                >
+                  Arrange cover
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       <form className="form" onSubmit={submit} aria-label="Arrange a substitute">
         <div className="form form--inline">
           <Field label="Date" required>
