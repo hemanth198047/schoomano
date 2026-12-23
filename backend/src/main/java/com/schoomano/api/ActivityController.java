@@ -145,7 +145,7 @@ public class ActivityController {
                        (select count(*) from activity_member m where m.activity_id = a.id and m.status = 'ACTIVE'),
                        (select count(*) from activity_waitlist w where w.activity_id = a.id and w.status = 'WAITING'),
                        (select count(*) from activity_session s where s.activity_id = a.id),
-                       (select case when count(*) = 0 then null else round(100.0 * count(*) filter (where t.present) / count(*)) end
+                       (select case when count(*) = 0 then null else round(100.0 * count(*) filter (where t.present) / count(*))::int end
                           from activity_attendance t join activity_session s on s.tenant_id = t.tenant_id and s.id = t.session_id
                          where s.activity_id = a.id),
                        (select count(*) from activity_achievement x where x.activity_id = a.id and x.voided_at is null),
