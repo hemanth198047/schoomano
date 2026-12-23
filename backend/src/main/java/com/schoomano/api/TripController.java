@@ -344,12 +344,7 @@ public class TripController {
                     if (m.contains("trip full")) {
                         throw new ApiException(HttpStatus.CONFLICT, "trip_full", "This trip has no seats left.");
                     }
-                    if (m.contains("declaration") || m.contains("sign with") || m.contains("phone number")) {
-                    throw ApiException.badRequest("declaration_needed", m.contains("only a consent")
-                        ? "A declaration goes only with a consent for a trip that asks for one."
-                        : "This trip needs your full name as a signature, a medical declaration (write none if there is nothing) and a phone number for the day.");
-                }
-                if (m.contains("not open")) {
+                    if (m.contains("not open")) {
                         throw new ApiException(HttpStatus.CONFLICT, "trip_closed", "This trip is no longer open.");
                     }
                     throw ApiException.badRequest("invalid_student", "Only students enrolled this academic year can be invited.");
@@ -467,6 +462,11 @@ public class TripController {
                 String m = String.valueOf(e.getMostSpecificCause().getMessage());
                 if (m.contains("deadline")) {
                     throw new ApiException(HttpStatus.CONFLICT, "deadline_passed", "The consent deadline for this trip has passed. Please contact the school.");
+                }
+                if (m.contains("declaration") || m.contains("sign with") || m.contains("phone number")) {
+                    throw ApiException.badRequest("declaration_needed", m.contains("only a consent")
+                        ? "A declaration goes only with a consent for a trip that asks for one."
+                        : "This trip needs your full name as a signature, a medical declaration (write none if there is nothing) and a phone number for the day.");
                 }
                 if (m.contains("not open")) {
                     throw new ApiException(HttpStatus.CONFLICT, "trip_closed", "This trip is no longer open.");

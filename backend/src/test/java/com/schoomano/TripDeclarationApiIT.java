@@ -38,8 +38,8 @@ class TripDeclarationApiIT extends ApiITSupport {
     void aTripThatAsksNeedsASignedConsentAndTheStaffSeeItOnTheDay() throws Exception {
         staff("6c1", "dev-td-6c1", "campus_admin");
         java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
-        String body = "{\"name\":\"IT Declared trip\",\"destination\":\"Hill camp\",\"tripDate\":\"" + today.plusDays(10) + "\",\"costPaise\":0,\"consentDeadline\":\""
-            + today.plusDays(5) + "\",\"requiresDeclaration\":true}";
+        String body = "{\"name\":\"ZZZ Declared trip\",\"destination\":\"Hill camp\",\"tripDate\":\"" + today + "\",\"costPaise\":0,\"consentDeadline\":\""
+            + today + "\",\"requiresDeclaration\":true}";
         String trip = JsonPath.read(mvc.perform(json(post("/api/v1/academic-years/" + YEAR + "/trips"), "dev-td-6c1", body)).andExpect(status().isCreated())
             .andReturn().getResponse().getContentAsString(), "$.id");
         String base = "/api/v1/trips/" + trip;

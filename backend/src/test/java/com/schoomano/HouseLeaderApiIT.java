@@ -68,7 +68,8 @@ class HouseLeaderApiIT extends ApiITSupport {
 
         // The same child as vice-captain replaces the captain post, never both.
         mvc.perform(json(put("/api/v1/houses/" + red + "/leaders"), "dev-hl-6b1", "{\"role\":\"VICE_CAPTAIN\",\"studentId\":\"" + ANAYA + "\"}")).andExpect(status().isOk())
-            .andExpect(jsonPath("$[?(@.houseId=='" + red + "')].length()").value(1)).andExpect(jsonPath("$[?(@.houseId=='" + red + "')].role").value(org.hamcrest.Matchers.hasItem("VICE_CAPTAIN")));
+            .andExpect(jsonPath("$[?(@.houseId=='" + red + "')].role", org.hamcrest.Matchers.hasSize(1)))
+            .andExpect(jsonPath("$[?(@.houseId=='" + red + "')].role").value(org.hamcrest.Matchers.hasItem("VICE_CAPTAIN")));
 
         // Moving to another house ends the post.
         mvc.perform(json(put("/api/v1/houses/" + blue + "/members"), "dev-hl-6b1", "{\"studentId\":\"" + ANAYA + "\"}")).andExpect(status().isOk());
