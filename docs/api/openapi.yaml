@@ -5119,6 +5119,29 @@ paths:
   /api/v1/admissions/{id}/fee/waive:
     post:
       summary: Waive the fee with a reason, once
+  /api/v1/admissions/{id}/priority:
+    put:
+      summary: Set sibling or staff-ward priority (a reason of 5 to 300 characters is required unless NORMAL)
+      responses:
+        '200': { description: Saved }
+        '400': { description: note_needed }
+        '409': { description: application_closed }
+  /api/v1/admissions/{id}/waitlist:
+    post:
+      summary: Put an APPLIED application on the waitlist
+      responses:
+        '200': { description: Waitlisted }
+        '409': { description: not_applied }
+  /api/v1/admissions/{id}/waitlist/leave:
+    post:
+      summary: Take an application off the waitlist
+      responses:
+        '200': { description: Removed }
+  /api/v1/academic-years/{yearId}/admissions/waitlist:
+    get:
+      summary: Ordered waitlist (sibling, then staff ward, then the rest by time), optionally per grade
+      responses:
+        '200': { description: Entries with position }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

@@ -646,6 +646,9 @@ export interface AdmissionItem {
   status: AdmissionStatus;
   studentId: string | null;
   createdAt: string;
+  priority?: 'NORMAL' | 'SIBLING' | 'STAFF_WARD';
+  priorityNote?: string | null;
+  waitlistedAt?: string | null;
 }
 
 export interface AdmissionSeats {

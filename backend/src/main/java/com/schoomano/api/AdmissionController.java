@@ -78,7 +78,7 @@ public class AdmissionController {
     public record Application(UUID id, UUID yearId, UUID gradeLevelId, String gradeName, String programmeCode,
                               String childName, LocalDate dateOfBirth, String guardianName, String guardianMobile,
                               String guardianEmail, String source, String notes, String status, UUID studentId,
-                              OffsetDateTime createdAt) { }
+                              OffsetDateTime createdAt, String priority, String priorityNote, OffsetDateTime waitlistedAt) { }
 
     public record Seats(UUID gradeLevelId, String gradeName, String programmeCode, Integer capacity, int enrolled, int held) { }
 
@@ -404,6 +404,92 @@ public class AdmissionController {
         });
     }
 
+    // ---- waitlist and priority ---------------------------------------------------------------------------------
+
+    public record PriorityRequest(@NotNull @Pattern(regexp = "^(NORMAL|SIBLING|STAFF_WARD)$") String priority, @Size(max = 300) String note) { }
+
+    public record WaitlistEntry(int position, UUID id, String childName, String guardianName, String priority, String priorityNote, OffsetDateTime since) { }
+
+    /** Lower is better: a sibling, then a staff member's child, then everyone else. */
+    private static final String RANK = "case a.priority when 'SIBLING' then 0 when 'STAFF_WARD' then 1 else 2 end";
+
+    private int waitlistAhead(JdbcTemplate jdbc, Application a) {
+        return jdbc.queryForObject("""
+            select count(*)::int from admission_application o, admission_application me
+             where me.id = ? and o.academic_year_id = me.academic_year_id and o.grade_level_id = me.grade_level_id and o.id <> me.id
+               and o.status = 'APPLIED' and o.waitlisted_at is not null
+               and (case o.priority when 'SIBLING' then 0 when 'STAFF_WARD' then 1 else 2 end,  o.waitlisted_at)
+                   < (case me.priority when 'SIBLING' then 0 when 'STAFF_WARD' then 1 else 2 end, me.waitlisted_at)
+            """, Integer.class, a.id());
+    }
+
+    @PutMapping("/admissions/{id}/priority")
+    public Application setPriority(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody PriorityRequest req) {
+        String note = blank(req.note());
+        if ("NORMAL".equals(req.priority()) ? note != null : (note == null || note.length() < 5)) {
+            throw ApiException.badRequest("note_needed", "A sibling or staff-ward priority needs a reason of at least 5 characters, and a normal one has none.");
+        }
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Application a = loadOrNotFound(jdbc, id);
+            requireManage(jdbc, ctx, campusOf(jdbc, ctx, a.yearId()), id);
+            try {
+                jdbc.update("update admission_application set priority = ?, priority_note = ? where id = ?", req.priority(), note, id);
+            } catch (org.springframework.dao.DataIntegrityViolationException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "application_closed", "This application is closed.");
+            }
+            audit.write(jdbc, ctx, "admission.priority_set", "admission_application", id.toString(), "SUCCESS", note, Map.of("priority", req.priority()));
+            return load(jdbc, id);
+        });
+    }
+
+    @PostMapping("/admissions/{id}/waitlist")
+    public Application joinWaitlist(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Application a = loadOrNotFound(jdbc, id);
+            requireManage(jdbc, ctx, campusOf(jdbc, ctx, a.yearId()), id);
+            if (!"APPLIED".equals(a.status())) {
+                throw new ApiException(HttpStatus.CONFLICT, "not_applied", "Only an applied application can be waitlisted.");
+            }
+            jdbc.update("update admission_application set waitlisted_at = coalesce(waitlisted_at, now()) where id = ?", id);
+            audit.write(jdbc, ctx, "admission.waitlisted", "admission_application", id.toString(), "SUCCESS", null, Map.of());
+            return load(jdbc, id);
+        });
+    }
+
+    @PostMapping("/admissions/{id}/waitlist/leave")
+    public Application leaveWaitlist(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Application a = loadOrNotFound(jdbc, id);
+            requireManage(jdbc, ctx, campusOf(jdbc, ctx, a.yearId()), id);
+            jdbc.update("update admission_application set waitlisted_at = null where id = ?", id);
+            audit.write(jdbc, ctx, "admission.waitlist_left", "admission_application", id.toString(), "SUCCESS", null, Map.of());
+            return load(jdbc, id);
+        });
+    }
+
+    /** The waitlist of one grade in order: sibling, staff ward, then the rest; first come first served within each. */
+    @GetMapping("/academic-years/{yearId}/admissions/waitlist")
+    public List<WaitlistEntry> waitlist(RequestContext ctx, @PathVariable UUID yearId, @RequestParam UUID gradeLevelId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            AcademicAccess.Year year = access.loadYear(jdbc, ctx, yearId);
+            requireRead(jdbc, ctx, access.campusPath(jdbc, ctx, year.campusId()), null);
+            List<WaitlistEntry> rows = jdbc.query("""
+                select a.id, trim(a.child_given_name || ' ' || coalesce(a.child_family_name, '')),
+                       trim(a.guardian_given_name || ' ' || coalesce(a.guardian_family_name, '')), a.priority, a.priority_note, a.waitlisted_at
+                  from admission_application a
+                 where a.academic_year_id = ? and a.grade_level_id = ? and a.status = 'APPLIED' and a.waitlisted_at is not null
+                 order by %s, a.waitlisted_at, a.id
+                """.formatted(RANK), (rs, i) -> new WaitlistEntry(0, rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4),
+                    rs.getString(5), rs.getObject(6, OffsetDateTime.class)), yearId, gradeLevelId);
+            List<WaitlistEntry> out = new java.util.ArrayList<>();
+            for (int i = 0; i < rows.size(); i++) {
+                WaitlistEntry r = rows.get(i);
+                out.add(new WaitlistEntry(i + 1, r.id(), r.childName(), r.guardianName(), r.priority(), r.priorityNote(), r.since()));
+            }
+            return out;
+        });
+    }
+
     // ---- funnel report ---------------------------------------------------------------------------------------
 
     public record FunnelRow(String key, String label, int enquiries, int applied, int offered, int enrolled, int lost, Integer conversionPercent) { }
@@ -456,6 +542,10 @@ public class AdmissionController {
             Application a = loadOrNotFound(jdbc, id);
             requireManage(jdbc, ctx, campusOf(jdbc, ctx, a.yearId()), id);
             if ("OFFERED".equals(req.to())) {
+                if (a.waitlistedAt() != null && waitlistAhead(jdbc, a) > 0 && (!req.overrideSeats() || reason == null || reason.length() < 5)) {
+                    throw new ApiException(HttpStatus.CONFLICT, "waitlist_order", "Others are ahead of this application on the waitlist for "
+                        + a.gradeName() + ". An administrator can offer out of order by giving a reason.");
+                }
                 Seats s = seatsFor(jdbc, a);
                 if (s.capacity() != null && s.enrolled() + s.held() >= s.capacity()) {
                     if (!req.overrideSeats() || reason == null || reason.length() < 5) {
@@ -559,7 +649,8 @@ public class AdmissionController {
         select a.id, a.academic_year_id, a.grade_level_id, g.name, p.code,
                trim(a.child_given_name || ' ' || coalesce(a.child_family_name, '')), a.date_of_birth,
                trim(a.guardian_given_name || ' ' || coalesce(a.guardian_family_name, '')), a.guardian_mobile_e164,
-               a.guardian_email, a.source, a.notes, a.status, a.student_person_id, a.created_at
+               a.guardian_email, a.source, a.notes, a.status, a.student_person_id, a.created_at,
+               a.priority, a.priority_note, a.waitlisted_at
           from admission_application a
           join grade_level g on g.id = a.grade_level_id
           join programme p on p.id = g.programme_id
@@ -569,7 +660,7 @@ public class AdmissionController {
         return new Application(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getObject(3, UUID.class), rs.getString(4),
             rs.getString(5), rs.getString(6), rs.getObject(7, LocalDate.class), rs.getString(8), IndianMobile.display(rs.getString(9)),
             rs.getString(10), rs.getString(11), rs.getString(12), rs.getString(13), rs.getObject(14, UUID.class),
-            rs.getObject(15, OffsetDateTime.class));
+            rs.getObject(15, OffsetDateTime.class), rs.getString(16), rs.getString(17), rs.getObject(18, OffsetDateTime.class));
     }
 
     private Application load(JdbcTemplate jdbc, UUID id) {
