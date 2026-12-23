@@ -15,6 +15,7 @@ import { Medications } from './Medications';
 import { Screenings } from './Screenings';
 import { Vaccinations } from './Vaccinations';
 import { Button } from '../components/Button';
+import { GuardianHealthForm, NurseHealthForms } from './HealthForms';
 import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
@@ -56,7 +57,9 @@ export function HealthPage({
         title="Health"
         lead="The school nurse keeps each child's health record and infirmary visits. Everyone else sees only a short emergency flag."
       />
-      {!allowed ? (
+      {!allowed && me.children.length > 0 ? (
+        <GuardianHealthForm me={me} />
+      ) : !allowed ? (
         <EmptyState title="Not available">
           <p>Health information is limited to the school nurse and, for emergency flags, teaching staff.</p>
         </EmptyState>
@@ -85,7 +88,10 @@ export function HealthPage({
           {structure.status === 'ready' &&
             structure.data.year &&
             (isNurse(me) ? (
-              <Infirmary key={structure.data.year.id} yearId={structure.data.year.id} />
+              <>
+                <NurseHealthForms key={`f-${structure.data.year.id}`} yearId={structure.data.year.id} />
+                <Infirmary key={structure.data.year.id} yearId={structure.data.year.id} />
+              </>
             ) : (
               <>
                 <Flags key={structure.data.year.id} yearId={structure.data.year.id} />

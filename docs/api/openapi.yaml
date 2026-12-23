@@ -4811,6 +4811,51 @@ paths:
       parameters: [{name: invoiceId, in: path, required: true, schema: {type: string, format: uuid}}]
       responses:
         '201': {description: The invoice with its credit notes}
+  /api/v1/students/{studentId}/health-forms:
+    get:
+      tags: [Health]
+      summary: A child's health forms, newest first (the nurse, or a guardian who may give consent for the child)
+      parameters: [{ name: studentId, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses: { '200': { description: Forms }, '404': { description: Not found } }
+    post:
+      tags: [Health]
+      summary: A guardian sends health details for their child (at least one of bloodGroup, allergies, conditions, medicines). One form may wait per child (409 form_rejected)
+      parameters: [{ name: studentId, in: path, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                bloodGroup: { type: string, enum: ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'] }
+                allergies: { type: string, maxLength: 2000 }
+                conditions: { type: string, maxLength: 2000 }
+                medicines: { type: string, maxLength: 2000 }
+      responses: { '201': { description: Sent }, '400': { description: Empty form }, '409': { description: Already waiting or not a guardian } }
+  /api/v1/academic-years/{yearId}/health-forms:
+    get:
+      tags: [Health]
+      summary: Forms waiting for the nurse, for children enrolled in the year (HEALTH_RECORD_READ)
+      parameters: [{ name: yearId, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses: { '200': { description: Waiting forms } }
+  /api/v1/health-forms/{id}/accept:
+    post:
+      tags: [Health]
+      summary: Add the form's details to the health record (HEALTH_RECORD_READ); 409 already_reviewed once reviewed
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses: { '200': { description: Accepted }, '409': { description: Already reviewed } }
+  /api/v1/health-forms/{id}/decline:
+    post:
+      tags: [Health]
+      summary: Decline the form with a reason of 5 to 300 characters (HEALTH_RECORD_READ)
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 5, maxLength: 300 } } }
+      responses: { '200': { description: Declined }, '409': { description: Already reviewed } }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
