@@ -1707,3 +1707,13 @@ export interface PayrollRun {
   paid: number;
   entries: PayrollEntry[];
 }
+
+export interface AdmissionFee {
+  applicationId: string;
+  amountPaise: number;
+  status: 'DUE' | 'PAID' | 'WAIVED';
+  method: string | null;
+  reference: string | null;
+  waiveReason: string | null;
+  closedOn: string | null;
+}

@@ -18,6 +18,7 @@ import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
 import { AddFollowUp, FollowUps } from './AdmissionFollowUps';
 import { FunnelReport } from './AdmissionFunnel';
+import { FeeToggle } from './AdmissionFee';
 import { StepsToggle } from './AdmissionSteps';
 
 /** The server enforces ADMISSION_MANAGE regardless; this only decides whether to show the buttons. */
@@ -419,6 +420,7 @@ function Row({
         what={`${item.childName}'s application`}
         canAdd={manage}
       />
+      <FeeToggle applicationId={item.id} childName={item.childName} canManage={manage} />
       <StepsToggle
         applicationId={item.id}
         childName={item.childName}

@@ -1,5 +1,6 @@
 package com.schoomano.api;
 
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.http.ResponseEntity;
@@ -325,6 +326,81 @@ public class AdmissionController {
             }
             audit.write(jdbc, ctx, "admission.step_" + to.toLowerCase(), "admission_application", app.toString(), "SUCCESS", null, Map.of());
             return jdbc.query(STEP_SQL + " where id = ?", (rs, i) -> stepRow(rs), id).get(0);
+        });
+    }
+
+    // ---- application fee ---------------------------------------------------------------------------------------
+
+    public record FeeSet(@NotNull @jakarta.validation.constraints.Min(100) @jakarta.validation.constraints.Max(10000000) Long amountPaise) { }
+
+    public record FeePaid(@NotNull @Pattern(regexp = "^(CASH|UPI|CARD|CHEQUE|OTHER)$") String method, @Size(max = 80) String reference) { }
+
+    public record FeeWaive(@NotBlank @Size(min = 5, max = 300) String reason) { }
+
+    public record FeeView(UUID applicationId, long amountPaise, String status, String method, String reference, String waiveReason, LocalDate closedOn) { }
+
+    private static final String FEE_SQL = "select application_id, amount_paise, status, method, reference, waive_reason, closed_on from admission_fee";
+
+    private static FeeView feeRow(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new FeeView(rs.getObject(1, UUID.class), rs.getLong(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6), rs.getObject(7, LocalDate.class));
+    }
+
+    /** Sets the application fee, or changes the amount while it is still due. */
+    @PutMapping("/admissions/{id}/fee")
+    public FeeView setFee(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody FeeSet req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Application a = loadOrNotFound(jdbc, id);
+            requireManage(jdbc, ctx, campusOf(jdbc, ctx, a.yearId()), id);
+            try {
+                if (jdbc.update("update admission_fee set amount_paise = ? where application_id = ? and status = 'DUE'", req.amountPaise(), id) == 0) {
+                    if (jdbc.queryForObject("select count(*) from admission_fee where application_id = ?", Integer.class, id) > 0) {
+                        throw new ApiException(HttpStatus.CONFLICT, "fee_settled", "The fee is already settled.");
+                    }
+                    jdbc.update("insert into admission_fee (tenant_id, application_id, amount_paise, created_by) values (?, ?, ?, ?)",
+                        ctx.tenant().value(), id, req.amountPaise(), ctx.actor().personId());
+                }
+            } catch (org.springframework.dao.DataIntegrityViolationException e) {
+                throw new ApiException(HttpStatus.CONFLICT, "application_closed", "This application is closed.");
+            }
+            audit.write(jdbc, ctx, "admission.fee_set", "admission_application", id.toString(), "SUCCESS", null, Map.of("amountPaise", req.amountPaise()));
+            return jdbc.query(FEE_SQL + " where application_id = ?", (rs, i) -> feeRow(rs), id).get(0);
+        });
+    }
+
+    @GetMapping("/admissions/{id}/fee")
+    public FeeView fee(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Application a = loadOrNotFound(jdbc, id);
+            requireRead(jdbc, ctx, campusOf(jdbc, ctx, a.yearId()), id);
+            return jdbc.query(FEE_SQL + " where application_id = ?", (rs, i) -> feeRow(rs), id).stream().findFirst().orElseThrow(ApiException::notFound);
+        });
+    }
+
+    @PostMapping("/admissions/{id}/fee/paid")
+    public FeeView feePaid(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody FeePaid req) {
+        return settleFee(ctx, id, "PAID", req.method(), blank(req.reference()), null);
+    }
+
+    @PostMapping("/admissions/{id}/fee/waive")
+    public FeeView feeWaive(RequestContext ctx, @PathVariable UUID id, @Valid @RequestBody FeeWaive req) {
+        return settleFee(ctx, id, "WAIVED", null, null, req.reason().trim());
+    }
+
+    private FeeView settleFee(RequestContext ctx, UUID id, String to, String method, String reference, String reason) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Application a = loadOrNotFound(jdbc, id);
+            requireManage(jdbc, ctx, campusOf(jdbc, ctx, a.yearId()), id);
+            if (jdbc.update("""
+                update admission_fee set status = ?, method = ?, reference = ?, waive_reason = ?, closed_on = (now() at time zone 'Asia/Kolkata')::date, closed_by = ?
+                 where application_id = ? and status = 'DUE'
+                """, to, method, reference, reason, ctx.actor().personId(), id) == 0) {
+                if (jdbc.queryForObject("select count(*) from admission_fee where application_id = ?", Integer.class, id) == 0) {
+                    throw ApiException.notFound();
+                }
+                throw new ApiException(HttpStatus.CONFLICT, "fee_settled", "The fee is already settled.");
+            }
+            audit.write(jdbc, ctx, "admission.fee_" + to.toLowerCase(), "admission_application", id.toString(), "SUCCESS", null, Map.of());
+            return jdbc.query(FEE_SQL + " where application_id = ?", (rs, i) -> feeRow(rs), id).get(0);
         });
     }
 

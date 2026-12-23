@@ -5108,6 +5108,17 @@ paths:
   /api/v1/payroll/{id}:
     delete:
       summary: Remove a draft record
+  /api/v1/admissions/{id}/fee:
+    get:
+      summary: The application fee of an application
+    put:
+      summary: Set the fee, or change its amount while it is due
+  /api/v1/admissions/{id}/fee/paid:
+    post:
+      summary: Record the fee as paid (method and optional reference), once
+  /api/v1/admissions/{id}/fee/waive:
+    post:
+      summary: Waive the fee with a reason, once
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

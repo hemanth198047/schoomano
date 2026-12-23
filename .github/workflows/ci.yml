@@ -144,6 +144,7 @@ jobs:
           $P -f backend/db/tests/attachment_test.sql
           $P -f backend/db/tests/support_share_test.sql
           $P -f backend/db/tests/payroll_test.sql
+          $P -f backend/db/tests/admission_fee_test.sql
           $P -f backend/db/tests/leave_carry_forward_test.sql
           $P -f backend/db/tests/admission_followup_test.sql
           $P -f backend/db/tests/compliance_test.sql
