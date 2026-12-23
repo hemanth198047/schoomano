@@ -1,5 +1,10 @@
 package com.schoomano.api;
 
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.http.ResponseEntity;
+import com.schoomano.platform.UploadedFile;
+import com.schoomano.platform.FileScanner;
 import com.schoomano.domain.access.Permission;
 import com.schoomano.domain.access.Resource;
 import com.schoomano.domain.notice.SmsText;
@@ -46,8 +51,12 @@ public class NoticeController {
     private final Authorizer authz;
     private final AuditWriter audit;
     private final AcademicAccess access;
+    private final AttachmentStore files;
+    private final FileScanner scanner;
 
-    public NoticeController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access) {
+    public NoticeController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, AttachmentStore files, FileScanner scanner) {
+        this.files = files;
+        this.scanner = scanner;
         this.tenantTx = tenantTx;
         this.authz = authz;
         this.audit = audit;
@@ -71,7 +80,7 @@ public class NoticeController {
 
     public record Receipt(String name, OffsetDateTime readAt) { }
 
-    public record InboxItem(UUID id, String kind, String title, String body, OffsetDateTime receivedAt, boolean read) { }
+    public record InboxItem(UUID id, String kind, String title, String body, OffsetDateTime receivedAt, boolean read, UUID noticeId, int fileCount) { }
 
     public record QuietHours(String from, String to, boolean custom) { }
 
@@ -369,12 +378,13 @@ public class NoticeController {
     @GetMapping("/notices/mine")
     public List<InboxItem> inbox(RequestContext ctx) {
         return tenantTx.run(ctx.tenant(), jdbc -> jdbc.query("""
-            select d.id, n.kind, n.title, n.body, d.created_at, d.read_at is not null
+            select d.id, n.kind, n.title, n.body, d.created_at, d.read_at is not null, n.id,
+                   (select count(*) from attachment a where a.kind = 'NOTICE' and a.owner_id = n.id)::int
               from notice_delivery d join notice n on n.id = d.notice_id
              where d.recipient_person_id = ? and d.channel = 'IN_APP'
              order by d.created_at desc limit 50
             """, (rs, i) -> new InboxItem(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4),
-                rs.getObject(5, OffsetDateTime.class), rs.getBoolean(6)), ctx.actor().personId()));
+                rs.getObject(5, OffsetDateTime.class), rs.getBoolean(6), rs.getObject(7, UUID.class), rs.getInt(8)), ctx.actor().personId()));
     }
 
     public record PreferenceView(boolean smsAnnouncements) { }
@@ -412,6 +422,57 @@ public class NoticeController {
                 throw ApiException.notFound();
             }
             return null;
+        });
+    }
+
+    // ---- files sent with a notice -----------------------------------------------------------------------------
+
+    private record NoticeOwner(UUID campusId, UUID createdBy) { }
+
+    private NoticeOwner noticeOwner(JdbcTemplate jdbc, UUID id) {
+        return jdbc.query("select campus_id, created_by from notice where id = ?", (rs, i) -> new NoticeOwner(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class)), id)
+            .stream().findFirst().orElseThrow(ApiException::notFound);
+    }
+
+    /** The sender, staff who may send notices on the campus, and anyone the notice was delivered to may read its files. */
+    private void requireNoticeRead(JdbcTemplate jdbc, RequestContext ctx, UUID id, NoticeOwner n) {
+        if (ctx.actor().personId() != null && ctx.actor().personId().equals(n.createdBy())) {
+            return;
+        }
+        Integer delivered = jdbc.queryForObject("select count(*) from notice_delivery where notice_id = ? and recipient_person_id = ?", Integer.class, id, ctx.actor().personId());
+        if (delivered != null && delivered > 0) {
+            return;
+        }
+        authz.requireOrNotFound(jdbc, ctx, Permission.NOTICE_SEND, Resource.ordinary("notice", n.campusId(), access.campusPath(jdbc, ctx, n.campusId()), null));
+    }
+
+    @PostMapping("/notices/{id}/files")
+    @ResponseStatus(HttpStatus.CREATED)
+    public List<AttachmentStore.FileView> addNoticeFile(RequestContext ctx, @PathVariable UUID id, @RequestPart("file") MultipartFile file) {
+        UploadedFile up = UploadedFile.accept(file, scanner);
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            NoticeOwner n = noticeOwner(jdbc, id);
+            if (ctx.actor().personId() == null || !ctx.actor().personId().equals(n.createdBy())) {
+                throw ApiException.notFound();
+            }
+            files.add(jdbc, ctx, "NOTICE", id, up);
+            return files.list(jdbc, "NOTICE", id);
+        });
+    }
+
+    @GetMapping("/notices/{id}/files")
+    public List<AttachmentStore.FileView> noticeFiles(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireNoticeRead(jdbc, ctx, id, noticeOwner(jdbc, id));
+            return files.list(jdbc, "NOTICE", id);
+        });
+    }
+
+    @GetMapping("/notices/{id}/files/{fileId}")
+    public ResponseEntity<byte[]> noticeFile(RequestContext ctx, @PathVariable UUID id, @PathVariable UUID fileId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireNoticeRead(jdbc, ctx, id, noticeOwner(jdbc, id));
+            return files.download(jdbc, ctx, "NOTICE", id, fileId);
         });
     }
 }

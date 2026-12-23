@@ -5080,6 +5080,14 @@ paths:
   /api/v1/students/{studentId}/support-messages:
     get:
       summary: Messages the school has chosen to tell this child's guardians
+  /api/v1/notices/{id}/files:
+    get:
+      summary: Files sent with a notice (sender, notice staff, and recipients)
+    post:
+      summary: Attach a file to a notice the caller sent
+  /api/v1/notices/{id}/files/{fileId}:
+    get:
+      summary: Download a notice file
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

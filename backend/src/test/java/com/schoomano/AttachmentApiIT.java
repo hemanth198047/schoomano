@@ -94,4 +94,21 @@ class AttachmentApiIT extends ApiITSupport {
                 """.formatted(hw));
         }
     }
+
+    @Test
+    void noticeFilesReachTheSenderAndThoseItWasSentTo() throws Exception {
+        String campus = "12000000-0000-4000-8000-000000000001";
+        String notice = JsonPath.read(mvc.perform(json(post("/api/v1/campuses/" + campus + "/notices"), "dev-asha",
+            "{\"title\":\"ZZ file notice\",\"body\":\"Circular attached\",\"familyOfStudentId\":\"13000000-0000-4000-8000-000000000020\"}"))
+            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+        String url = "/api/v1/notices/" + notice + "/files";
+        upload(url, "dev-ravi", "circular.pdf", PDF).andExpect(status().isNotFound());
+        upload(url, "dev-meera", "circular.pdf", PDF).andExpect(status().isNotFound());
+        String id = JsonPath.read(upload(url, "dev-asha", "circular.pdf", PDF).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$[0].id");
+        mvc.perform(get(url + "/" + id).header("Authorization", dev("dev-meera"))).andExpect(status().isOk()).andExpect(content().bytes(PDF));
+        mvc.perform(get(url + "/" + id).header("Authorization", dev("dev-asha"))).andExpect(status().isOk());
+        mvc.perform(get(url).header("Authorization", dev("dev-other"))).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/notices/mine").header("Authorization", dev("dev-meera")))
+            .andExpect(jsonPath("$[?(@.title=='ZZ file notice')].fileCount").value(org.hamcrest.Matchers.hasItem(1)));
+    }
 }

@@ -418,6 +418,8 @@ export interface InboxItem {
   body: string;
   receivedAt: string;
   read: boolean;
+  noticeId?: string;
+  fileCount?: number;
 }
 
 export interface NoticeTemplate {

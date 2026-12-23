@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { AttachedFiles } from '../components/AttachedFiles';
 import { ApiError, apiRequest } from '../api/client';
 import type {
   AcademicStructure,
@@ -76,6 +77,9 @@ function Inbox() {
                 {n.body}
                 <br />
                 <small className="muted">{formatDateTime(n.receivedAt)}</small>{' '}
+                {n.noticeId && (n.fileCount ?? 0) > 0 && (
+                  <AttachedFiles path={`/api/v1/notices/${n.noticeId}/files`} what={n.title} canAdd={false} />
+                )}
                 {!n.read && (
                   <Button
                     variant="quiet"
@@ -470,6 +474,7 @@ function Compose({
                 {n.smsFailed > 0 && `, failed ${n.smsFailed}`}
                 {n.smsSkipped > 0 && `, no number ${n.smsSkipped}`}
                 <Receipts noticeId={n.id} title={n.title} />
+                <AttachedFiles path={`/api/v1/notices/${n.id}/files`} what={n.title} canAdd />
               </li>
             ))}
           </ul>
