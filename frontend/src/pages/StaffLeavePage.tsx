@@ -1,4 +1,5 @@
 import { Payroll } from './Payroll';
+import { MyPayslips, ProfileCorrection } from './StaffPay';
 import { StaffRecord } from './StaffRecord';
 import { StaffRegister } from './StaffRegister';
 import { useState } from 'react';
@@ -157,6 +158,7 @@ function Body({ me, campusId, yearId }: { me: Me; campusId: string; yearId: stri
           />
         </section>
       )}
+      {canRequestLeave(me) && <MyPayslips />}
       <section aria-labelledby="requests-h">
         <h2 id="requests-h">Leave requests</h2>
         {requests.status === 'loading' && <LoadingState label="Loading requests" />}
@@ -406,6 +408,11 @@ function Hr({ campusId, yearId }: { campusId: string; yearId: string }) {
         campusId={campusId}
         staff={staff.status === 'ready' ? staff.data : []}
         thisMonth={todayIstDay().slice(0, 7)}
+      />
+      <ProfileCorrection
+        campusId={campusId}
+        staff={staff.status === 'ready' ? staff.data : []}
+        onSaved={reload}
       />
       <AllowanceForm yearId={yearId} />
       <CarryForm yearId={yearId} staff={staff.status === 'ready' ? staff.data : []} />

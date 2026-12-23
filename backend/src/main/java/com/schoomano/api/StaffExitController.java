@@ -29,6 +29,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -294,6 +295,31 @@ public class StaffExitController {
             Object[] c = contractOwner(jdbc, id);
             read(jdbc, ctx, (UUID) c[1], (UUID) c[0]);
             return files.download(jdbc, ctx, "STAFF_CONTRACT", id, fileId);
+        });
+    }
+
+    // ---- the staff record, also after the person has left (B172) ------------------------------------------------
+
+    public record ProfileEdit(@NotBlank @Size(min = 2, max = 80) String designation, @Size(max = 80) String department,
+                              @NotNull @Pattern(regexp = "FULL_TIME|PART_TIME|CONTRACT") String employmentType, @NotBlank @Size(min = 3, max = 200) String reason) { }
+
+    /** Corrects designation, department and kind of employment. Allowed after the person has left, because records are corrected years later; the reason is kept. */
+    @PutMapping("/campuses/{campusId}/staff/{personId}/profile")
+    public Map<String, Object> editProfile(RequestContext ctx, @PathVariable UUID campusId, @PathVariable UUID personId, @Valid @RequestBody ProfileEdit req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            authz.requireOrNotFound(jdbc, ctx, Permission.HR_MANAGE, Resource.ordinary("staff", null, access.campusPath(jdbc, ctx, campusId), null));
+            List<Map<String, Object>> before = jdbc.queryForList("select designation, department, employment_type, status from staff_profile where person_id = ? and campus_id = ?", personId, campusId);
+            if (before.isEmpty()) {
+                throw ApiException.notFound();
+            }
+            String dept = req.department() == null || req.department().isBlank() ? null : req.department().trim();
+            jdbc.update("update staff_profile set designation = ?, department = ?, employment_type = ? where person_id = ? and campus_id = ?",
+                req.designation().trim(), dept, req.employmentType(), personId, campusId);
+            Map<String, Object> was = before.get(0);
+            audit.write(jdbc, ctx, "staff.profile_edited", "staff_profile", personId.toString(), "SUCCESS", req.reason().trim(),
+                Map.of("wasDesignation", String.valueOf(was.get("designation")), "wasDepartment", String.valueOf(was.get("department")),
+                    "wasEmploymentType", String.valueOf(was.get("employment_type")), "status", String.valueOf(was.get("status"))));
+            return Map.<String, Object>of("designation", req.designation().trim(), "department", dept == null ? "" : dept, "employmentType", req.employmentType());
         });
     }
 }

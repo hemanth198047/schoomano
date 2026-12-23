@@ -1756,3 +1756,18 @@ export interface AnalyticsAlert {
   actualPercent: number | null;
   minPercent: number;
 }
+
+export interface Payslip {
+  id: string;
+  name: string;
+  employeeNo: string;
+  designation: string;
+  campus: string;
+  month: string;
+  basicPaise: number;
+  allowancesPaise: number;
+  deductionsPaise: number;
+  netPaise: number;
+  paidOn: string | null;
+  note: string | null;
+}

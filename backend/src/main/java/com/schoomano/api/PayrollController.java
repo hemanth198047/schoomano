@@ -169,4 +169,45 @@ public class PayrollController {
             return null;
         });
     }
+
+    // ---- payslips (B172) -------------------------------------------------------------------------------------
+
+    public record Payslip(UUID id, String name, String employeeNo, String designation, String campus, String month, long basicPaise, long allowancesPaise,
+                          long deductionsPaise, long netPaise, LocalDate paidOn, String note) { }
+
+    private static final String SLIP_SQL = """
+        select e.id, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), sp.employee_no, sp.designation, c.name, to_char(e.month, 'YYYY-MM'),
+               e.basic_paise, e.allowances_paise, e.deductions_paise, e.net_paise, e.paid_on, e.note, e.person_id, e.campus_id, e.status
+          from payroll_entry e join person p on p.tenant_id = e.tenant_id and p.id = e.person_id
+               join staff_profile sp on sp.tenant_id = e.tenant_id and sp.person_id = e.person_id
+               join campus c on c.tenant_id = e.tenant_id and c.id = e.campus_id
+        """;
+
+    private static Payslip slip(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new Payslip(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6), rs.getLong(7),
+            rs.getLong(8), rs.getLong(9), rs.getLong(10), rs.getObject(11, LocalDate.class), rs.getString(12));
+    }
+
+    /** A member of staff sees their own paid months, newest first. A month that is not yet paid is not shown. */
+    @GetMapping("/me/payslips")
+    public List<Payslip> mine(RequestContext ctx) {
+        return tenantTx.run(ctx.tenant(), jdbc -> jdbc.query(SLIP_SQL + " where e.person_id = ? and e.status = 'PAID' order by e.month desc",
+            (rs, i) -> slip(rs), ctx.actor().personId()));
+    }
+
+    /** One slip: the person it is for (once paid), or whoever manages HR on the campus. */
+    @GetMapping("/payroll/{id}/slip")
+    public Payslip oneSlip(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            record Found(Payslip slip, UUID person, UUID campus, String status) { }
+            Found f = jdbc.query(SLIP_SQL + " where e.id = ?", (rs, i) -> new Found(slip(rs), rs.getObject(13, UUID.class), rs.getObject(14, UUID.class), rs.getString(15)), id)
+                .stream().findFirst().orElseThrow(ApiException::notFound);
+            boolean own = f.person().equals(ctx.actor().personId()) && "PAID".equals(f.status());
+            if (!own) {
+                manage(jdbc, ctx, f.campus());
+            }
+            audit.write(jdbc, ctx, "payroll.slip_read", "payroll_entry", id.toString(), "SUCCESS", null, Map.of("own", own));
+            return f.slip();
+        });
+    }
 }

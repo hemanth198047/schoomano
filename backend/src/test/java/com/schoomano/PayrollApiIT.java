@@ -64,7 +64,31 @@ class PayrollApiIT extends ApiITSupport {
                 .andExpect(jsonPath("$.entries[?(@.id=='" + id + "')]").exists());
             mvc.perform(post("/api/v1/payroll/" + id + "/paid").header("Authorization", dev("dev-ravi"))).andExpect(status().isNotFound());
             mvc.perform(json(post("/api/v1/payroll/" + id + "/paid"), "dev-pr-5b1", "{\"paidOn\":\"2999-01-01\"}")).andExpect(status().isBadRequest());
+            // A month that is not paid is not on the person's own slips; HR can see it.
+            mvc.perform(get("/api/v1/payroll/" + id + "/slip").header("Authorization", dev("dev-pr-5b2"))).andExpect(status().isNotFound());
+            mvc.perform(get("/api/v1/me/payslips").header("Authorization", dev("dev-pr-5b2"))).andExpect(status().isOk()).andExpect(jsonPath("$", org.hamcrest.Matchers.hasSize(0)));
+            mvc.perform(get("/api/v1/payroll/" + id + "/slip").header("Authorization", dev("dev-pr-5b1"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.employeeNo").value("ZZ-PR-5B2"));
             mvc.perform(post("/api/v1/payroll/" + id + "/paid").header("Authorization", dev("dev-pr-5b1"))).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PAID"));
+            mvc.perform(get("/api/v1/payroll/" + id + "/slip").header("Authorization", dev("dev-pr-5b2"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.netPaise").value(4200000)).andExpect(jsonPath("$.campus").value("North Campus"));
+            mvc.perform(get("/api/v1/payroll/" + id + "/slip").header("Authorization", dev("dev-ravi"))).andExpect(status().isNotFound());
+            mvc.perform(get("/api/v1/me/payslips").header("Authorization", dev("dev-pr-5b2"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$", org.hamcrest.Matchers.hasSize(1))).andExpect(jsonPath("$[0].month").value("2026-10"));
+            mvc.perform(get("/api/v1/me/payslips").header("Authorization", dev("dev-ravi"))).andExpect(jsonPath("$", org.hamcrest.Matchers.hasSize(0)));
+
+            // The record can be corrected, with a reason, even after the person has left.
+            String profile = "/api/v1/campuses/" + CAMPUS + "/staff/" + person + "/profile";
+            String edit = "{\"designation\":\"Senior Teacher\",\"department\":\"Science\",\"employmentType\":\"FULL_TIME\",\"reason\":\"Promotion recorded late\"}";
+            mvc.perform(json(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(profile), "dev-ravi", edit)).andExpect(status().isNotFound());
+            mvc.perform(json(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(profile), "dev-pr-5b1", edit.replace("FULL_TIME", "SOMETIMES"))).andExpect(status().isBadRequest());
+            mvc.perform(json(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(profile), "dev-pr-5b1", edit.replace("Promotion recorded late", "x"))).andExpect(status().isBadRequest());
+            ownerUpdate("alter table staff_profile disable trigger staff_profile_check; update staff_profile set status = 'LEFT', left_on = '2026-11-30' where person_id = '" + person + "'; alter table staff_profile enable trigger staff_profile_check");
+            mvc.perform(json(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(profile), "dev-pr-5b1", edit)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.designation").value("Senior Teacher"));
+            org.junit.jupiter.api.Assertions.assertEquals("Senior Teacher", ownerString("select designation from staff_profile where person_id = '" + person + "'"));
+            org.junit.jupiter.api.Assertions.assertEquals(1, ownerCount("select count(*) from audit_event where action = 'staff.profile_edited' and resource_id = '" + person + "'"));
+
             mvc.perform(post("/api/v1/payroll/" + id + "/paid").header("Authorization", dev("dev-pr-5b1"))).andExpect(status().isConflict());
             mvc.perform(json(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(put), "dev-pr-5b1", pay)).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("already_paid"));

@@ -5207,6 +5207,22 @@ paths:
       summary: Remove a threshold
       responses:
         '200': { description: Cleared }
+  /api/v1/me/payslips:
+    get:
+      summary: The signed-in member of staff's own paid months, newest first
+      responses:
+        '200': { description: Payslips }
+  /api/v1/payroll/{id}/slip:
+    get:
+      summary: One payslip; the person it is for (once paid) or an HR manager of the campus
+      responses:
+        '200': { description: Payslip }
+        '404': { description: Not found or not allowed }
+  /api/v1/campuses/{campusId}/staff/{personId}/profile:
+    put:
+      summary: Correct designation, department and employment kind, also after the person has left; a reason is required and audited
+      responses:
+        '200': { description: Saved }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
