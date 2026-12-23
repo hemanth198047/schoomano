@@ -29,9 +29,20 @@ public class ApiKeyFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         String header = request.getHeader("Authorization");
         if (header != null && header.startsWith(PREFIX + SessionTokens.API_KEY_PREFIX)) {
-            keys.authenticate(header.substring(PREFIX.length())).ifPresent(identity ->
+            String token = header.substring(PREFIX.length());
+            var identity = keys.authenticate(token);
+            if (identity.isPresent()) {
+                var wait = keys.refusedFor(token);
+                if (wait.isPresent()) {
+                    response.setStatus(429);
+                    response.setHeader("Retry-After", String.valueOf(wait.get()));
+                    response.setContentType("application/json");
+                    response.getWriter().write("{\"code\":\"rate_limited\",\"detail\":\"This key has used its requests for this hour. Try again later.\"}");
+                    return;
+                }
                 SecurityContextHolder.getContext().setAuthentication(
-                    UsernamePasswordAuthenticationToken.authenticated(identity, null, List.of())));
+                    UsernamePasswordAuthenticationToken.authenticated(identity.get(), null, List.of()));
+            }
         }
         chain.doFilter(request, response);
     }

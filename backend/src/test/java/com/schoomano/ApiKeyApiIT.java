@@ -75,6 +75,23 @@ class ApiKeyApiIT extends ApiITSupport {
         String other = JsonPath.read(mvc.perform(json(post(keys), admin, "{\"name\":\"Canteen\"}")).andExpect(status().isCreated())
             .andReturn().getResponse().getContentAsString(), "$.secret");
         mvc.perform(as(get("/api/v1/campuses"), "Bearer " + other)).andExpect(status().isOk());
+        // B179: a limit of 10 an hour; the 11th request of the hour is refused with a wait, the usage log shows it, only the campus changes it.
+        String limit = "/api/v1/api-keys/" + id + "/limit";
+        mvc.perform(json(post(limit), admin, "{\"hourlyLimit\":5}")).andExpect(status().isBadRequest());
+        mvc.perform(json(post(limit), dev("dev-ak-d52"), "{\"hourlyLimit\":10}")).andExpect(status().isNotFound());
+        mvc.perform(json(post(limit), admin, "{\"hourlyLimit\":10}")).andExpect(status().isOk()).andExpect(jsonPath("$.hourlyLimit").value(10));
+        int refusedAt = -1;
+        for (int i = 0; i < 30 && refusedAt < 0; i++) {
+            if (mvc.perform(as(get("/api/v1/campuses"), bearer)).andReturn().getResponse().getStatus() == 429) {
+                refusedAt = i;
+            }
+        }
+        assertTrue(refusedAt >= 0 && refusedAt <= 10, "the key is refused once it passes its hourly limit");
+        mvc.perform(as(get("/api/v1/campuses"), bearer)).andExpect(status().isTooManyRequests()).andExpect(jsonPath("$.code").value("rate_limited"))
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().exists("Retry-After"));
+        mvc.perform(as(get("/api/v1/api-keys/" + id + "/usage"), admin)).andExpect(status().isOk()).andExpect(jsonPath("$.hourlyLimit").value(10))
+            .andExpect(jsonPath("$.hours[0].blocked").isNumber());
+        mvc.perform(as(get("/api/v1/api-keys/" + id + "/usage"), dev("dev-ak-d52"))).andExpect(status().isNotFound());
         mvc.perform(json(post("/api/v1/api-keys/" + id + "/revoke"), dev("dev-ak-d52"), "{}")).andExpect(status().isNotFound());
         mvc.perform(json(post("/api/v1/api-keys/" + id + "/revoke"), dev("dev-other"), "{}")).andExpect(status().isNotFound());
         mvc.perform(json(post("/api/v1/api-keys/" + id + "/revoke"), admin, "{}")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REVOKED"));

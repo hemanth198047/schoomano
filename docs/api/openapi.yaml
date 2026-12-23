@@ -5342,6 +5342,17 @@ paths:
       responses:
         '200': { description: Ended }
         '409': { description: already_ended }
+  /api/v1/api-keys/{id}/limit:
+    post:
+      summary: Set the hourly request limit of a key (10 to 100000)
+      responses:
+        '200': { description: The key with its limit }
+        '409': { description: already_revoked }
+  /api/v1/api-keys/{id}/usage:
+    get:
+      summary: Requests served and refused in each of the last 72 hours
+      responses:
+        '200': { description: The usage }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

@@ -9,6 +9,7 @@ import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatDateTime } from '../lib/format';
+import { KeyUsage } from './KeyUsage';
 
 export const canManageKeys = (me: Me) =>
   me.roles.some((r) => r.roleKey === 'campus_admin' || r.roleKey === 'group_admin');
@@ -136,6 +137,7 @@ function Keys({ campusId }: { campusId: string }) {
                     Expires {formatDateTime(k.expiresAt)}
                     {k.lastUsedAt ? `, last used ${formatDateTime(k.lastUsedAt)}` : ', never used'}
                   </p>
+                  {k.status === 'ACTIVE' && <KeyUsage k={k} onChanged={reload} />}
                   {k.status === 'ACTIVE' && (
                     <Button variant="quiet" onClick={() => void revoke(k)}>{`Revoke ${k.name}`}</Button>
                   )}

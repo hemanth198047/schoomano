@@ -53,7 +53,13 @@ public class ApiKeyController {
     public record KeyCreate(@NotBlank @Size(min = 3, max = 80) String name, @Min(1) @Max(730) Integer validDays) { }
 
     public record KeyView(UUID id, String name, String hint, OffsetDateTime createdAt, OffsetDateTime expiresAt, OffsetDateTime lastUsedAt,
-                          OffsetDateTime revokedAt, String status, String createdBy) { }
+                          OffsetDateTime revokedAt, String status, String createdBy, int hourlyLimit) { }
+
+    public record LimitSet(@jakarta.validation.constraints.NotNull @jakarta.validation.constraints.Min(10) @jakarta.validation.constraints.Max(100000) Integer hourlyLimit) { }
+
+    public record UsageHour(OffsetDateTime hour, int requests, int blocked) { }
+
+    public record Usage(int hourlyLimit, int requestsThisHour, List<UsageHour> hours) { }
 
     /** The only response that carries the secret. It cannot be shown again. */
     public record KeyIssued(KeyView key, String secret) { }
@@ -93,6 +99,33 @@ public class ApiKeyController {
         });
     }
 
+    @PostMapping("/api-keys/{id}/limit")
+    public KeyView setLimit(RequestContext ctx, @PathVariable UUID id, @jakarta.validation.Valid @org.springframework.web.bind.annotation.RequestBody LimitSet req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID campusId = jdbc.queryForList("select campus_id from api_key where id = ?", UUID.class, id).stream().findFirst().orElseThrow(ApiException::notFound);
+            require(jdbc, ctx, campusId);
+            if (!Boolean.TRUE.equals(jdbc.queryForObject("select api_key_set_limit(?, ?)", Boolean.class, id, req.hourlyLimit()))) {
+                throw new ApiException(HttpStatus.CONFLICT, "already_revoked", "A revoked key has no limit to change.");
+            }
+            audit.write(jdbc, ctx, "apikey.limit_set", "api_key", id.toString(), "SUCCESS", null, Map.of("hourlyLimit", req.hourlyLimit()));
+            return list(jdbc, "k.id = ?", id).get(0);
+        });
+    }
+
+    /** Requests accepted and refused in each of the last 72 hours (hours with none are not listed). */
+    @GetMapping("/api-keys/{id}/usage")
+    public Usage usage(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID campusId = jdbc.queryForList("select campus_id from api_key where id = ?", UUID.class, id).stream().findFirst().orElseThrow(ApiException::notFound);
+            require(jdbc, ctx, campusId);
+            List<UsageHour> hours = jdbc.query("select hour, requests, blocked from api_key_usage where key_id = ? and hour > now() - interval '72 hours' order by hour desc",
+                (rs, i) -> new UsageHour(rs.getObject(1, OffsetDateTime.class), rs.getInt(2), rs.getInt(3)), id);
+            int limit = jdbc.queryForObject("select hourly_limit from api_key where id = ?", Integer.class, id);
+            int now = jdbc.queryForObject("select coalesce(sum(requests), 0)::int from api_key_usage where key_id = ? and hour = date_trunc('hour', now())", Integer.class, id);
+            return new Usage(limit, now, hours);
+        });
+    }
+
     private void require(JdbcTemplate jdbc, RequestContext ctx, UUID campusId) {
         authz.requireOrNotFound(jdbc, ctx, Permission.APIKEY_MANAGE, Resource.ordinary("api_key", null, access.campusPath(jdbc, ctx, campusId), null));
     }
@@ -101,10 +134,10 @@ public class ApiKeyController {
         return jdbc.query("""
             select k.id, k.name, k.token_hint, k.created_at, k.expires_at, k.last_used_at, k.revoked_at,
                    case when k.revoked_at is not null then 'REVOKED' when k.expires_at <= now() then 'EXPIRED' else 'ACTIVE' end,
-                   trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, ''))
+                   trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), k.hourly_limit
               from api_key k left join person p on p.tenant_id = k.tenant_id and p.id = k.created_by
              where """ + " " + where + " order by k.created_at desc limit 200",
             (rs, i) -> new KeyView(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getObject(4, OffsetDateTime.class),
-                rs.getObject(5, OffsetDateTime.class), rs.getObject(6, OffsetDateTime.class), rs.getObject(7, OffsetDateTime.class), rs.getString(8), rs.getString(9)), args);
+                rs.getObject(5, OffsetDateTime.class), rs.getObject(6, OffsetDateTime.class), rs.getObject(7, OffsetDateTime.class), rs.getString(8), rs.getString(9), rs.getInt(10)), args);
     }
 }

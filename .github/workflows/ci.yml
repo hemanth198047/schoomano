@@ -167,6 +167,7 @@ jobs:
           $P -f backend/db/tests/approval_notices_test.sql
           $P -f backend/db/tests/expected_visitors_test.sql
           $P -f backend/db/tests/api_keys_test.sql
+          $P -f backend/db/tests/api_key_usage_test.sql
           $P -f backend/db/tests/webhooks_test.sql
           $P -f backend/db/tests/webhook_replay_test.sql
           $P -f backend/db/tests/workflow_nudges_test.sql

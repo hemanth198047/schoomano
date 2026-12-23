@@ -1399,6 +1399,13 @@ export interface ApiKey {
   revokedAt: string | null;
   status: 'ACTIVE' | 'EXPIRED' | 'REVOKED';
   createdBy: string | null;
+  hourlyLimit?: number;
+}
+
+export interface ApiKeyUsage {
+  hourlyLimit: number;
+  requestsThisHour: number;
+  hours: { hour: string; requests: number; blocked: number }[];
 }
 
 export interface ApiKeyIssued {

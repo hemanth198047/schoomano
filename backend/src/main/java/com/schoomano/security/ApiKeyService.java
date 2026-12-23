@@ -36,4 +36,11 @@ public class ApiKeyService {
         return tx.runWithoutTenant(jdbc -> jdbc.query("select issuer, subject from api_key_resolve(?, ?)",
             (rs, i) -> new ExternalIdentity(rs.getString(1), rs.getString(2)), SessionTokens.hash(token), now)).stream().findFirst();
     }
+
+    /** Counts this request against the key's hourly limit. Empty when it may go ahead, otherwise the seconds to wait. */
+    public Optional<Integer> refusedFor(String token) {
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        return tx.runWithoutTenant(jdbc -> jdbc.query("select allowed, retry_after from api_key_hit(?, ?)",
+            (rs, i) -> rs.getBoolean(1) ? Optional.<Integer>empty() : Optional.of(rs.getInt(2)), SessionTokens.hash(token), now)).stream().findFirst().orElse(Optional.empty());
+    }
 }
