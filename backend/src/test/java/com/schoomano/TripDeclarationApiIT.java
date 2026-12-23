@@ -36,14 +36,14 @@ class TripDeclarationApiIT extends ApiITSupport {
 
     @Test
     void aTripThatAsksNeedsASignedConsentAndTheStaffSeeItOnTheDay() throws Exception {
-        staff("7i1", "dev-td-7i1", "campus_admin");
+        staff("6c1", "dev-td-6c1", "campus_admin");
         java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
         String body = "{\"name\":\"IT Declared trip\",\"destination\":\"Hill camp\",\"tripDate\":\"" + today.plusDays(10) + "\",\"costPaise\":0,\"consentDeadline\":\""
             + today.plusDays(5) + "\",\"requiresDeclaration\":true}";
-        String trip = JsonPath.read(mvc.perform(json(post("/api/v1/academic-years/" + YEAR + "/trips"), "dev-td-7i1", body)).andExpect(status().isCreated())
+        String trip = JsonPath.read(mvc.perform(json(post("/api/v1/academic-years/" + YEAR + "/trips"), "dev-td-6c1", body)).andExpect(status().isCreated())
             .andReturn().getResponse().getContentAsString(), "$.id");
         String base = "/api/v1/trips/" + trip;
-        mvc.perform(json(post(base + "/participants"), "dev-td-7i1", "{\"studentIds\":[\"" + ANAYA + "\"]}")).andExpect(status().isOk());
+        mvc.perform(json(post(base + "/participants"), "dev-td-6c1", "{\"studentIds\":[\"" + ANAYA + "\"]}")).andExpect(status().isOk());
 
         // The child's trip list says a declaration is asked for.
         mvc.perform(get("/api/v1/students/" + ANAYA + "/trips").header("Authorization", dev("dev-meera"))).andExpect(status().isOk())
@@ -63,7 +63,7 @@ class TripDeclarationApiIT extends ApiITSupport {
         mvc.perform(json(post(base + "/consent"), "dev-meera", signed)).andExpect(status().isOk()).andExpect(jsonPath("$.decision").value("GIVEN"));
 
         // The day sheet gives the staff what the guardian declared; guardians never read it.
-        mvc.perform(get(base + "/day-sheet").header("Authorization", dev("dev-td-7i1"))).andExpect(status().isOk())
+        mvc.perform(get(base + "/day-sheet").header("Authorization", dev("dev-td-6c1"))).andExpect(status().isOk())
             .andExpect(jsonPath("$.children[0].medicalDeclaration").value("Asthma, inhaler in the bag"))
             .andExpect(jsonPath("$.children[0].emergencyPhone").value("+919800000010"));
         mvc.perform(get(base + "/day-sheet").header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());

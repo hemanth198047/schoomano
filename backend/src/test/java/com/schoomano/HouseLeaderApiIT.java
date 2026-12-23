@@ -42,41 +42,41 @@ class HouseLeaderApiIT extends ApiITSupport {
 
     @Test
     void theOfficeAppointsCaptainsFromTheHouseItselfAndAMoveEndsThePost() throws Exception {
-        staff("7h1", "dev-hl-7h1", "campus_admin");
-        staff("7h2", "dev-hl-7h2", "teacher");
+        staff("6b1", "dev-hl-6b1", "campus_admin");
+        staff("6b2", "dev-hl-6b2", "teacher");
         String houses = "/api/v1/campuses/" + CAMPUS + "/houses";
-        String red = JsonPath.read(mvc.perform(json(post(houses), "dev-hl-7h1", "{\"name\":\"IT Leader Red\"}")).andExpect(status().isCreated())
+        String red = JsonPath.read(mvc.perform(json(post(houses), "dev-hl-6b1", "{\"name\":\"IT Leader Red\"}")).andExpect(status().isCreated())
             .andReturn().getResponse().getContentAsString(), "$.id");
-        String blue = JsonPath.read(mvc.perform(json(post(houses), "dev-hl-7h1", "{\"name\":\"IT Leader Blue\"}")).andExpect(status().isCreated())
+        String blue = JsonPath.read(mvc.perform(json(post(houses), "dev-hl-6b1", "{\"name\":\"IT Leader Blue\"}")).andExpect(status().isCreated())
             .andReturn().getResponse().getContentAsString(), "$.id");
-        mvc.perform(json(put("/api/v1/houses/" + red + "/members"), "dev-hl-7h1", "{\"studentId\":\"" + ANAYA + "\"}")).andExpect(status().isOk());
+        mvc.perform(json(put("/api/v1/houses/" + red + "/members"), "dev-hl-6b1", "{\"studentId\":\"" + ANAYA + "\"}")).andExpect(status().isOk());
         String captain = "{\"role\":\"CAPTAIN\",\"studentId\":\"" + ANAYA + "\"}";
         String leaders = "/api/v1/campuses/" + CAMPUS + "/house-leaders";
 
         // Office only; the child must be in that very house.
-        mvc.perform(json(put("/api/v1/houses/" + red + "/leaders"), "dev-hl-7h2", captain)).andExpect(status().isNotFound());
+        mvc.perform(json(put("/api/v1/houses/" + red + "/leaders"), "dev-hl-6b2", captain)).andExpect(status().isNotFound());
         mvc.perform(json(put("/api/v1/houses/" + red + "/leaders"), "dev-meera", captain)).andExpect(status().isNotFound());
-        mvc.perform(json(put("/api/v1/houses/" + blue + "/leaders"), "dev-hl-7h1", captain)).andExpect(status().isBadRequest())
+        mvc.perform(json(put("/api/v1/houses/" + blue + "/leaders"), "dev-hl-6b1", captain)).andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("not_in_house"));
-        mvc.perform(json(put("/api/v1/houses/" + red + "/leaders"), "dev-hl-7h1", "{\"role\":\"HEAD\",\"studentId\":\"" + ANAYA + "\"}")).andExpect(status().isBadRequest());
-        mvc.perform(json(put("/api/v1/houses/" + red + "/leaders"), "dev-hl-7h1", captain)).andExpect(status().isOk())
+        mvc.perform(json(put("/api/v1/houses/" + red + "/leaders"), "dev-hl-6b1", "{\"role\":\"HEAD\",\"studentId\":\"" + ANAYA + "\"}")).andExpect(status().isBadRequest());
+        mvc.perform(json(put("/api/v1/houses/" + red + "/leaders"), "dev-hl-6b1", captain)).andExpect(status().isOk())
             .andExpect(jsonPath("$[?(@.houseId=='" + red + "')].role").value(org.hamcrest.Matchers.hasItem("CAPTAIN")));
 
         // Teachers can read the list; guardians cannot.
-        mvc.perform(as(get(leaders), "dev-hl-7h2")).andExpect(status().isOk()).andExpect(jsonPath("$[?(@.houseId=='" + red + "')].student").value(org.hamcrest.Matchers.hasItem(org.hamcrest.Matchers.containsString("Anaya"))));
+        mvc.perform(as(get(leaders), "dev-hl-6b2")).andExpect(status().isOk()).andExpect(jsonPath("$[?(@.houseId=='" + red + "')].student").value(org.hamcrest.Matchers.hasItem(org.hamcrest.Matchers.containsString("Anaya"))));
         mvc.perform(as(get(leaders), "dev-meera")).andExpect(status().isNotFound());
 
         // The same child as vice-captain replaces the captain post, never both.
-        mvc.perform(json(put("/api/v1/houses/" + red + "/leaders"), "dev-hl-7h1", "{\"role\":\"VICE_CAPTAIN\",\"studentId\":\"" + ANAYA + "\"}")).andExpect(status().isOk())
+        mvc.perform(json(put("/api/v1/houses/" + red + "/leaders"), "dev-hl-6b1", "{\"role\":\"VICE_CAPTAIN\",\"studentId\":\"" + ANAYA + "\"}")).andExpect(status().isOk())
             .andExpect(jsonPath("$[?(@.houseId=='" + red + "')].length()").value(1)).andExpect(jsonPath("$[?(@.houseId=='" + red + "')].role").value(org.hamcrest.Matchers.hasItem("VICE_CAPTAIN")));
 
         // Moving to another house ends the post.
-        mvc.perform(json(put("/api/v1/houses/" + blue + "/members"), "dev-hl-7h1", "{\"studentId\":\"" + ANAYA + "\"}")).andExpect(status().isOk());
-        mvc.perform(as(get(leaders), "dev-hl-7h1")).andExpect(jsonPath("$[?(@.houseId=='" + red + "')]").isEmpty());
-        mvc.perform(post("/api/v1/houses/" + red + "/leaders/CAPTAIN/end").header("Authorization", dev("dev-hl-7h1"))).andExpect(status().isConflict())
+        mvc.perform(json(put("/api/v1/houses/" + blue + "/members"), "dev-hl-6b1", "{\"studentId\":\"" + ANAYA + "\"}")).andExpect(status().isOk());
+        mvc.perform(as(get(leaders), "dev-hl-6b1")).andExpect(jsonPath("$[?(@.houseId=='" + red + "')]").isEmpty());
+        mvc.perform(post("/api/v1/houses/" + red + "/leaders/CAPTAIN/end").header("Authorization", dev("dev-hl-6b1"))).andExpect(status().isConflict())
             .andExpect(jsonPath("$.code").value("no_holder"));
-        mvc.perform(json(put("/api/v1/houses/" + blue + "/leaders"), "dev-hl-7h1", captain)).andExpect(status().isOk());
-        mvc.perform(post("/api/v1/houses/" + blue + "/leaders/CAPTAIN/end").header("Authorization", dev("dev-hl-7h1"))).andExpect(status().isOk())
+        mvc.perform(json(put("/api/v1/houses/" + blue + "/leaders"), "dev-hl-6b1", captain)).andExpect(status().isOk());
+        mvc.perform(post("/api/v1/houses/" + blue + "/leaders/CAPTAIN/end").header("Authorization", dev("dev-hl-6b1"))).andExpect(status().isOk())
             .andExpect(jsonPath("$[?(@.houseId=='" + blue + "')]").isEmpty());
     }
 }

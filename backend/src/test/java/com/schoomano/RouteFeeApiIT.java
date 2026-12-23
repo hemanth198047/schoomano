@@ -37,40 +37,40 @@ class RouteFeeApiIT extends ApiITSupport {
 
     @Test
     void theRouteFeeIsInvoicedOncePerStudentOnTheRouteAndThenFixed() throws Exception {
-        staff("7g1", "dev-rf-7g1", "campus_admin");
-        staff("7g2", "dev-rf-7g2", "finance_officer");
-        String route = JsonPath.read(mvc.perform(json(post("/api/v1/campuses/" + CAMPUS + "/routes"), "dev-rf-7g1",
+        staff("6a1", "dev-rf-6a1", "campus_admin");
+        staff("6a2", "dev-rf-6a2", "finance_officer");
+        String route = JsonPath.read(mvc.perform(json(post("/api/v1/campuses/" + CAMPUS + "/routes"), "dev-rf-6a1",
             "{\"name\":\"IT Fee Route\",\"driverName\":\"Fee Driver\"}")).andExpect(status().isCreated())
             .andExpect(jsonPath("$.feePaise").value(0)).andReturn().getResponse().getContentAsString(), "$.id");
-        String stop = JsonPath.read(mvc.perform(json(post("/api/v1/routes/" + route + "/stops"), "dev-rf-7g1",
+        String stop = JsonPath.read(mvc.perform(json(post("/api/v1/routes/" + route + "/stops"), "dev-rf-6a1",
             "{\"name\":\"Fee Stop\",\"pickupTime\":\"07:15\"}")).andExpect(status().isCreated())
             .andReturn().getResponse().getContentAsString(), "$.stops[0].id");
-        String assignment = JsonPath.read(mvc.perform(json(post("/api/v1/academic-years/" + YEAR + "/transport-assignments"), "dev-rf-7g1",
+        String assignment = JsonPath.read(mvc.perform(json(post("/api/v1/academic-years/" + YEAR + "/transport-assignments"), "dev-rf-6a1",
             "{\"studentId\":\"" + ANAYA + "\",\"routeId\":\"" + route + "\",\"stopId\":\"" + stop + "\"}")).andExpect(status().isCreated())
             .andReturn().getResponse().getContentAsString(), "$.id");
         String batch = "transport-" + route + "-" + YEAR;
         try {
             String url = "/api/v1/routes/" + route + "/invoices";
             String due = "{\"academicYearId\":\"" + YEAR + "\",\"dueOn\":\"" + java.time.LocalDate.now().plusDays(14) + "\"}";
-            mvc.perform(json(post(url), "dev-rf-7g2", due)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("no_fee"));
-            mvc.perform(json(put("/api/v1/routes/" + route + "/fee"), "dev-rf-7g1", "{\"feePaise\":-1}")).andExpect(status().isBadRequest());
-            mvc.perform(json(put("/api/v1/routes/" + route + "/fee"), "dev-rf-7g2", "{\"feePaise\":240000}")).andExpect(status().isNotFound());
-            mvc.perform(json(put("/api/v1/routes/" + route + "/fee"), "dev-rf-7g1", "{\"feePaise\":240000}")).andExpect(status().isOk())
+            mvc.perform(json(post(url), "dev-rf-6a2", due)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("no_fee"));
+            mvc.perform(json(put("/api/v1/routes/" + route + "/fee"), "dev-rf-6a1", "{\"feePaise\":-1}")).andExpect(status().isBadRequest());
+            mvc.perform(json(put("/api/v1/routes/" + route + "/fee"), "dev-rf-6a2", "{\"feePaise\":240000}")).andExpect(status().isNotFound());
+            mvc.perform(json(put("/api/v1/routes/" + route + "/fee"), "dev-rf-6a1", "{\"feePaise\":240000}")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.feePaise").value(240000));
 
-            mvc.perform(json(post(url), "dev-rf-7g1", due)).andExpect(status().isNotFound());
+            mvc.perform(json(post(url), "dev-rf-6a1", due)).andExpect(status().isNotFound());
             mvc.perform(json(post(url), "dev-meera", due)).andExpect(status().isNotFound());
-            mvc.perform(json(post(url), "dev-rf-7g2", due)).andExpect(status().isOk())
+            mvc.perform(json(post(url), "dev-rf-6a2", due)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.invoiced").value(1)).andExpect(jsonPath("$.totalPaise").value(240000));
-            mvc.perform(json(post(url), "dev-rf-7g2", due)).andExpect(status().isOk())
+            mvc.perform(json(post(url), "dev-rf-6a2", due)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.invoiced").value(0)).andExpect(jsonPath("$.alreadyInvoiced").value(1));
             assertEquals(1, ownerCount("select count(*) from invoice where batch_key = '" + batch + "' and total_paise = 240000"));
             assertEquals(1, ownerCount("select count(*) from invoice_line l join invoice i on i.id = l.invoice_id where i.batch_key = '" + batch
                 + "' and l.description = 'Transport: IT Fee Route'"));
-            mvc.perform(json(put("/api/v1/routes/" + route + "/fee"), "dev-rf-7g1", "{\"feePaise\":100000}")).andExpect(status().isConflict())
+            mvc.perform(json(put("/api/v1/routes/" + route + "/fee"), "dev-rf-6a1", "{\"feePaise\":100000}")).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("fee_fixed"));
         } finally {
-            mvc.perform(post("/api/v1/transport-assignments/" + assignment + "/end").header("Authorization", dev("dev-rf-7g1")));
+            mvc.perform(post("/api/v1/transport-assignments/" + assignment + "/end").header("Authorization", dev("dev-rf-6a1")));
             ownerUpdate("""
                 alter table invoice_line disable trigger invoice_line_immutable;
                 delete from invoice_line where invoice_id in (select id from invoice where batch_key = '%1$s');
