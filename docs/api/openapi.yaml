@@ -5031,6 +5031,9 @@ paths:
   /api/v1/admission-steps/{id}/cancel:
     post:
       summary: Cancel a scheduled step
+  /api/v1/academic-years/{yearId}/budgets/carry-over:
+    post:
+      summary: Start a year's budgets from an earlier year of the same campus, same amounts or only what was left
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

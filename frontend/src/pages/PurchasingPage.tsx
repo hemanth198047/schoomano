@@ -3,6 +3,7 @@ import { ApiError, apiRequest } from '../api/client';
 import type {
   WorkflowChain,
   AcademicStructure,
+  AcademicYear,
   Budget,
   Campus,
   Me,
@@ -83,7 +84,13 @@ export function PurchasingPage({
             <EmptyState title="No academic year yet" />
           )}
           {structure.status === 'ready' && structure.data.year && campusId !== null && (
-            <Body key={structure.data.year.id} me={me} campusId={campusId} yearId={structure.data.year.id} />
+            <Body
+              key={structure.data.year.id}
+              me={me}
+              campusId={campusId}
+              yearId={structure.data.year.id}
+              years={structure.data.years}
+            />
           )}
         </>
       )}
@@ -91,7 +98,17 @@ export function PurchasingPage({
   );
 }
 
-function Body({ me, campusId, yearId }: { me: Me; campusId: string; yearId: string }) {
+function Body({
+  me,
+  campusId,
+  yearId,
+  years,
+}: {
+  me: Me;
+  campusId: string;
+  yearId: string;
+  years: AcademicYear[];
+}) {
   const [budgets, reloadBudgets] = useApiResource<Budget[]>(`/api/v1/academic-years/${yearId}/budgets`);
   const [requests, reloadRequests] = useApiResource<PurchaseRequest[]>(
     `/api/v1/academic-years/${yearId}/purchase-requests`,
@@ -123,6 +140,13 @@ function Body({ me, campusId, yearId }: { me: Me; campusId: string; yearId: stri
             </ul>
           ))}
         {canSetBudgets(me) && <BudgetForm yearId={yearId} onSaved={reloadBudgets} />}
+        {canSetBudgets(me) && (
+          <BudgetCarryOver
+            yearId={yearId}
+            others={years.filter((y) => y.id !== yearId)}
+            onDone={reloadBudgets}
+          />
+        )}
         {canSetBudgets(me) && (
           <VendorForm
             campusId={campusId}
@@ -614,5 +638,61 @@ function RequestRow({ me, r, onChanged }: { me: Me; r: PurchaseRequest; onChange
           </div>
         )}
     </li>
+  );
+}
+
+function BudgetCarryOver({
+  yearId,
+  others,
+  onDone,
+}: {
+  yearId: string;
+  others: AcademicYear[];
+  onDone: () => void;
+}) {
+  const session = useApiSession();
+  const [from, setFrom] = useState('');
+  const [mode, setMode] = useState<'SAME' | 'UNSPENT'>('SAME');
+  const [error, setError] = useState<string | null>(null);
+  if (others.length === 0) return null;
+  const chosen = from || others[0]!.id;
+  async function run() {
+    setError(null);
+    try {
+      await apiRequest(session, `/api/v1/academic-years/${yearId}/budgets/carry-over`, {
+        method: 'POST',
+        body: { fromYearId: chosen, mode },
+      });
+      onDone();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.detail : 'Something went wrong. Try again.');
+    }
+  }
+  return (
+    <div className="form form--inline" role="group" aria-label="Start from an earlier year">
+      <Field label="Carry budgets from">
+        {(p) => (
+          <select {...p} value={chosen} onChange={(e) => setFrom(e.target.value)}>
+            {others.map((y) => (
+              <option key={y.id} value={y.id}>
+                {y.label}
+              </option>
+            ))}
+          </select>
+        )}
+      </Field>
+      <Field label="Carry">
+        {(p) => (
+          <select {...p} value={mode} onChange={(e) => setMode(e.target.value as 'SAME' | 'UNSPENT')}>
+            <option value="SAME">The same amounts</option>
+            <option value="UNSPENT">Only what was left</option>
+          </select>
+        )}
+      </Field>
+      <Button variant="quiet" onClick={() => void run()}>
+        Carry budgets
+      </Button>
+      {error && <p role="alert">{error}</p>}
+    </div>
   );
 }

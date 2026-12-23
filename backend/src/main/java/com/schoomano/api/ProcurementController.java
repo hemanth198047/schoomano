@@ -165,6 +165,40 @@ public class ProcurementController {
         });
     }
 
+    public record CarryOver(@NotNull UUID fromYearId, @NotNull @jakarta.validation.constraints.Pattern(regexp = "^(SAME|UNSPENT)$") String mode) { }
+
+    /**
+     * Starts a year's budgets from an earlier year of the same campus: SAME repeats each amount, UNSPENT takes what was left
+     * (amount less what was approved). A category that already has a budget in this year is left alone.
+     */
+    @PostMapping("/academic-years/{yearId}/budgets/carry-over")
+    public List<BudgetView> carryOver(RequestContext ctx, @PathVariable UUID yearId, @Valid @RequestBody CarryOver req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            AcademicAccess.Year year = access.loadYear(jdbc, ctx, yearId);
+            authz.requireOrNotFound(jdbc, ctx, Permission.BUDGET_MANAGE, Resource.ordinary("budget", null, access.campusPath(jdbc, ctx, year.campusId()), null));
+            if (req.fromYearId().equals(yearId)) {
+                throw ApiException.badRequest("same_year", "Choose an earlier year to carry from.");
+            }
+            AcademicAccess.Year from = access.loadYear(jdbc, ctx, req.fromYearId());
+            if (!from.campusId().equals(year.campusId())) {
+                throw ApiException.badRequest("other_campus", "Both years must be on the same campus.");
+            }
+            int made = jdbc.update("""
+                insert into budget (tenant_id, campus_id, academic_year_id, category, amount_paise)
+                select b.tenant_id, b.campus_id, ?, b.category,
+                       case when ? = 'SAME' then b.amount_paise
+                            else b.amount_paise - coalesce((select sum(r.amount_paise) from purchase_request r where r.budget_id = b.id and r.status in ('APPROVED','PAID')), 0) end
+                  from budget b
+                 where b.academic_year_id = ? and b.campus_id = ?
+                   and (? = 'SAME' or b.amount_paise - coalesce((select sum(r.amount_paise) from purchase_request r where r.budget_id = b.id and r.status in ('APPROVED','PAID')), 0) > 0)
+                on conflict (tenant_id, campus_id, academic_year_id, category) do nothing
+                """, yearId, req.mode(), req.fromYearId(), year.campusId(), req.mode());
+            audit.write(jdbc, ctx, "procurement.budget_carried", "academic_year", yearId.toString(), "SUCCESS", null,
+                Map.of("fromYearId", req.fromYearId().toString(), "mode", req.mode(), "created", made));
+            return jdbc.query(BUDGET_SQL + " where b.academic_year_id = ? group by b.id order by b.category", (rs, i) -> budgetRow(rs), yearId);
+        });
+    }
+
     @GetMapping("/academic-years/{yearId}/budgets")
     public List<BudgetView> budgets(RequestContext ctx, @PathVariable UUID yearId) {
         return tenantTx.run(ctx.tenant(), jdbc -> {

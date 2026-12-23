@@ -87,6 +87,34 @@ describe('PurchasingPage', () => {
     expect(screen.queryByRole('button', { name: /Approve/ })).not.toBeInTheDocument();
   });
 
+  it('lets the office start a year from an earlier year budgets', async () => {
+    const calls = stubFetch((url, init) => {
+      if (url.includes('/academic-structure'))
+        return {
+          body: {
+            ...structure,
+            years: [
+              structure.year,
+              { id: 'y0', label: '2025-26', startsOn: '2025-04-01', endsOn: '2026-03-31', status: 'CLOSED' },
+            ],
+          },
+        };
+      if (url.endsWith('/carry-over') && init.method === 'POST') return { body: [budget] };
+      if (url.includes('/budgets')) return { body: [budget] };
+      if (url.includes('/vendors')) return { body: [] };
+      if (url.includes('/purchase-requests')) return { body: [] };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const user = userEvent.setup();
+    renderWithApp(
+      <PurchasingPage me={person('finance_officer', 'Fin')} campuses={campuses} selectedCampusId="n" />,
+    );
+    await user.selectOptions(await screen.findByLabelText('Carry'), 'UNSPENT');
+    await user.click(screen.getByRole('button', { name: 'Carry budgets' }));
+    const post = calls.find((c) => c.url.endsWith('/carry-over'));
+    expect(JSON.parse(String(post?.init.body))).toEqual({ fromYearId: 'y0', mode: 'UNSPENT' });
+  });
+
   it('lets a teacher raise a request and finance record the payment', async () => {
     const calls = stubFetch((url, init) => {
       if (url.includes('/academic-structure')) return { body: structure };
