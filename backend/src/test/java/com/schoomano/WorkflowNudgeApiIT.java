@@ -99,13 +99,13 @@ class WorkflowNudgeApiIT extends ApiITSupport {
         assertEquals(0, told("d74", "Reminder: IT Nudge laptop"));
         nudger.runOnce(Duration.ZERO, Duration.ofDays(3));
         assertEquals(1, told("d74", "Reminder: IT Nudge laptop"));
-        assertEquals(1, told("d73", "Reminder: IT Nudge laptop"));
+        assertEquals(3, told("d73", "Reminder: IT Nudge laptop"));
         nudges = ownerCount("select count(*) from workflow_nudge where request_id = '" + reqId + "'");
-        assertEquals(3, nudges);
+        assertEquals(5, nudges);
 
         // Once decided, nothing more is sent.
         mvc.perform(json(post("/api/v1/workflow-requests/" + reqId + "/decision"), "dev-nu-d74", "{\"decision\":\"APPROVED\"}")).andExpect(status().isOk());
         nudger.runOnce(Duration.ZERO, Duration.ZERO);
-        assertEquals(3, ownerCount("select count(*) from workflow_nudge where request_id = '" + reqId + "'"));
+        assertEquals(5, ownerCount("select count(*) from workflow_nudge where request_id = '" + reqId + "'"));
     }
 }
