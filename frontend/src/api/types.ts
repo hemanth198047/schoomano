@@ -1642,3 +1642,35 @@ export interface AttachedFile {
   by: string;
   at: string;
 }
+
+export interface SchoolFigures {
+  yearId: string;
+  from: string;
+  to: string;
+  homework: {
+    set: number;
+    cancelled: number;
+    expected: number;
+    handedIn: number;
+    handedInPercent: number | null;
+    classes: { section: string; expected: number; handedIn: number; percent: number | null }[];
+    hiddenSmallClasses: number;
+  };
+  admissions: {
+    enquiries: number;
+    applied: number;
+    offered: number;
+    enrolled: number;
+    enrolledPercent: number | null;
+  };
+  staff: {
+    activeStaff: number;
+    leftStaff: number;
+    leaveRequests: number;
+    leaveDays: number;
+    byType: { type: string; requests: number; days: number }[];
+    attendanceMarks: number;
+    attendancePresent: number;
+    attendancePercent: number | null;
+  };
+}

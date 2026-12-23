@@ -5066,6 +5066,9 @@ paths:
   /api/v1/contracts/{id}/files/{fileId}:
     get:
       summary: Download a contract document
+  /api/v1/academic-years/{yearId}/analytics/school:
+    get:
+      summary: Homework, admissions and staff and leave figures for a range (up to three months); classes under five children are counted, not listed
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

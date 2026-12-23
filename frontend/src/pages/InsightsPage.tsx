@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { AcademicStructure, AnalyticsOverview, Campus, Me } from '../api/types';
+import type { AcademicStructure, AnalyticsOverview, Campus, Me, SchoolFigures } from '../api/types';
 import { useApiResource } from '../app/useApiResource';
 import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
@@ -12,7 +12,7 @@ export const canSeeInsights = (me: Me) =>
 const todayIst = () => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
 const daysBefore = (iso: string, n: number) =>
   new Date(Date.parse(`${iso}T00:00:00Z`) - n * 86400000).toISOString().slice(0, 10);
-const pct = (p: number | null) => (p === null ? 'no marks' : `${p}%`);
+const pct = (p: number | null) => (p === null ? 'no data' : `${p}%`);
 
 export function InsightsPage({
   me,
@@ -95,6 +95,7 @@ function Overview({ yearId }: { yearId: string }) {
       {valid && data.status === 'loading' && <LoadingState label="Calculating" />}
       {valid && data.status === 'error' && <ErrorState error={data.error} onRetry={reload} />}
       {valid && data.status === 'ready' && <Figures d={data.data} />}
+      {valid && <SchoolFiguresSection yearId={yearId} from={from} to={to} />}
     </>
   );
 }
@@ -187,6 +188,60 @@ function Figures({ d }: { d: AnalyticsOverview }) {
             </li>
           </ul>
         )}
+      </section>
+    </>
+  );
+}
+
+/** B164: homework, admissions and staff figures for the same range. */
+function SchoolFiguresSection({ yearId, from, to }: { yearId: string; from: string; to: string }) {
+  const [data] = useApiResource<SchoolFigures>(
+    `/api/v1/academic-years/${yearId}/analytics/school?from=${from}&to=${to}`,
+  );
+  if (data.status !== 'ready' || !data.data.homework) return null;
+  const { homework: h, admissions: a, staff: s } = data.data;
+  return (
+    <>
+      <section aria-labelledby="hw-h">
+        <h2 id="hw-h">Homework</h2>
+        <p>
+          {h.set} set and {h.cancelled} cancelled with a due date in this range; {h.handedIn} of {h.expected}{' '}
+          pieces handed in ({pct(h.handedInPercent)}).
+        </p>
+        {h.classes.length > 0 && (
+          <ul className="plain-list" aria-label="Homework by class">
+            {h.classes.map((c) => (
+              <li key={c.section}>
+                {c.section}: {c.handedIn} of {c.expected} ({pct(c.percent)})
+              </li>
+            ))}
+          </ul>
+        )}
+        {h.hiddenSmallClasses > 0 && (
+          <p className="muted">
+            {h.hiddenSmallClasses} {h.hiddenSmallClasses === 1 ? 'class' : 'classes'} with fewer than five
+            children not listed.
+          </p>
+        )}
+      </section>
+      <section aria-labelledby="adm-h">
+        <h2 id="adm-h">Admissions in this range</h2>
+        <p>
+          {a.enquiries} enquiries, {a.applied} applied, {a.offered} offered, {a.enrolled} enrolled (
+          {pct(a.enrolledPercent)}
+          ).
+        </p>
+      </section>
+      <section aria-labelledby="staff-fig-h">
+        <h2 id="staff-fig-h">Staff and leave</h2>
+        <p>
+          {s.activeStaff} staff in service, {s.leftStaff} have left. {s.leaveRequests} approved leaves
+          covering {s.leaveDays} days
+          {s.byType.length > 0
+            ? ` (${s.byType.map((k) => `${k.type.toLowerCase()} ${k.days}`).join(', ')})`
+            : ''}
+          . Staff attendance {pct(s.attendancePercent)} over {s.attendanceMarks} marks.
+        </p>
       </section>
     </>
   );

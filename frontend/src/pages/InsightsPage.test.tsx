@@ -49,6 +49,32 @@ const overview = {
   },
 };
 
+const school = {
+  yearId: 'y1',
+  from: '2026-11-01',
+  to: '2026-11-27',
+  homework: {
+    set: 12,
+    cancelled: 1,
+    expected: 300,
+    handedIn: 270,
+    handedInPercent: 90,
+    classes: [{ section: 'Grade 6 A', expected: 150, handedIn: 140, percent: 93.3 }],
+    hiddenSmallClasses: 2,
+  },
+  admissions: { enquiries: 30, applied: 20, offered: 12, enrolled: 9, enrolledPercent: 30 },
+  staff: {
+    activeStaff: 40,
+    leftStaff: 2,
+    leaveRequests: 6,
+    leaveDays: 9.5,
+    byType: [{ type: 'CASUAL', requests: 6, days: 9.5 }],
+    attendanceMarks: 800,
+    attendancePresent: 760,
+    attendancePercent: 95,
+  },
+};
+
 describe('InsightsPage', () => {
   it('is for the principal and the office only', () => {
     expect(canSeeInsights(person('principal'))).toBe(true);
@@ -58,6 +84,7 @@ describe('InsightsPage', () => {
   it('shows enrolment, attendance by class and day, and fees in words and numbers', async () => {
     const calls = stubFetch((url) => {
       if (url.includes('/academic-structure')) return { body: structure };
+      if (url.includes('/analytics/school')) return { body: school };
       if (url.includes('/analytics')) return { body: overview };
       return { status: 404, body: { code: 'not_found', detail: 'no' } };
     });
@@ -71,6 +98,10 @@ describe('InsightsPage', () => {
     expect(calls.some((c) => /analytics\?from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}/.test(c.url))).toBe(
       true,
     );
+    expect(await screen.findByText(/12 set and 1 cancelled/)).toBeInTheDocument();
+    expect(screen.getByText(/2 classes with fewer than five children not listed/)).toBeInTheDocument();
+    expect(screen.getByText(/30 enquiries, 20 applied, 12 offered, 9 enrolled/)).toBeInTheDocument();
+    expect(screen.getByText(/40 staff in service/)).toBeInTheDocument();
     expect(await axeViolations(container)).toEqual([]);
   });
 
