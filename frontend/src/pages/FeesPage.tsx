@@ -13,6 +13,7 @@ import type {
 import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
+import { BooksPanel } from './BooksPanel';
 import { CreditNotes } from './CreditNotes';
 import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
@@ -209,6 +210,7 @@ function OfficeFees({
             />
           )}
           <ReconciliationPanel campusId={campusId} />
+          {manage && <BooksPanel campusId={campusId} />}
         </>
       )}
     </section>

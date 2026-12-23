@@ -1800,3 +1800,50 @@ export interface PurchaseOrder {
   deliveryDays: number | null;
   quoteNote: string | null;
 }
+
+export interface LedgerEntry {
+  kind: 'PAYMENT' | 'REFUND' | 'VENDOR_PAYMENT';
+  id: string;
+  on: string;
+  account: string;
+  direction: 'IN' | 'OUT';
+  amountPaise: number;
+  reference: string | null;
+  text: string;
+  matched: boolean;
+}
+export interface Ledger {
+  from: string;
+  to: string;
+  entries: LedgerEntry[];
+  accounts: { account: string; inPaise: number; outPaise: number }[];
+  inPaise: number;
+  outPaise: number;
+  netPaise: number;
+}
+export interface ConsolidatedFinance {
+  from: string;
+  to: string;
+  campuses: { campusId: string; campus: string; inPaise: number; outPaise: number; netPaise: number }[];
+  inPaise: number;
+  outPaise: number;
+  netPaise: number;
+}
+export interface BankReconciliation {
+  from: string;
+  to: string;
+  lines: {
+    id: string;
+    onDate: string;
+    description: string;
+    amountPaise: number;
+    reference: string | null;
+    matchedKind: string | null;
+    matchedId: string | null;
+    matchedText: string | null;
+    suggestions: { kind: string; id: string; on: string; text: string }[];
+  }[];
+  unmatchedLines: number;
+  unmatchedEntries: number;
+  unmatchedLinesPaise: number;
+}

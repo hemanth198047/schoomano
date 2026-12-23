@@ -5251,6 +5251,38 @@ paths:
       responses:
         '200': { description: Order }
         '409': { description: not_approved }
+  /api/v1/campuses/{campusId}/ledger:
+    get:
+      summary: Every recorded movement of money for a range (fee payments in, refunds and vendor payments out), by account, with whether a bank line is matched
+      responses:
+        '200': { description: Ledger }
+        '400': { description: invalid_range (up to a year) }
+  /api/v1/finance/consolidated:
+    get:
+      summary: In, out and net per campus where the person manages fees, with totals
+      responses:
+        '200': { description: Totals }
+  /api/v1/campuses/{campusId}/bank-lines:
+    post:
+      summary: Add up to 500 bank statement lines; a line already added is skipped
+      responses:
+        '201': { description: Added and skipped counts }
+  /api/v1/campuses/{campusId}/bank-reconciliation:
+    get:
+      summary: Bank lines in a range with suggested records of the same amount within five days, and what is unmatched on both sides
+      responses:
+        '200': { description: Reconciliation }
+  /api/v1/bank-lines/{id}/match:
+    post:
+      summary: Match a bank line to a payment, refund or vendor payment; amount, direction and campus must agree
+      responses:
+        '200': { description: Matched }
+        '409': { description: match_rejected or already_matched }
+  /api/v1/bank-lines/{id}/unmatch:
+    post:
+      summary: Undo a match
+      responses:
+        '200': { description: Unmatched }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
