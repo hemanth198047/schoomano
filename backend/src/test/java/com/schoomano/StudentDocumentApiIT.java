@@ -24,7 +24,7 @@ class StudentDocumentApiIT extends ApiITSupport {
     static final String DOCS = "/api/v1/students/" + ANAYA + "/documents";
     static final byte[] PDF = "%PDF-1.7\nthe birth certificate".getBytes(StandardCharsets.US_ASCII);
 
-    private static MockHttpServletRequestBuilder upload(String who, String name, String declared, byte[] bytes, String kind) {
+    private static org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder<?> upload(String who, String name, String declared, byte[] bytes, String kind) {
         return multipart(DOCS).file(new MockMultipartFile("file", name, declared, bytes)).param("kind", kind).header("Authorization", dev(who));
     }
 

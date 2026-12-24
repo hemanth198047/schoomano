@@ -1,7 +1,7 @@
 package com.schoomano.api;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import com.schoomano.domain.access.AccessDecision;
 import com.schoomano.domain.access.GuardianCapability;
 import com.schoomano.domain.access.GuardianLink;

@@ -1,7 +1,7 @@
 package com.schoomano.api;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.schoomano.domain.access.Permission;
 import com.schoomano.domain.access.Resource;
 import com.schoomano.domain.attendance.AttendanceStatus;
@@ -314,7 +314,7 @@ public class AttendanceController {
     private String write(BatchResult r) {
         try {
             return json.writeValueAsString(r);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException(e);
         }
     }
@@ -322,7 +322,7 @@ public class AttendanceController {
     private BatchResult read(String text) {
         try {
             return json.readValue(text, BatchResult.class);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException(e);
         }
     }
@@ -334,7 +334,7 @@ public class AttendanceController {
                 insert into outbox_event (tenant_id, aggregate_type, aggregate_id, event_type, payload)
                 values (?, ?, ?, ?, ?::jsonb)
                 """, ctx.tenant().value(), aggregateType, aggregateId, event, json.writeValueAsString(payload));
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException(e);
         }
     }

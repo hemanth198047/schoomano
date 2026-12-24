@@ -1,7 +1,7 @@
 package com.schoomano.security;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.schoomano.platform.ApiException;
 import com.schoomano.platform.TenantTx;
 import java.nio.charset.StandardCharsets;
@@ -54,7 +54,7 @@ public class IdempotencyService {
             case "REPLAY" -> {
                 try {
                     return new Once<>(json.readValue(begin.body(), type), true);
-                } catch (JsonProcessingException e) {
+                } catch (JacksonException e) {
                     throw new IllegalStateException("stored answer cannot be read", e);
                 }
             }
@@ -69,7 +69,7 @@ public class IdempotencyService {
             finish(scope, key, stored, 201, json.writeValueAsString(value), "application/json");
             kept = true;
             return new Once<>(value, false);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("answer cannot be stored", e);
         } finally {
             if (!kept) {

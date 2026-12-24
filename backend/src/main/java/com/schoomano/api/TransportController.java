@@ -1,7 +1,7 @@
 package com.schoomano.api;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.schoomano.domain.access.Permission;
 import com.schoomano.domain.access.Resource;
 import com.schoomano.domain.tenancy.ScopePath;
@@ -564,7 +564,7 @@ public class TransportController {
         try {
             jdbc.update("insert into outbox_event (tenant_id, aggregate_type, aggregate_id, event_type, payload) values (?, 'student', ?, ?, ?::jsonb)",
                 ctx.tenant().value(), studentId.toString(), event, json.writeValueAsString(payload));
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException(e);
         }
     }

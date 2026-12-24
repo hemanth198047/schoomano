@@ -1,6 +1,6 @@
 package com.schoomano.api;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.schoomano.domain.academic.GradeScale;
 import com.schoomano.domain.tenancy.ScopeLevel;
 import com.schoomano.platform.ApiException;

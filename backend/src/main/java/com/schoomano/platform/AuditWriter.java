@@ -1,7 +1,7 @@
 package com.schoomano.platform;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.schoomano.domain.access.AccessPolicy;
 import java.util.Map;
 import java.util.UUID;
@@ -36,7 +36,7 @@ public class AuditWriter {
     private String toJson(Map<String, ?> details) {
         try {
             return json.writeValueAsString(details == null ? Map.of() : details);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("audit details not serialisable", e);
         }
     }

@@ -1,7 +1,7 @@
 package com.schoomano.api;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.schoomano.domain.academic.GradeScale;
 import com.schoomano.domain.access.Permission;
 import com.schoomano.domain.access.Resource;
@@ -759,7 +759,7 @@ public class AssessmentController {
     private Map<String, String> coMap(String text) {
         Map<String, String> out = new java.util.TreeMap<>();
         if (text != null) {
-            parse(text).fields().forEachRemaining(e -> out.put(e.getKey(), e.getValue().asText()));
+            parse(text).properties().forEach(e -> out.put(e.getKey(), e.getValue().asText()));
         }
         return out;
     }
@@ -767,7 +767,7 @@ public class AssessmentController {
     private JsonNode parse(String text) {
         try {
             return json.readTree(text);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+        } catch (tools.jackson.core.JacksonException e) {
             throw new IllegalStateException(e);
         }
     }
@@ -775,7 +775,7 @@ public class AssessmentController {
     private String write(Object value) {
         try {
             return json.writeValueAsString(value);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+        } catch (tools.jackson.core.JacksonException e) {
             throw new IllegalStateException(e);
         }
     }

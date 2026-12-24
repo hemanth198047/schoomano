@@ -1,7 +1,7 @@
 package com.schoomano.platform;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.URI;
@@ -97,7 +97,7 @@ public class WebhookDispatcher {
         try {
             envelope.put("data", json.readTree(d.payload()));
             return json.writeValueAsString(envelope);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("event payload is not valid JSON", e);
         }
     }

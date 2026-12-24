@@ -1,7 +1,7 @@
 package com.schoomano.imports;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import com.schoomano.domain.imports.StudentImport;
 import com.schoomano.domain.imports.StudentImport.Action;
 import com.schoomano.domain.imports.StudentImport.Contact;

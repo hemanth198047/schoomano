@@ -1,6 +1,6 @@
 package com.schoomano.api;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.schoomano.domain.academic.DateRange;
 import com.schoomano.domain.academic.RolloverPlanner;
 import com.schoomano.domain.academic.TermRules;

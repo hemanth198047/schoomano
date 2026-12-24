@@ -1,8 +1,8 @@
 package com.schoomano.api;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.schoomano.domain.access.Permission;
 import com.schoomano.domain.access.Resource;
 import com.schoomano.domain.fees.Concessions;
@@ -763,7 +763,7 @@ public class FeeController {
         JsonNode n;
         try {
             n = json.readTree(body);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw ApiException.badRequest("invalid_event", "The event could not be read.");
         }
         String event = text(n, "eventId");
@@ -990,7 +990,7 @@ public class FeeController {
     private String write(Map<String, Object> m) {
         try {
             return json.writeValueAsString(m);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException(e);
         }
     }
