@@ -22,6 +22,7 @@ export const en = {
   'nav.facilities': 'Facilities',
   'nav.library': 'Library',
   'nav.food': 'Food',
+  'nav.hostel': 'Hostel',
   'nav.compliance': 'Compliance',
   'nav.insights': 'Insights',
   'nav.visitors': 'Visitors',

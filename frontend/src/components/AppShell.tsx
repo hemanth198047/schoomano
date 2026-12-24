@@ -33,6 +33,7 @@ const nav: { to: string; label: MessageKey }[] = [
   { to: '/facilities', label: 'nav.facilities' },
   { to: '/library', label: 'nav.library' },
   { to: '/food', label: 'nav.food' },
+  { to: '/hostel', label: 'nav.hostel' },
   { to: '/compliance', label: 'nav.compliance' },
   { to: '/insights', label: 'nav.insights' },
   { to: '/visitors', label: 'nav.visitors' },

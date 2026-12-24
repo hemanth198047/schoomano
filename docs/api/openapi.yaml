@@ -5552,6 +5552,37 @@ paths:
   /api/v1/food/menu/{menuId}/servings:
     post:
       summary: Record a child as served; refused with allergen_clash when the meal contains an allergen they avoid
+  /api/v1/campuses/{campusId}/hostel/rooms:
+    get:
+      summary: Rooms with beds taken (HOSTEL_READ)
+    post:
+      summary: Add a room (HOSTEL_MANAGE)
+  /api/v1/hostel/rooms/{roomId}:
+    put:
+      summary: Rename, resize or close a room (not while boarders are in it)
+  /api/v1/campuses/{campusId}/hostel/residents:
+    get:
+      summary: Boarders and their rooms (HOSTEL_READ, audited)
+  /api/v1/hostel/rooms/{roomId}/allotments:
+    post:
+      summary: Place an enrolled child in a room (one room at a time, within capacity)
+  /api/v1/hostel/allotments/{allotmentId}/end:
+    post:
+      summary: End an allotment (not while the child is signed out)
+  /api/v1/students/{studentId}/hostel/outings:
+    post:
+      summary: Sign a boarder out with an expected return
+  /api/v1/hostel/outings/{outingId}/back:
+    post:
+      summary: Record the return
+  /api/v1/campuses/{campusId}/hostel/outings:
+    get:
+      summary: Boarders who are out now, with a late flag
+  /api/v1/campuses/{campusId}/hostel/roll-call:
+    get:
+      summary: The night roll call for a day
+    put:
+      summary: Mark boarders present, out or absent
   /api/v1/activities/{id}/leaders:
     post:
       summary: Appoint a member of campus staff as a leader (at most three)

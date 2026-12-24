@@ -2081,3 +2081,40 @@ export interface FoodNeed {
   diet: string;
   note: string | null;
 }
+
+export interface HostelRoom {
+  id: string;
+  name: string;
+  capacity: number;
+  occupied: number;
+  active: boolean;
+}
+
+export interface HostelResident {
+  allotmentId: string;
+  roomId: string;
+  room: string;
+  studentId: string;
+  student: string;
+  since: string;
+  outNow: boolean;
+}
+
+export interface HostelOuting {
+  id: string;
+  studentId: string;
+  student: string;
+  outAt: string;
+  expectedBack: string;
+  reason: string;
+  inAt: string | null;
+  late: boolean;
+}
+
+export interface HostelRollLine {
+  studentId: string;
+  student: string;
+  room: string;
+  outNow: boolean;
+  status: string | null;
+}
