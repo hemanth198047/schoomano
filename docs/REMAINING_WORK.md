@@ -45,4 +45,4 @@ the lawyer's review (D7) and everything that depends on it (audit, safeguarding 
 real phone, Windows and macOS runs; native review of Hindi and State-language text; the pilot school.
 
 ## Added back on 2026-12-24 (in progress)
-M20 library (B208, built), M22 food, M23 hostel, M28 AI assistance (off by default).
+M20 library (B208, built), M22 food (B209, built), M23 hostel, M28 AI assistance (off by default).

@@ -2064,3 +2064,20 @@ export interface LibraryLoan {
   overdue: boolean;
   daysOverdue: number;
 }
+
+export interface FoodMenu {
+  id: string;
+  date: string;
+  meal: string;
+  dishes: string;
+  allergens: string[];
+  served: number;
+}
+
+export interface FoodNeed {
+  studentId: string;
+  student: string;
+  avoid: string[];
+  diet: string;
+  note: string | null;
+}

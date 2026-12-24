@@ -5535,6 +5535,23 @@ paths:
   /api/v1/campuses/{campusId}/library/borrowers/{personId}/loans:
     get:
       summary: Everything one person has borrowed (LIBRARY_MANAGE)
+  /api/v1/campuses/{campusId}/food/menu:
+    get:
+      summary: The menu for the coming days (FOOD_READ)
+    put:
+      summary: Set a meal's dishes and allergens (FOOD_MANAGE)
+  /api/v1/campuses/{campusId}/food/needs:
+    get:
+      summary: Children with a recorded dietary need (FOOD_MANAGE, audited)
+  /api/v1/students/{studentId}/meal-needs:
+    put:
+      summary: Record the allergens a child avoids and their diet (FOOD_MANAGE at the child's campus)
+  /api/v1/food/menu/{menuId}/clashes:
+    get:
+      summary: Enrolled children who must not be served this meal (FOOD_MANAGE, audited)
+  /api/v1/food/menu/{menuId}/servings:
+    post:
+      summary: Record a child as served; refused with allergen_clash when the meal contains an allergen they avoid
   /api/v1/activities/{id}/leaders:
     post:
       summary: Appoint a member of campus staff as a leader (at most three)

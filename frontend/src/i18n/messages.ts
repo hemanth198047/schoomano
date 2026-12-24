@@ -21,6 +21,7 @@ export const en = {
   'nav.trips': 'Trips',
   'nav.facilities': 'Facilities',
   'nav.library': 'Library',
+  'nav.food': 'Food',
   'nav.compliance': 'Compliance',
   'nav.insights': 'Insights',
   'nav.visitors': 'Visitors',
