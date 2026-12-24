@@ -36,7 +36,7 @@ web (mobile where useful), tests, docs, CI. The detail for each module is in its
 23. **M25 analytics** (M): ~~assessment figures, trends, campus comparison, CSV export, saved views, threshold lists~~ (B171), ~~homework, admissions, staff and leave figures, hiding small groups~~ (B164), mobile screen; still open: pushing alerts to people, charts, scheduled reports.
 24. **M27 integration** (M): close the DNS rebinding gap in the webhook client, ~~replay of old deliveries~~ (B176), ~~per-key scope~~ (B185), ~~rate limits, usage log~~ (B179), move older idempotency keys onto the common filter, campus-specific endpoints.
 25. **M30 operations** (M): support-staff identity management, a platform-side console for support, dashboards and metrics, the alert channels' code (sending waits on providers).
-26. **Mobile staff screens** (L): the web-only staff features that make sense on a phone, chosen after Wave A.
+26. **Mobile staff screens** (L): the web-only staff features that make sense on a phone: ~~approvals~~, ~~teacher attendance~~, ~~front gate~~ (B187) are done; others (for example leave requests, announcing a guest) can follow if wanted.
 27. **Spring Boot 3.5 to 4.0** (L): after all feature work, so the upgrade is done once.
 
 ## Not on this list (needs an outside party)

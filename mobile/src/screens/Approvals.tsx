@@ -14,7 +14,17 @@ import { Body, Button, Card, Heading, Notice, colors } from '../ui';
 const oops = (e: unknown) => (e instanceof ApiError ? e.detail : 'Something went wrong.');
 
 /** The approvals waiting for a principal, campus office or school administrator, to approve or reject from the phone. */
-export function Approvals({ client, me, onSignOut }: { client: Client; me: Me; onSignOut: () => void }) {
+export function Approvals({
+  client,
+  me,
+  onSignOut,
+  onOpenGate,
+}: {
+  client: Client;
+  me: Me;
+  onSignOut: () => void;
+  onOpenGate?: () => void;
+}) {
   const [rows, setRows] = useState<PendingRequest[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -53,6 +63,7 @@ export function Approvals({ client, me, onSignOut }: { client: Client; me: Me; o
       ))}
       <View style={{ height: 12 }} />
       <Button label="Refresh" quiet onPress={() => void load()} />
+      {onOpenGate && <Button label="Front gate" quiet onPress={onOpenGate} />}
       <Button label="Sign out" quiet onPress={onSignOut} />
     </ScrollView>
   );

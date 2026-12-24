@@ -14,6 +14,8 @@ import {
 } from './src/platform/staffSignIn';
 import { deviceStore, secureTokenStore } from './src/platform/stores';
 import { Approvals } from './src/screens/Approvals';
+import { GateDesk } from './src/screens/GateDesk';
+import { isGateStaff } from './src/core/gate';
 import { ParentHome } from './src/screens/ParentHome';
 import { SignIn } from './src/screens/SignIn';
 import { TeacherAttendance } from './src/screens/TeacherAttendance';
@@ -28,6 +30,7 @@ type Phase =
 /** Which screens appear is decided by what the server says the person is, not by a choice made in the app. */
 export default function App() {
   const [phase, setPhase] = useState<Phase>({ name: 'starting' });
+  const [atGate, setAtGate] = useState(false);
   const client = useMemo(
     () =>
       createClient({
@@ -92,8 +95,19 @@ export default function App() {
       {phase.name === 'ready' && modeOf(phase.me) === 'parent' && (
         <ParentHome client={client} me={phase.me} onSignOut={signOut} />
       )}
-      {phase.name === 'ready' && modeOf(phase.me) === 'approver' && (
-        <Approvals client={client} me={phase.me} onSignOut={signOut} />
+      {phase.name === 'ready' && modeOf(phase.me) === 'gate' && (
+        <GateDesk client={client} me={phase.me} onSignOut={signOut} />
+      )}
+      {phase.name === 'ready' && modeOf(phase.me) === 'approver' && !atGate && (
+        <Approvals
+          client={client}
+          me={phase.me}
+          onSignOut={signOut}
+          onOpenGate={isGateStaff(phase.me) ? () => setAtGate(true) : undefined}
+        />
+      )}
+      {phase.name === 'ready' && modeOf(phase.me) === 'approver' && atGate && (
+        <GateDesk client={client} me={phase.me} onBack={() => setAtGate(false)} onSignOut={signOut} />
       )}
       {phase.name === 'ready' && modeOf(phase.me) === 'none' && (
         <View style={{ padding: 20 }}>

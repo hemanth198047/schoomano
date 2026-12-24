@@ -20,5 +20,7 @@ describe('money and mode', () => {
       'teacher',
     );
     expect(modeOf({ roles: [{ roleKey: 'teacher' }], children: [{}] })).toBe('teacher');
+    expect(modeOf({ roles: [{ roleKey: 'front_desk' }], children: [] })).toBe('gate');
+    expect(modeOf({ roles: [{ roleKey: 'front_desk' }], children: [{}] })).toBe('parent');
   });
 });
