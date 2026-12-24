@@ -37,7 +37,7 @@ web (mobile where useful), tests, docs, CI. The detail for each module is in its
 24. **M27 integration** (M): close the DNS rebinding gap in the webhook client (cannot be closed in code with the JDK HttpClient, which resolves the name again when it connects; it needs an egress proxy or network rule, so it belongs with the platform setup), ~~replay of old deliveries~~ (B176), ~~per-key scope~~ (B185), ~~rate limits, usage log~~ (B179), ~~moving older idempotency keys onto the common filter~~ (kept as they are on purpose: the attendance batch and payment keys are stored on the domain rows, are permanent, and reply in their own way, so a common filter would change what a retry returns), ~~campus-specific endpoints~~ (B188).
 25. **M30 operations** (M): support-staff identity management, a platform-side console for support, ~~metrics for each check~~ (B193), ~~a history of each check on the health page~~ (B197), the alert channels' code (sending waits on providers).
 26. **Mobile staff screens** (L): the web-only staff features that make sense on a phone: ~~approvals~~, ~~teacher attendance~~, ~~front gate~~ (B187), ~~my leave~~ and ~~announce a guest~~ (B194) are done; others can follow if wanted.
-27. **Spring Boot 3.5 to 4.0** (L): after all feature work, so the upgrade is done once.
+27. ~~**Spring Boot 3.5 to 4.0**~~ (B198: now on 4.0.11; JSON is Jackson 3, so response fields come out in alphabetical order, and a missing true/false field in a request still means false).
 
 ## Not on this list (needs an outside party)
 Real SMS provider and DLT; staff sign-in provider; payment gateway and merchant onboarding; push notification accounts; GPS hardware;
