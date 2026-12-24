@@ -20,4 +20,5 @@ closed only when the test that found it passes and the full suite is green. Seve
 | 2 | Same, reverse alphabetical | 1 failure (BUG-004) |
 | 3 | Full suite, alphabetical, reverse alphabetical and two random orders after the fixes | All pass (171 unit, 209 integration) |
 | 4 | Same with the blind access sweep added (210 integration), random order | Pass |
-| 5 | Endpoint coverage from recorded requests: 591 endpoints, 21 never called, 37 never answered 2xx | Gaps being closed in `SuccessPathsApiIT` |
+| 5 | Endpoint coverage from recorded requests: 591 endpoints, 21 never called, 37 never answered 2xx | Gaps found |
+| 6 | Success and refusal tests added for every gap (file lists, contract and exit steps, trip removals, booking series rejection, year close, grades, subjects, fee waiver, payroll removal, imports, AI discard, hostel room change, support shares); full suite in random order | Pass; every one of the 591 endpoints now answers 2xx in at least one test (171 unit, 211 integration plus the access sweep) |

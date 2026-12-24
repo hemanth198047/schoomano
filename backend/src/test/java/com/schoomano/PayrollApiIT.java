@@ -93,6 +93,13 @@ class PayrollApiIT extends ApiITSupport {
             mvc.perform(json(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(put), "dev-pr-5b1", pay)).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("already_paid"));
             mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/api/v1/payroll/" + id).header("Authorization", dev("dev-pr-5b1"))).andExpect(status().isConflict());
+
+            // A record that has not been paid can still be removed, by HR only.
+            String draft = JsonPath.read(mvc.perform(json(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(put.replace("2026-10", "2026-09")), "dev-pr-5b1", pay)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(), "$.id");
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/api/v1/payroll/" + draft).header("Authorization", dev("dev-ravi"))).andExpect(status().isNotFound());
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/api/v1/payroll/" + draft).header("Authorization", dev("dev-pr-5b1"))).andExpect(status().isOk());
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/api/v1/payroll/" + draft).header("Authorization", dev("dev-pr-5b1"))).andExpect(status().isNotFound());
         } finally {
             ownerUpdate("""
                 alter table payroll_entry disable trigger payroll_entry_guard;

@@ -81,6 +81,18 @@ class ProcurementApiIT extends ApiITSupport {
             .andExpect(status().isBadRequest());
         mvc.perform(as(get(requests), "dev-ravi")).andExpect(status().isOk()).andExpect(jsonPath("$[?(@.id=='" + first + "')].status").value(hasItem("SUBMITTED")));
         mvc.perform(as(get(requests), "dev-meera")).andExpect(status().isNotFound());
+        // Papers on a request: its raiser and finance read them; a guardian cannot.
+        byte[] pdf = "%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+        String pf = "/api/v1/purchase-requests/" + first + "/files";
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart(pf).file(new org.springframework.mock.web.MockMultipartFile("file", "quote.pdf", "application/pdf", pdf))
+            .header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());
+        String pfile = JsonPath.read(mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart(pf).file(new org.springframework.mock.web.MockMultipartFile("file", "quote.pdf", "application/pdf", pdf))
+            .header("Authorization", dev("dev-ravi"))).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$[0].id");
+        mvc.perform(as(get(pf), "dev-ravi")).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
+        mvc.perform(as(get(pf), "dev-meera")).andExpect(status().isNotFound());
+        mvc.perform(as(get(pf + "/" + pfile), "dev-ravi")).andExpect(status().isOk())
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().bytes(pdf));
+        mvc.perform(as(get(pf + "/" + pfile), "dev-meera")).andExpect(status().isNotFound());
         String decide = "/api/v1/purchase-requests/" + first + "/decision";
         mvc.perform(json(post(decide), "dev-ravi", "{\"decision\":\"APPROVE\"}")).andExpect(status().isNotFound());
         mvc.perform(json(post(decide), "dev-meera", "{\"decision\":\"APPROVE\"}")).andExpect(status().isNotFound());

@@ -124,6 +124,13 @@ class ImportApiIT extends ApiITSupport {
         upload("dev-meera", "s.csv", "admission_no,given_name\nX-1,A\n").andExpect(status().isNotFound());
         String id = validate("admission_no,given_name\nVIS-1,Tara\n");
         mvc.perform(get("/api/v1/imports/" + id).header("Authorization", dev("dev-other"))).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/academic-years/" + NORTH_YEAR + "/imports").header("Authorization", dev("dev-asha"))).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/academic-years/" + NORTH_YEAR + "/imports").header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/imports/" + id + "/discard").header("Authorization", dev("dev-other"))).andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/imports/" + id + "/discard").header("Authorization", dev("dev-asha"))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("DISCARDED"));
+        mvc.perform(post("/api/v1/imports/" + id + "/discard").header("Authorization", dev("dev-asha"))).andExpect(status().isConflict());
+        commit(id).andExpect(status().isConflict());
         upload("dev-asha", "s.xls", "not really").andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("unreadable_file"));
     }

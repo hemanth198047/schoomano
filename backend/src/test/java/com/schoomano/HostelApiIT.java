@@ -55,6 +55,9 @@ class HostelApiIT extends ApiITSupport {
         mvc.perform(json(post(place), "dev-host-4f5", "{\"studentId\":\"" + ANAYA + "\"}")).andExpect(status().isConflict());
         mvc.perform(json(put("/api/v1/hostel/rooms/" + room), "dev-host-4f5", "{\"name\":\"IT Room\",\"capacity\":1,\"active\":false}"))
             .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("room_occupied"));
+        mvc.perform(json(put("/api/v1/hostel/rooms/" + room), "dev-host-4f6", "{\"name\":\"IT Room\",\"capacity\":1,\"active\":true}")).andExpect(status().isNotFound());
+        mvc.perform(json(put("/api/v1/hostel/rooms/" + room), "dev-host-4f5", "{\"name\":\"IT Room\",\"capacity\":1,\"active\":true}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.occupied").value(1));
         mvc.perform(get("/api/v1/campuses/" + CAMPUS + "/hostel/residents").header("Authorization", dev("dev-host-4f6"))).andExpect(status().isNotFound());
         mvc.perform(get("/api/v1/campuses/" + CAMPUS + "/hostel/residents").header("Authorization", dev("dev-host-4f5"))).andExpect(status().isOk())
             .andExpect(jsonPath("$[?(@.studentId=='" + ANAYA + "')].room").value("IT Room"));

@@ -64,6 +64,26 @@ class AcademicStructureApiIT extends ApiITSupport {
     }
 
     @Test
+    void theOfficeAddsAGradeAndASubjectToAProgramme() throws Exception {
+        try {
+            mvc.perform(postJson("/api/v1/programmes/" + CBSE + "/grades", "dev-meera", """
+                    {"code":"ZZ1","name":"Extra","ordinal":19}""")).andExpect(status().isNotFound());
+            mvc.perform(postJson("/api/v1/programmes/" + CBSE + "/grades", "dev-asha", """
+                    {"code":"zz 1","name":"Extra","ordinal":19}""")).andExpect(status().isBadRequest());
+            mvc.perform(postJson("/api/v1/programmes/" + CBSE + "/grades", "dev-asha", """
+                    {"code":"ZZ1","name":"Extra","ordinal":19}""")).andExpect(status().isCreated()).andExpect(jsonPath("$.code").value("ZZ1"));
+            mvc.perform(postJson("/api/v1/programmes/" + CBSE + "/grades", "dev-asha", """
+                    {"code":"ZZ1","name":"Extra again","ordinal":18}""")).andExpect(status().isConflict());
+            mvc.perform(postJson("/api/v1/programmes/" + CBSE + "/subjects", "dev-asha", """
+                    {"code":"ZZSUB","name":"Extra subject"}""")).andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("ACTIVE"));
+            mvc.perform(postJson("/api/v1/programmes/" + CBSE + "/subjects", "dev-asha", """
+                    {"code":"ZZSUB","name":"Extra subject"}""")).andExpect(status().isConflict());
+        } finally {
+            ownerUpdate("delete from grade_level where code = 'ZZ1' and programme_id = '" + CBSE + "'; delete from subject where code = 'ZZSUB' and programme_id = '" + CBSE + "'");
+        }
+    }
+
+    @Test
     void overlappingTermIsRejectedWithTheReason() throws Exception {
         mvc.perform(postJson("/api/v1/academic-years/" + NORTH_YEAR + "/terms", "dev-asha", """
                 {"programmeId":"%s","label":"Mid term","startsOn":"2026-09-01","endsOn":"2026-10-15"}""".formatted(CBSE)))

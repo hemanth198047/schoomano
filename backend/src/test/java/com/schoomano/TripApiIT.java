@@ -174,6 +174,20 @@ class TripApiIT extends ApiITSupport {
         mvc.perform(json(post("/api/v1/trips/" + late + "/consent"), "dev-meera", "{\"studentId\":\"" + ANAYA + "\",\"decision\":\"GIVEN\"}"))
             .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("deadline_passed"));
         mvc.perform(post("/api/v1/trips/" + late + "/cancel").header("Authorization", dev("dev-tp-f01"))).andExpect(status().isOk());
+
+        // The office can take a student or a staff member back off an open trip; others cannot.
+        String third = JsonPath.read(create(list, "dev-tp-f01", body.replace("IT Museum", "IT Dam").replace("\"tripDate\":\"" + today + "\"", "\"tripDate\":\"" + today.plusDays(12) + "\"")
+            .replace("\"consentDeadline\":\"" + today + "\"", "\"consentDeadline\":\"" + today.plusDays(5) + "\"")), "$.id");
+        mvc.perform(json(post("/api/v1/trips/" + third + "/participants"), "dev-tp-f01", "{\"studentIds\":[\"" + ANAYA + "\"]}")).andExpect(status().isOk());
+        String part = ownerString("select id from trip_participant where trip_id = '" + third + "'");
+        mvc.perform(post("/api/v1/trip-participants/" + part + "/remove").header("Authorization", dev("dev-tp-f02"))).andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/trip-participants/" + part + "/remove").header("Authorization", dev("dev-tp-f01"))).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REMOVED"));
+        mvc.perform(post("/api/v1/trip-participants/" + part + "/remove").header("Authorization", dev("dev-tp-f01"))).andExpect(status().isConflict());
+        mvc.perform(json(post("/api/v1/trips/" + third + "/staff"), "dev-tp-f01", "{\"staffId\":\"13000000-0000-4000-8000-000000000f02\",\"role\":\"ATTENDANT\"}")).andExpect(status().isCreated());
+        String gone = "/api/v1/trips/" + third + "/staff/13000000-0000-4000-8000-000000000f02";
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete(gone).header("Authorization", dev("dev-tp-f02"))).andExpect(status().isNotFound());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete(gone).header("Authorization", dev("dev-tp-f01"))).andExpect(status().isOk());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete(gone).header("Authorization", dev("dev-tp-f01"))).andExpect(status().isNotFound());
         mvc.perform(as(get("/api/v1/students/" + ANAYA + "/trips"), "dev-meera")).andExpect(status().isOk())
             .andExpect(jsonPath("$.length()").value(1));
     }

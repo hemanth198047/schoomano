@@ -65,6 +65,7 @@ class MoreFilesApiIT extends ApiITSupport {
         }
         String file = JsonPath.read(upload(files, "dev-farah", "scan.pdf", PDF).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$[0].id");
         mvc.perform(as(get(files + "/" + file), "dev-farah")).andExpect(status().isOk());
+        mvc.perform(as(get(files), "dev-farah")).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
         for (String who : new String[] {"dev-ravi", "dev-asha", "dev-meera"}) {
             mvc.perform(as(get(files + "/" + file), who)).andExpect(status().isNotFound());
         }

@@ -136,5 +136,12 @@ class AcademicLifecycleApiIT extends ApiITSupport {
         assertEquals("CLOSED", ownerString("select status from academic_year where id = '" + SOUTH_YEAR + "'"));
         mvc.perform(post("/api/v1/academic-years/" + newYear + "/activate").header("Authorization", dev("dev-asha")))
             .andExpect(status().isConflict());
+
+        // An active year can be closed by the office; a year that is not active cannot.
+        mvc.perform(post("/api/v1/academic-years/" + newYear + "/close").header("Authorization", dev("dev-ravi"))).andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/academic-years/" + newYear + "/close").header("Authorization", dev("dev-asha")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CLOSED"));
+        mvc.perform(post("/api/v1/academic-years/" + newYear + "/close").header("Authorization", dev("dev-asha"))).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("not_active"));
     }
 }

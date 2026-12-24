@@ -81,6 +81,9 @@ class AiApiIT extends ApiITSupport {
         mvc.perform(post("/api/v1/ai/suggestions/" + id + "/accept").header("Authorization", dev("dev-ai-4f7"))).andExpect(status().isOk())
             .andExpect(jsonPath("$.status").value("ACCEPTED"));
         mvc.perform(post("/api/v1/ai/suggestions/" + id + "/discard").header("Authorization", dev("dev-ai-4f7"))).andExpect(status().isConflict());
+        String second = JsonPath.read(mvc.perform(json(post("/api/v1/ai/suggestions"), "dev-ai-4f7", ask)).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+        mvc.perform(post("/api/v1/ai/suggestions/" + second + "/discard").header("Authorization", dev("dev-ai-4f7"))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("DISCARDED"));
         // Someone else's draft is not theirs to decide.
         staff("4f9", "dev-ai-4f9", "teacher");
         mvc.perform(post("/api/v1/ai/suggestions/" + id + "/discard").header("Authorization", dev("dev-ai-4f9"))).andExpect(status().isNotFound());

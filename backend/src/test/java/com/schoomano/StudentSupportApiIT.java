@@ -47,6 +47,9 @@ class StudentSupportApiIT extends ApiITSupport {
         // Notes add up and are attributed; reading the case is audited.
         mvc.perform(json(post("/api/v1/support-cases/" + id + "/notes"), "dev-asha", "{\"body\":\"Spoke with the class teacher\"}")).andExpect(status().isCreated());
         mvc.perform(json(post("/api/v1/support-cases/" + id + "/notes"), "dev-ravi", "{\"body\":\"Teacher note\"}")).andExpect(status().isNotFound());
+        mvc.perform(json(post("/api/v1/support-cases/" + id + "/shares"), "dev-asha", "{\"summary\":\"Please keep an eye on attendance\"}")).andExpect(status().isCreated());
+        mvc.perform(as(get("/api/v1/support-cases/" + id + "/shares"), "dev-asha")).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
+        mvc.perform(as(get("/api/v1/support-cases/" + id + "/shares"), "dev-meera")).andExpect(status().isNotFound());
         mvc.perform(as(get("/api/v1/support-cases/" + id), "dev-asha")).andExpect(status().isOk())
             .andExpect(jsonPath("$.notes", hasSize(2))).andExpect(jsonPath("$.notes[1].author").value("Asha Admin (synthetic)"));
         assertEquals(1, ownerCount("select count(*) from audit_event where action = 'support_case.viewed' and resource_id = '" + id + "'"));

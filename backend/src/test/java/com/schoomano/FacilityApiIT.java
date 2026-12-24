@@ -199,6 +199,13 @@ class FacilityApiIT extends ApiITSupport {
         org.junit.jupiter.api.Assertions.assertEquals(1, ownerCount(told.formatted("a02", "Booking approved: Weekly")));
         mvc.perform(as(get(list), "dev-fc-a02")).andExpect(jsonPath("$[?(@.seriesId=='" + series + "')].status").value(org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.is("BOOKED"))));
 
+        // A weekly request can also be turned down as a whole, and the booker is told.
+        String turned = JsonPath.read(create("/api/v1/rooms/" + room + "/bookings/recurring", "dev-fc-a02", "{\"purpose\":\"Turned down\",\"weeks\":2," + slot(base, 300, 2) + "}"), "$.seriesId");
+        mvc.perform(post("/api/v1/booking-series/" + turned + "/reject").header("Authorization", dev("dev-fc-a02")).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isNotFound());
+        mvc.perform(json(post("/api/v1/booking-series/" + turned + "/reject"), "dev-fc-a01", "{\"note\":\"Room is closed\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.decided").value(2));
+        mvc.perform(json(post("/api/v1/booking-series/" + turned + "/reject"), "dev-fc-a01", "{}")).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("not_pending"));
+        mvc.perform(as(get(list), "dev-fc-a02")).andExpect(jsonPath("$[?(@.seriesId=='" + turned + "')]").isEmpty());
+
         // A waiting booking can be withdrawn by whoever asked; then the rule is switched off again.
         String waiting = create(book, "dev-fc-a03", "{\"purpose\":\"Withdrawn\"," + slot(base, 100, 1) + "}");
         mvc.perform(post("/api/v1/bookings/" + JsonPath.read(waiting, "$.id") + "/cancel").header("Authorization", dev("dev-fc-a03"))).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"));

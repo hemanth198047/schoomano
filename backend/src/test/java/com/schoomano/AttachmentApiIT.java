@@ -47,6 +47,7 @@ class AttachmentApiIT extends ApiITSupport {
                 .andExpect(jsonPath("$", hasSize(1))).andReturn().getResponse().getContentAsString(), "$[0].id");
             mvc.perform(get(url).header("Authorization", dev("dev-ravi"))).andExpect(status().isNotFound());
             mvc.perform(get(url + "/" + id).header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());
+            mvc.perform(get(url).header("Authorization", dev("dev-asha"))).andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(1)));
             mvc.perform(get(url + "/" + id).header("Authorization", dev("dev-asha"))).andExpect(status().isOk())
                 .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.startsWith("attachment")))
                 .andExpect(content().bytes(PDF));
@@ -83,6 +84,7 @@ class AttachmentApiIT extends ApiITSupport {
             upload(url, "dev-meera", "sheet.pdf", PDF).andExpect(status().isNotFound());
             String id = JsonPath.read(upload(url, "dev-ravi", "sheet.pdf", PDF).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$[0].id");
             mvc.perform(get(url + "/" + id).header("Authorization", dev("dev-ravi"))).andExpect(status().isOk());
+            mvc.perform(get(url).header("Authorization", dev("dev-ravi"))).andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(1)));
             mvc.perform(get(url + "/" + id).header("Authorization", dev("dev-meera"))).andExpect(status().isOk()).andExpect(content().bytes(PDF));
             mvc.perform(get(url).header("Authorization", dev("dev-other"))).andExpect(status().isNotFound());
         } finally {
@@ -140,6 +142,7 @@ class AttachmentApiIT extends ApiITSupport {
         String id = JsonPath.read(upload(url, "dev-asha", "circular.pdf", PDF).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$[0].id");
         mvc.perform(get(url + "/" + id).header("Authorization", dev("dev-meera"))).andExpect(status().isOk()).andExpect(content().bytes(PDF));
         mvc.perform(get(url + "/" + id).header("Authorization", dev("dev-asha"))).andExpect(status().isOk());
+        mvc.perform(get(url).header("Authorization", dev("dev-asha"))).andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(1)));
         mvc.perform(get(url).header("Authorization", dev("dev-other"))).andExpect(status().isNotFound());
         mvc.perform(get("/api/v1/notices/mine").header("Authorization", dev("dev-meera")))
             .andExpect(jsonPath("$[?(@.title=='ZZ file notice')].fileCount").value(org.hamcrest.Matchers.hasItem(1)));
@@ -155,8 +158,10 @@ class AttachmentApiIT extends ApiITSupport {
         String url = "/api/v1/notices/scheduled/" + sched + "/files";
         try {
             upload(url, "dev-meera", "form.pdf", PDF).andExpect(status().isNotFound());
-            upload(url, "dev-asha", "form.pdf", PDF).andExpect(status().isCreated());
+            String sfile = JsonPath.read(upload(url, "dev-asha", "form.pdf", PDF).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$[0].id");
             mvc.perform(get(url).header("Authorization", dev("dev-asha"))).andExpect(status().isOk()).andExpect(jsonPath("$", org.hamcrest.Matchers.hasSize(1)));
+            mvc.perform(get(url + "/" + sfile).header("Authorization", dev("dev-asha"))).andExpect(status().isOk()).andExpect(content().bytes(PDF));
+            mvc.perform(get(url + "/" + sfile).header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());
             mvc.perform(get(url).header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());
             ownerUpdate("alter table notice_scheduled disable trigger notice_scheduled_check; "
                 + "update notice_scheduled set send_at = now() - interval '1 minute' where id = '" + sched + "'; "

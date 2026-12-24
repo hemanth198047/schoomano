@@ -58,13 +58,40 @@ class StaffExitApiIT extends ApiITSupport {
             mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(base + "/contracts").header("Authorization", dev("dev-sx-6e1"))).andExpect(status().isOk());
             mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(base + "/contracts").header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());
 
+            // A contract takes documents, and can be closed on a day on or after it began.
+            String contract = ownerString("select id from staff_contract where person_id = '" + person + "' and status = 'RUNNING'");
+            byte[] pdf = "%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+            String cf = "/api/v1/contracts/" + contract + "/files";
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart(cf).file(new org.springframework.mock.web.MockMultipartFile("file", "signed.pdf", "application/pdf", pdf))
+                .header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());
+            String cfile = JsonPath.read(mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart(cf).file(new org.springframework.mock.web.MockMultipartFile("file", "signed.pdf", "application/pdf", pdf))
+                .header("Authorization", dev("dev-sx-6e1"))).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$[0].id");
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(cf).header("Authorization", dev("dev-sx-6e1"))).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(cf).header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(cf + "/" + cfile).header("Authorization", dev("dev-sx-6e1"))).andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().bytes(pdf));
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(cf + "/" + cfile).header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());
+            mvc.perform(json(post("/api/v1/contracts/" + contract + "/close"), "dev-meera", "{\"closedOn\":\"2025-01-01\"}")).andExpect(status().isNotFound());
+            mvc.perform(json(post("/api/v1/contracts/" + contract + "/close"), "dev-sx-6e1", "{\"closedOn\":\"2024-01-01\"}")).andExpect(status().isBadRequest());
+            mvc.perform(json(post("/api/v1/contracts/" + contract + "/close"), "dev-sx-6e1", "{\"closedOn\":\"2025-01-01\"}")).andExpect(status().isOk());
+            mvc.perform(json(post("/api/v1/contracts/" + contract + "/close"), "dev-sx-6e1", "{\"closedOn\":\"2025-01-01\"}")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("already_closed"));
+
             // Leaving: start, clear each item, then complete; the profile is marked as left.
             String start = "{\"lastDay\":\"" + today + "\",\"reason\":\"Moving to another city\"}";
             mvc.perform(json(post(base + "/exit"), "dev-ravi", start)).andExpect(status().isNotFound());
             mvc.perform(json(post(base + "/exit"), "dev-sx-6e1", start.replace(today.toString(), "2019-01-01"))).andExpect(status().isBadRequest());
+            // A started exit can be withdrawn by the office, and then a new one can begin.
+            String first = JsonPath.read(mvc.perform(json(post(base + "/exit"), "dev-sx-6e1", start)).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+            mvc.perform(post("/api/v1/staff-exits/" + first + "/withdraw").header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());
+            mvc.perform(post("/api/v1/staff-exits/" + first + "/withdraw").header("Authorization", dev("dev-sx-6e1"))).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("WITHDRAWN"));
+            mvc.perform(post("/api/v1/staff-exits/" + first + "/withdraw").header("Authorization", dev("dev-sx-6e1"))).andExpect(status().isConflict());
             String exit = JsonPath.read(mvc.perform(json(post(base + "/exit"), "dev-sx-6e1", start)).andExpect(status().isCreated())
                 .andExpect(jsonPath("$.remaining.length()").value(4)).andReturn().getResponse().getContentAsString(), "$.id");
             mvc.perform(json(post(base + "/exit"), "dev-sx-6e1", start)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("exit_open"));
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(base + "/exit").header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(base + "/exit").header("Authorization", dev("dev-sx-6e1"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(exit));
             String done = "/api/v1/staff-exits/" + exit;
             mvc.perform(post(done + "/complete").header("Authorization", dev("dev-sx-6e1"))).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("not_cleared"));
             for (String item : new String[] {"HAND_OVER", "ASSETS_RETURNED", "FINANCE_CLEARED"}) {
