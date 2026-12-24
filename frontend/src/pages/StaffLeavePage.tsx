@@ -17,6 +17,7 @@ import type {
 } from '../api/types';
 import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
+import { AttachedFiles } from '../components/AttachedFiles';
 import { Button } from '../components/Button';
 import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
@@ -371,6 +372,11 @@ function LeaveRow({ me, r, onChanged }: { me: Me; r: LeaveRequest; onChanged: ()
           )}
         </div>
       )}
+      <AttachedFiles
+        path={`/api/v1/leave-requests/${r.id}/files`}
+        what={`leave of ${label}`}
+        canAdd={mine && r.status === 'PENDING'}
+      />
     </li>
   );
 }

@@ -5483,6 +5483,22 @@ paths:
   /api/v1/campuses/{campusId}/trial-balance:
     get:
       summary: Debits and credits per account, with recorded money posted to fixed accounts
+  /api/v1/safeguarding-reports/{id}/files:
+    get:
+      summary: Files kept with a safeguarding report (only those who may read the report)
+    post:
+      summary: Add a PDF, PNG or JPEG while the report is open
+  /api/v1/safeguarding-reports/{id}/files/{fileId}:
+    get:
+      summary: Download a safeguarding file (audited)
+  /api/v1/leave-requests/{id}/files:
+    get:
+      summary: Papers kept with a leave request (the person, HR and approvers)
+    post:
+      summary: The person adds papers while the request is waiting
+  /api/v1/leave-requests/{id}/files/{fileId}:
+    get:
+      summary: Download a leave paper
   /api/v1/activities/{id}/leaders:
     post:
       summary: Appoint a member of campus staff as a leader (at most three)

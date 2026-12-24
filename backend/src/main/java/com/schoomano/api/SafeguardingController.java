@@ -10,6 +10,8 @@ import com.schoomano.platform.Authorizer;
 import com.schoomano.platform.RequestContext;
 import com.schoomano.platform.ScopeDirectory;
 import com.schoomano.platform.TenantTx;
+import com.schoomano.platform.UploadedFile;
+import com.schoomano.platform.FileScanner;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -23,6 +25,9 @@ import java.util.Set;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -49,8 +54,12 @@ public class SafeguardingController {
     private final AuditWriter audit;
     private final AcademicAccess access;
     private final ScopeDirectory scopes;
+    private final AttachmentStore files;
+    private final FileScanner scanner;
 
-    public SafeguardingController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, ScopeDirectory scopes) {
+    public SafeguardingController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, ScopeDirectory scopes, AttachmentStore files, FileScanner scanner) {
+        this.files = files;
+        this.scanner = scanner;
         this.tenantTx = tenantTx;
         this.authz = authz;
         this.audit = audit;
@@ -360,6 +369,38 @@ public class SafeguardingController {
     }
 
     /** Loads the report only if the caller may read restricted safeguarding records for that child. */
+    // ---- files kept with a report (the same people who may read the report, no one else) -------------------------
+
+    @PostMapping("/safeguarding-reports/{id}/files")
+    @ResponseStatus(HttpStatus.CREATED)
+    public List<AttachmentStore.FileView> addFile(RequestContext ctx, @PathVariable UUID id, @RequestPart("file") MultipartFile file) {
+        UploadedFile up = UploadedFile.accept(file, scanner);
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            ReportSummary s = authorised(jdbc, ctx, id);
+            if ("CLOSED".equals(s.status())) {
+                throw new ApiException(HttpStatus.CONFLICT, "report_closed", "A closed report takes no more files.");
+            }
+            files.add(jdbc, ctx, "SAFEGUARDING_REPORT", id, up);
+            return files.list(jdbc, "SAFEGUARDING_REPORT", id);
+        });
+    }
+
+    @GetMapping("/safeguarding-reports/{id}/files")
+    public List<AttachmentStore.FileView> fileList(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            authorised(jdbc, ctx, id);
+            return files.list(jdbc, "SAFEGUARDING_REPORT", id);
+        });
+    }
+
+    @GetMapping("/safeguarding-reports/{id}/files/{fileId}")
+    public ResponseEntity<byte[]> file(RequestContext ctx, @PathVariable UUID id, @PathVariable UUID fileId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            authorised(jdbc, ctx, id);
+            return files.download(jdbc, ctx, "SAFEGUARDING_REPORT", id, fileId);
+        });
+    }
+
     private ReportSummary authorised(JdbcTemplate jdbc, RequestContext ctx, UUID id) {
         ReportSummary s = jdbc.query(SUMMARY_SQL + " where r.id = ?", (rs, i) -> map(rs), id).stream().findFirst().orElseThrow(ApiException::notFound);
         ScopePath path = scopes.studentPath(jdbc, ctx.tenant(), s.studentId()).orElseThrow(ApiException::notFound);

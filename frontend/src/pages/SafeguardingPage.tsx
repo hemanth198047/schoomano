@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { AttachedFiles } from '../components/AttachedFiles';
 import { GuardianDecisions } from './GuardianDecisions';
 import { SafeguardingEmergency } from './SafeguardingEmergency';
 import { ApiError, apiRequest } from '../api/client';
@@ -361,6 +362,11 @@ function ReportView({ id, onChanged }: { id: string; onChanged: () => void }) {
         ))}
       </ol>
       <CaseTeam id={id} team={team} closed={summary.status === 'CLOSED'} onChanged={reload} />
+      <AttachedFiles
+        path={`/api/v1/safeguarding-reports/${id}/files`}
+        what={`report on ${summary.studentName}`}
+        canAdd={summary.status !== 'CLOSED'}
+      />
       <GuardianDecisions
         id={id}
         decisions={detail.data.guardianDecisions ?? []}

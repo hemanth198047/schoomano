@@ -8,6 +8,8 @@ import com.schoomano.platform.AuditWriter;
 import com.schoomano.platform.Authorizer;
 import com.schoomano.platform.RequestContext;
 import com.schoomano.platform.TenantTx;
+import com.schoomano.platform.UploadedFile;
+import com.schoomano.platform.FileScanner;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
@@ -25,6 +27,9 @@ import java.util.Set;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -49,8 +54,12 @@ public class HrController {
     private final AuditWriter audit;
     private final AcademicAccess access;
     private final ApprovalNotifier notifier;
+    private final AttachmentStore files;
+    private final FileScanner scanner;
 
-    public HrController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, ApprovalNotifier notifier) {
+    public HrController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, ApprovalNotifier notifier, AttachmentStore files, FileScanner scanner) {
+        this.files = files;
+        this.scanner = scanner;
         this.notifier = notifier;
         this.tenantTx = tenantTx;
         this.authz = authz;
@@ -285,6 +294,55 @@ public class HrController {
                 order by (status = 'PENDING') desc, from_date desc limit 200
                 """, (rs, i) -> rs.getObject(1, UUID.class), yearId, all, ctx.actor().personId());
             return ids.stream().map(id -> view(jdbc, id)).toList();
+        });
+    }
+
+    // ---- supporting papers on a leave request (a medical note, say) ----------------------------------------------
+
+    /** Strictest rule: the person who asked, those who may read staff records at the campus, and those who may approve leave there. */
+    private Leave requireLeaveRead(JdbcTemplate jdbc, RequestContext ctx, UUID id) {
+        Leave l = jdbc.query("select id, person_id, campus_id, status from leave_request where id = ?",
+            (rs, i) -> new Leave(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getObject(3, UUID.class), rs.getString(4)), id)
+            .stream().findFirst().orElseThrow(ApiException::notFound);
+        if (!l.personId().equals(ctx.actor().personId())) {
+            Resource scope = Resource.ordinary("leave_request", id, access.campusPath(jdbc, ctx, l.campusId()), null);
+            if (!authz.check(jdbc, ctx, Permission.HR_READ, scope).allowed() && !authz.check(jdbc, ctx, Permission.LEAVE_APPROVE, scope).allowed()) {
+                throw ApiException.notFound();
+            }
+        }
+        return l;
+    }
+
+    @PostMapping("/leave-requests/{id}/files")
+    @ResponseStatus(HttpStatus.CREATED)
+    public List<AttachmentStore.FileView> addFile(RequestContext ctx, @PathVariable UUID id, @RequestPart("file") MultipartFile file) {
+        UploadedFile up = UploadedFile.accept(file, scanner);
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Leave l = requireLeaveRead(jdbc, ctx, id);
+            if (!l.personId().equals(ctx.actor().personId())) {
+                throw ApiException.notFound();
+            }
+            if (!"PENDING".equals(l.status())) {
+                throw new ApiException(HttpStatus.CONFLICT, "not_pending", "Papers can be added only while the request is waiting.");
+            }
+            files.add(jdbc, ctx, "LEAVE_REQUEST", id, up);
+            return files.list(jdbc, "LEAVE_REQUEST", id);
+        });
+    }
+
+    @GetMapping("/leave-requests/{id}/files")
+    public List<AttachmentStore.FileView> fileList(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireLeaveRead(jdbc, ctx, id);
+            return files.list(jdbc, "LEAVE_REQUEST", id);
+        });
+    }
+
+    @GetMapping("/leave-requests/{id}/files/{fileId}")
+    public ResponseEntity<byte[]> file(RequestContext ctx, @PathVariable UUID id, @PathVariable UUID fileId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireLeaveRead(jdbc, ctx, id);
+            return files.download(jdbc, ctx, "LEAVE_REQUEST", id, fileId);
         });
     }
 
