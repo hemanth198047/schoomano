@@ -12,6 +12,7 @@ import type {
 } from '../api/types';
 import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
+import { StudentMergePanel } from '../components/StudentMergePanel';
 import { Button } from '../components/Button';
 import { DataTable } from '../components/DataTable';
 import { Field } from '../components/Field';
@@ -272,6 +273,9 @@ export function StudentProfilePage({ me }: { me: Me }) {
         />
       )}
       {s.view === 'STAFF' && manage && <StudentDocuments studentId={s.id} />}
+      {s.view === 'STAFF' && manage && current?.academicYearId && (
+        <StudentMergePanel studentId={s.id} studentName={name} yearId={current.academicYearId} />
+      )}
     </>
   );
 }

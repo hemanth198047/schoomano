@@ -6,7 +6,7 @@ web (mobile where useful), tests, docs, CI. The detail for each module is in its
 
 ## Wave A. What a pilot school asks for in the first month
 1. **M01 office screens** (M): ~~end a person's sessions~~ (done, B58), ~~parents' own session list~~ (B60), ~~invitations~~ (B138, linking is tested with dev sign-ins only), ~~custom roles screen~~ (B140).
-2. **M03 student records** (M): ~~sibling and household screens~~ (B139), merge of duplicate students, ~~documents~~ (done, B59).
+2. **M03 student records** (M): ~~sibling and household screens~~ (B139), ~~merge of duplicate students~~ (B212), ~~documents~~ (done, B59).
 3. **File ~~attachments~~ (B166), once** (L): student documents (B59), compliance evidence (B85), lesson plans (B100) and support cases (B101) use it so far, with one shared check (`UploadedFile`) that now includes a ~~virus-scan hook~~ (B100; only a pass-through scanner, a real one needs a scanning service); still to do per module: ~~M07~~ (B100), ~~M08, M15~~ (B163), ~~M10~~ (B101), ~~M11~~ (B204), ~~M13~~ (B166), ~~M16~~ (B204), ~~M26~~ (B202), plus a virus-scan hook and ~~per-school storage choice~~ (B205: database or a mounted volume; object storage such as S3 needs the operator's account and is not built). Original note: student documents (B59) are the first user, with the upload rules in `UploadRules` and files stored in the database beside the record; the other modules still need their own tables and screens on the same rules. One upload service (size and type limits, virus-scan hook, per-school storage, access through the same policy as the record). Needed by M03, M07, M08, M10, M11, M15, M16, M24, M26. Do this before the modules that use it.
 4. **M06 attendance** (M): ~~class-teacher assignment~~ (B62, B65), ~~per-period attendance~~ (B141), ~~the late threshold applied automatically~~ (B63), ~~guardian view of attendance~~ (B141), ~~reports~~ (B64, B65).
 5. **M09 report cards** (L): ~~term weighting~~ (B158; no published annual card), ~~comments~~ (B66) and ~~co-scholastic grades~~ (B142), ~~rank and class average~~ (B66, B67), ~~PDF report cards~~ (B142 print from the browser, B199 a PDF made by the server, several pages if needed), ~~marks import~~ (B143, paste from a spreadsheet), ~~campus override of the grade scale~~ (B143), ~~guardian report cards on web~~ (B142), ~~teacher-to-class assignment~~ (B95 lesson log, B97 homework and marks), ~~plan picker on the lesson log~~ (B95).
@@ -46,3 +46,9 @@ real phone, Windows and macOS runs; native review of Hindi and State-language te
 
 ## Added back on 2026-12-24 (in progress)
 M20 library (B208, built), M22 food (B209, built), M23 hostel (B210, built), M28 AI assistance (B211, built; off by default, and a real model service is an outside party).
+
+
+## Decisions made on 2026-12-24
+- M03 merge: the duplicate is marked merged, guardian links move to the record kept, history stays on the duplicate (B212).
+- M12 guardian health view: a read-only summary, only when the school publishes `flag.guardian.health_view` as true, only for a full ACTIVE guardian link (B213).
+- M10 break-glass for outside roles: not built, by decision. Outside roles never reach restricted child records.

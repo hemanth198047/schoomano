@@ -5597,6 +5597,14 @@ paths:
   /api/v1/ai/suggestions/{id}/discard:
     post:
       summary: Discard a draft (once)
+  /api/v1/students/{duplicateId}/merge:
+    get:
+      summary: Where a merged record went
+    post:
+      summary: Merge a duplicate student into the record to keep (STUDENT_WRITE and PERSON_MANAGE at both records' campus; cannot be undone)
+  /api/v1/students/{studentId}/health-summary:
+    get:
+      summary: A guardian's read-only health summary of their own child (needs flag.guardian.health_view and an ACTIVE link; otherwise 404)
   /api/v1/activities/{id}/leaders:
     post:
       summary: Appoint a member of campus staff as a leader (at most three)

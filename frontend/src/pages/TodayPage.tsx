@@ -1,3 +1,4 @@
+import { GuardianHealthSummary } from '../components/GuardianHealthSummary';
 import type { Campus, GuardianCapability, Me } from '../api/types';
 import { GuardianSupportMessages } from './SupportMessages';
 import { useApiResource } from '../app/useApiResource';
@@ -98,6 +99,7 @@ function GuardianToday({ me }: { me: Me }) {
             {c.capabilities.includes('VIEW_ACADEMIC') && (
               <GuardianSupportMessages studentId={c.studentId} childName={c.displayName} />
             )}
+            <GuardianHealthSummary studentId={c.studentId} childName={c.displayName} />
             <p className="child__caps-label">What you can do</p>
             <ul className="child__caps">
               {c.capabilities.map((cap) => (

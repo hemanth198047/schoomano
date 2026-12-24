@@ -2131,3 +2131,13 @@ export interface AiSuggestion {
   status: string;
   createdAt: string;
 }
+
+export interface HealthSummary {
+  studentId: string;
+  bloodGroup: string | null;
+  allergies: string | null;
+  conditions: string | null;
+  medicines: string | null;
+  emergencyFlag: string | null;
+  updatedAt: string | null;
+}
