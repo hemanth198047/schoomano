@@ -158,8 +158,8 @@ class TripApiIT extends ApiITSupport {
         mvc.perform(json(post(heads), "dev-tp-f02", depart)).andExpect(status().isOk()).andExpect(jsonPath("$.replayed").value(false));
         mvc.perform(json(post(heads), "dev-tp-f02", depart)).andExpect(status().isOk()).andExpect(jsonPath("$.replayed").value(true));
         mvc.perform(json(post(heads), "dev-tp-f02", depart.replace("DEPARTED", "RETURNED"))).andExpect(status().isOk());
-        mvc.perform(as(get(list), "dev-tp-f02")).andExpect(status().isOk()).andExpect(jsonPath("$[0].given").value(1))
-            .andExpect(jsonPath("$[0].departed").value(1)).andExpect(jsonPath("$[0].returned").value(1));
+        mvc.perform(as(get(list), "dev-tp-f02")).andExpect(status().isOk()).andExpect(jsonPath("$[?(@.id=='" + trip + "')].given").value(1))
+            .andExpect(jsonPath("$[?(@.id=='" + trip + "')].departed").value(1)).andExpect(jsonPath("$[?(@.id=='" + trip + "')].returned").value(1));
 
         // Closing the trip: teachers cannot; the office can, once.
         mvc.perform(post("/api/v1/trips/" + trip + "/complete").header("Authorization", dev("dev-tp-f02"))).andExpect(status().isNotFound());
