@@ -26,11 +26,15 @@ export function TeacherAttendance({
   me,
   store,
   onSignOut,
+  onOpenLeave,
+  onOpenGuests,
 }: {
   client: Client;
   me: Me;
   store: KeyValueStore;
   onSignOut: () => void;
+  onOpenLeave?: () => void;
+  onOpenGuests?: () => void;
 }) {
   const queue = useMemo(() => createQueue(store), [store]);
   const campusId = me.roles.find((r) => r.roleKey === 'teacher')?.scopeId ?? null;
@@ -230,6 +234,8 @@ export function TeacherAttendance({
       {message && <Notice kind="info">{message}</Notice>}
       {error && <Notice kind="error">{error}</Notice>}
       <View style={{ height: 16 }} />
+      {onOpenLeave && campusId && <Button label="My leave" quiet onPress={onOpenLeave} />}
+      {onOpenGuests && campusId && <Button label="Announce a guest" quiet onPress={onOpenGuests} />}
       <Button label="Sign out" quiet onPress={onSignOut} />
     </ScrollView>
   );

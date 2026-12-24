@@ -14,6 +14,8 @@ import {
 } from './src/platform/staffSignIn';
 import { deviceStore, secureTokenStore } from './src/platform/stores';
 import { Approvals } from './src/screens/Approvals';
+import { AnnounceGuest } from './src/screens/AnnounceGuest';
+import { MyLeave } from './src/screens/MyLeave';
 import { ComplianceDue } from './src/screens/ComplianceDue';
 import { Figures } from './src/screens/Figures';
 import { GateDesk } from './src/screens/GateDesk';
@@ -34,6 +36,8 @@ export default function App() {
   const [phase, setPhase] = useState<Phase>({ name: 'starting' });
   const [atGate, setAtGate] = useState(false);
   const [atCompliance, setAtCompliance] = useState(false);
+  const [atLeave, setAtLeave] = useState(false);
+  const [atGuests, setAtGuests] = useState(false);
   const [atFigures, setAtFigures] = useState(false);
   const client = useMemo(
     () =>
@@ -93,8 +97,29 @@ export default function App() {
           <Button label="Try again" onPress={() => void start()} />
         </View>
       )}
-      {phase.name === 'ready' && modeOf(phase.me) === 'teacher' && (
-        <TeacherAttendance client={client} me={phase.me} store={deviceStore} onSignOut={signOut} />
+      {phase.name === 'ready' && modeOf(phase.me) === 'teacher' && !atLeave && !atGuests && (
+        <TeacherAttendance
+          client={client}
+          me={phase.me}
+          store={deviceStore}
+          onSignOut={signOut}
+          onOpenLeave={() => setAtLeave(true)}
+          onOpenGuests={() => setAtGuests(true)}
+        />
+      )}
+      {phase.name === 'ready' && modeOf(phase.me) === 'teacher' && atGuests && (
+        <AnnounceGuest
+          client={client}
+          campusId={phase.me.roles.find((r) => r.roleKey === 'teacher')?.scopeId ?? ''}
+          onBack={() => setAtGuests(false)}
+        />
+      )}
+      {phase.name === 'ready' && modeOf(phase.me) === 'teacher' && atLeave && (
+        <MyLeave
+          client={client}
+          campusId={phase.me.roles.find((r) => r.roleKey === 'teacher')?.scopeId ?? ''}
+          onBack={() => setAtLeave(false)}
+        />
       )}
       {phase.name === 'ready' && modeOf(phase.me) === 'parent' && (
         <ParentHome client={client} me={phase.me} onSignOut={signOut} />
