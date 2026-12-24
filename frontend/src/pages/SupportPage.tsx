@@ -5,6 +5,7 @@ import type {
   AuditVerification,
   BreakGlassGrant,
   Me,
+  OperationsEvent,
   OperationsHealth,
   SupportGrant,
 } from '../api/types';
@@ -46,6 +47,8 @@ export function SupportPage({ me }: { me: Me }) {
 
 function Health() {
   const [health, reload] = useApiResource<OperationsHealth>('/api/v1/operations/health');
+  const [history] = useApiResource<OperationsEvent[]>('/api/v1/operations/history');
+  const events = history.status === 'ready' && Array.isArray(history.data) ? history.data : [];
   return (
     <section aria-labelledby="health-h">
       <h2 id="health-h">Health</h2>
@@ -64,6 +67,19 @@ function Health() {
             </li>
           ))}
         </ul>
+      )}
+      {events.length > 0 && (
+        <>
+          <h3 id="health-history-h">Recent changes</h3>
+          <ul className="plain-list" aria-labelledby="health-history-h">
+            {events.map((e) => (
+              <li key={`${e.key}-${e.at}`}>
+                {e.label} {e.level === 'OK' ? 'recovered' : 'started needing attention'},{' '}
+                {formatDateTime(e.at)}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </section>
   );

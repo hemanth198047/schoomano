@@ -75,9 +75,12 @@ public class HealthAlerter {
         for (SupportController.Check c : checks) {
             gauge(tenant, c.key()).set("ATTENTION".equals(c.level()) ? 1 : 0);
             if (!"ATTENTION".equals(c.level())) {
-                jdbc.update("update ops_alert_state set level = 'OK', since = now() where tenant_id = ? and check_key = ? and level = 'ATTENTION'", tenant, c.key());
+                if (jdbc.update("update ops_alert_state set level = 'OK', since = now() where tenant_id = ? and check_key = ? and level = 'ATTENTION'", tenant, c.key()) > 0) {
+                    jdbc.update("insert into ops_check_event (tenant_id, check_key, level) values (?, ?, 'OK')", tenant, c.key());
+                }
                 continue;
             }
+            boolean wasFine = jdbc.queryForList("select 1 from ops_alert_state where tenant_id = ? and check_key = ? and level = 'ATTENTION'", Integer.class, tenant, c.key()).isEmpty();
             // Claimed only if this check was fine before, or was last reported more than a day ago.
             boolean mine = !jdbc.queryForList("""
                 insert into ops_alert_state (tenant_id, check_key, level, since, notified_at) values (?, ?, 'ATTENTION', now(), now())
@@ -87,6 +90,9 @@ public class HealthAlerter {
                  where ops_alert_state.level = 'OK' or ops_alert_state.notified_at < now() - make_interval(hours => ?)
                 returning check_key
                 """, String.class, tenant, c.key(), remindHours).isEmpty();
+            if (mine && wasFine) {
+                jdbc.update("insert into ops_check_event (tenant_id, check_key, level) values (?, ?, 'ATTENTION')", tenant, c.key());
+            }
             if (mine && !campuses.isEmpty() && !admins.isEmpty()) {
                 String literal = "{" + String.join(",", admins.stream().map(UUID::toString).toList()) + "}";
                 jdbc.queryForObject("select notice_tell_staff('OPERATIONS', ?, ?, ?, ?::uuid[], null)", Integer.class,

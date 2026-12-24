@@ -27,6 +27,10 @@ class HealthAlertApiIT extends ApiITSupport {
         return ownerCount("select count(*) from notice where kind = 'OPERATIONS' and title = '" + TITLE + "' and tenant_id = '10000000-0000-4000-8000-000000000001'");
     }
 
+    private long events(String level) throws Exception {
+        return ownerCount("select count(*) from ops_check_event where check_key = 'breakglass' and level = '" + level + "' and tenant_id = '10000000-0000-4000-8000-000000000001'");
+    }
+
     private void overdueGrant() throws Exception {
         ownerUpdate("""
             insert into break_glass_grant (tenant_id, person_id, resource_type, resource_id, justification, granted_at, expires_at)
@@ -45,6 +49,8 @@ class HealthAlertApiIT extends ApiITSupport {
         try {
             clean();
             long before = notices();
+            long attention0 = events("ATTENTION");
+            long ok0 = events("OK");
             alerter.runOnce();
             assertEquals(before, notices(), "a check that is fine tells nobody");
 
@@ -63,6 +69,7 @@ class HealthAlertApiIT extends ApiITSupport {
             ownerUpdate("update ops_alert_state set notified_at = now() - interval '25 hours' where check_key = 'breakglass' and tenant_id = '10000000-0000-4000-8000-000000000001'");
             alerter.runOnce();
             assertEquals(before + 2, notices(), "reminded after a day");
+            assertEquals(attention0 + 1, events("ATTENTION"), "a reminder is not a new change of state");
             alerter.runOnce();
             assertEquals(before + 2, notices());
 
@@ -70,10 +77,16 @@ class HealthAlertApiIT extends ApiITSupport {
             alerter.runOnce();
             assertEquals("OK", ownerString("select level from ops_alert_state where check_key = 'breakglass' and tenant_id = '10000000-0000-4000-8000-000000000001'"));
             assertEquals(before + 2, notices(), "nothing is sent when a check recovers");
+            assertEquals(ok0 + 1, events("OK"), "but the recovery is in the history");
 
             overdueGrant();
             alerter.runOnce();
             assertEquals(before + 3, notices(), "a new problem is a new alert");
+            assertEquals(attention0 + 2, events("ATTENTION"));
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/operations/history").header("Authorization", dev("dev-asha")))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$[0].key").value("breakglass"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$[0].level").value("ATTENTION"));
         } finally {
             clean();
         }

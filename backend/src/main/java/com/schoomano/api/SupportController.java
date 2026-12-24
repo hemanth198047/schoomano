@@ -78,6 +78,8 @@ public class SupportController {
 
     public record Health(OffsetDateTime at, List<Check> checks, int supportAccessLive) { }
 
+    public record CheckEvent(String key, String label, String level, OffsetDateTime at) { }
+
     private static ScopePath group(RequestContext ctx) {
         return ScopePath.group(ctx.tenant());
     }
@@ -263,6 +265,20 @@ public class SupportController {
             List<Check> checks = OperationsChecks.evaluate(jdbc);
             int live = (int) OperationsChecks.count(jdbc, "select count(*) from support_access_grant where revoked_at is null and starts_at <= now() and expires_at > now()");
             return new Health(OffsetDateTime.now(), checks, live);
+        });
+    }
+
+    /** When each check last started needing attention or recovered, newest first (the last 30). */
+    @GetMapping("/operations/history")
+    public List<CheckEvent> history(RequestContext ctx) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            require(jdbc, ctx, Permission.AUDIT_READ, "audit");
+            Map<String, String> labels = new java.util.HashMap<>();
+            for (Check c : OperationsChecks.evaluate(jdbc)) {
+                labels.put(c.key(), c.label());
+            }
+            return jdbc.query("select check_key, level, at from ops_check_event order by at desc, id limit 30",
+                (rs, i) -> new CheckEvent(rs.getString(1), labels.getOrDefault(rs.getString(1), rs.getString(1)), rs.getString(2), rs.getObject(3, OffsetDateTime.class)));
         });
     }
 

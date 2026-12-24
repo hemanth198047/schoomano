@@ -226,4 +226,23 @@ describe('SupportPage', () => {
     expect(screen.queryByRole('heading', { name: 'Emergency access' })).not.toBeInTheDocument();
     expect(calls.some((c) => c.url.includes('/break-glass'))).toBe(false);
   });
+
+  it('shows when checks started needing attention and recovered', async () => {
+    stubFetch((url) => {
+      if (url.endsWith('/operations/health')) return { body: health };
+      if (url.endsWith('/operations/history'))
+        return {
+          body: [
+            { key: 'sms', label: 'Text messages', level: 'OK', at: '2026-12-21T10:00:00Z' },
+            { key: 'sms', label: 'Text messages', level: 'ATTENTION', at: '2026-12-20T10:00:00Z' },
+          ],
+        };
+      if (url.includes('/audit')) return { body: rows };
+      return { status: 404, body: { code: 'not_found', detail: 'no' } };
+    });
+    const { container } = renderWithApp(<SupportPage me={support} />);
+    expect(await screen.findByText(/Text messages recovered/)).toBeInTheDocument();
+    expect(screen.getByText(/Text messages started needing attention/)).toBeInTheDocument();
+    expect(await axeViolations(container)).toEqual([]);
+  });
 });

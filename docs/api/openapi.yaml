@@ -5442,6 +5442,11 @@ paths:
       summary: Retire a trigger
       responses:
         '200': { description: Retired }
+  /api/v1/operations/history:
+    get:
+      summary: When each operational check last started needing attention or recovered (AUDIT_READ)
+      responses:
+        '200': { description: The last 30 changes, newest first }
   /api/v1/activities/{id}/leaders:
     post:
       summary: Appoint a member of campus staff as a leader (at most three)

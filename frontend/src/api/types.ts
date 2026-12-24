@@ -546,6 +546,13 @@ export interface OperationsHealth {
   checks: { key: string; label: string; level: 'OK' | 'ATTENTION'; detail: string }[];
 }
 
+export interface OperationsEvent {
+  key: string;
+  label: string;
+  level: 'OK' | 'ATTENTION';
+  at: string;
+}
+
 export interface AuditVerification {
   checked: number;
   intact: boolean;
