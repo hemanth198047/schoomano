@@ -558,7 +558,7 @@ public class AssessmentController {
             Map<String, Object> r = jdbc.queryForList("""
                 select r.student_person_id, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')) as student, t.label as term,
                        g.name || ' ' || s.code as section, r.revision, r.subjects::text as subjects, r.overall_percent, r.overall_grade,
-                       r.published_at, r.class_average, r.teacher_comment, r.co_scholastic::text as co, le.name as school, c.name as campus
+                       to_char(r.published_at at time zone 'Asia/Kolkata', 'FMDD Mon YYYY') as published_on, r.class_average, r.teacher_comment, r.co_scholastic::text as co, le.name as school, c.name as campus
                   from report_card r
                   join person p on p.id = r.student_person_id
                   join academic_term t on t.id = r.term_id
@@ -607,8 +607,7 @@ public class AssessmentController {
                 }
             }
             lines.add(new com.schoomano.domain.fees.SimplePdf.Line("", 10, false));
-            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("Revision " + r.get("revision") + ", published "
-                + ((OffsetDateTime) r.get("published_at")).atZoneSameInstant(java.time.ZoneId.of("Asia/Kolkata")).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy")) + ".", 9, false));
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("Revision " + r.get("revision") + ", published " + r.get("published_on") + ".", 9, false));
             audit.write(jdbc, ctx, "report_card.downloaded", "report_card", id.toString(), "SUCCESS", null, Map.of("revision", r.get("revision")));
             return org.springframework.http.ResponseEntity.ok()
                 .contentType(org.springframework.http.MediaType.APPLICATION_PDF)
