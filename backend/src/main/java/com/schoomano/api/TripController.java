@@ -105,7 +105,7 @@ public class TripController {
     public record Reminded(int guardians) { }
 
     public record DayChild(UUID studentId, String name, boolean departed, boolean returned, List<DayContact> guardians,
-                          String medicalDeclaration, String emergencyPhone) { }
+                          String medicalDeclaration, String emergencyPhone, String emergencyFlag) { }
 
     public record DayContact(String name, String mobile) { }
 
@@ -270,19 +270,25 @@ public class TripController {
             jdbc.query("select student_id, guardian_name, mobile from trip_day_contacts(?)", rs -> {
                 contacts.computeIfAbsent(rs.getObject(1, UUID.class), k -> new java.util.ArrayList<>()).add(new DayContact(rs.getString(2), rs.getString(3)));
             }, id);
+            // The short emergency flag only, and only for staff who may read flags at this campus (no health detail ever).
+            boolean flags = authz.check(jdbc, ctx, Permission.HEALTH_OPERATIONAL_FLAG_READ, Resource.ordinary("health_flag", null, access.campusPath(jdbc, ctx, tripCampus(jdbc, id)), null)).allowed();
             List<DayChild> children = jdbc.query("""
                 select p.student_person_id, trim(coalesce(s.given_name, '') || ' ' || coalesce(s.family_name, '')),
                        exists (select 1 from trip_headcount h where h.trip_id = p.trip_id and h.student_person_id = p.student_person_id and h.checkpoint = 'DEPARTED'),
                        exists (select 1 from trip_headcount h where h.trip_id = p.trip_id and h.student_person_id = p.student_person_id and h.checkpoint = 'RETURNED'),
                        (select c.medical_declaration from trip_consent c where c.trip_id = p.trip_id and c.student_person_id = p.student_person_id order by c.decided_at desc, c.id limit 1),
-                       (select c.emergency_phone from trip_consent c where c.trip_id = p.trip_id and c.student_person_id = p.student_person_id order by c.decided_at desc, c.id limit 1)
+                       (select c.emergency_phone from trip_consent c where c.trip_id = p.trip_id and c.student_person_id = p.student_person_id order by c.decided_at desc, c.id limit 1),
+                       case when ? then (select h.emergency_flag from health_record h where h.tenant_id = p.tenant_id and h.student_person_id = p.student_person_id) end
                   from trip_participant p join person s on s.tenant_id = p.tenant_id and s.id = p.student_person_id
                  where p.trip_id = ? and p.status = 'INVITED'
                    and (select c.decision from trip_consent c where c.trip_id = p.trip_id and c.student_person_id = p.student_person_id
                          order by c.decided_at desc, c.id limit 1) = 'GIVEN'
                  order by 2
                 """, (rs, i) -> new DayChild(rs.getObject(1, UUID.class), rs.getString(2), rs.getBoolean(3), rs.getBoolean(4),
-                    contacts.getOrDefault(rs.getObject(1, UUID.class), List.of()), rs.getString(5), rs.getString(6)), id);
+                    contacts.getOrDefault(rs.getObject(1, UUID.class), List.of()), rs.getString(5), rs.getString(6), rs.getString(7)), flags, id);
+            if (flags) {
+                audit.write(jdbc, ctx, "health.flags_listed", "trip", id.toString(), "SUCCESS", null, Map.of());
+            }
             audit.write(jdbc, ctx, "trip.day_sheet_read", "trip", id.toString(), "SUCCESS", null, Map.of("children", children.size()));
             return new DaySheet((String) t[0], (String) t[1], (LocalDate) t[2], line, staffOf(jdbc, id), children);
         });

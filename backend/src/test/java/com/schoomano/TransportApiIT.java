@@ -94,6 +94,15 @@ class TransportApiIT extends ApiITSupport {
         mvc.perform(as(get("/api/v1/routes/" + route + "/roster"), "dev-att-d02")).andExpect(status().isOk())
             .andExpect(jsonPath("$[0].studentId").value(ANAYA)).andExpect(jsonPath("$[0].stop").value("Market Corner"))
             .andExpect(jsonPath("$[0].today.length()").value(0));
+        // The roster carries the short emergency flag, never more, for people who may read flags.
+        ownerUpdate("insert into health_record (tenant_id, student_person_id, emergency_flag, updated_by) values ('10000000-0000-4000-8000-000000000001', '" + ANAYA
+            + "', 'Severe nut allergy', '13000000-0000-4000-8000-000000000001') on conflict (tenant_id, student_person_id) do update set emergency_flag = excluded.emergency_flag");
+        try {
+            mvc.perform(as(get("/api/v1/routes/" + route + "/roster"), "dev-att-d02")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].emergencyFlag").value("Severe nut allergy")).andExpect(jsonPath("$[0].allergies").doesNotExist());
+        } finally {
+            ownerUpdate("alter table health_record disable trigger user; delete from health_record where student_person_id = '" + ANAYA + "' and emergency_flag = 'Severe nut allergy'; alter table health_record enable trigger user");
+        }
         mvc.perform(json(post(board), "dev-meera", boarded)).andExpect(status().isNotFound());
         mvc.perform(json(post(board), "dev-other", boarded)).andExpect(status().isNotFound());
         mvc.perform(json(post(board), "dev-att-d02", boarded.replace(ANAYA, "13000000-0000-4000-8000-000000000021"))).andExpect(status().isBadRequest());

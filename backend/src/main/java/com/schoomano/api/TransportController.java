@@ -103,7 +103,7 @@ public class TransportController {
 
     public record BoardingView(UUID studentId, String trip, String event, LocalDate tripDate, OffsetDateTime recordedAt, boolean replayed) { }
 
-    public record RosterEntry(UUID assignmentId, UUID studentId, String name, String stop, LocalTime pickupTime, List<BoardingView> today) { }
+    public record RosterEntry(UUID assignmentId, UUID studentId, String name, String stop, LocalTime pickupTime, List<BoardingView> today, String emergencyFlag) { }
 
     public record ChildTransport(UUID studentId, String route, String stop, LocalTime pickupTime, String vehicle, String driverName,
                                  String driverPhone, List<BoardingView> today) { }
@@ -448,14 +448,20 @@ public class TransportController {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             read(jdbc, ctx, routeCampus(jdbc, routeId));
             LocalDate day = date == null ? LocalDate.now(IST) : date;
+            // The short emergency flag only, and only for staff who may read flags at this campus (no health detail ever).
+            boolean flags = authz.check(jdbc, ctx, Permission.HEALTH_OPERATIONAL_FLAG_READ, Resource.ordinary("health_flag", null, access.campusPath(jdbc, ctx, routeCampus(jdbc, routeId)), null)).allowed();
+            if (flags) {
+                audit.write(jdbc, ctx, "health.flags_listed", "route", routeId.toString(), "SUCCESS", null, Map.of());
+            }
             return jdbc.query("""
-                select a.id, a.student_person_id, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), s.name, s.pickup_time
+                select a.id, a.student_person_id, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), s.name, s.pickup_time,
+                       case when ? then (select h.emergency_flag from health_record h where h.tenant_id = a.tenant_id and h.student_person_id = a.student_person_id) end
                   from transport_assignment a
                   join person p on p.tenant_id = a.tenant_id and p.id = a.student_person_id
                   join route_stop s on s.tenant_id = a.tenant_id and s.id = a.stop_id
                  where a.route_id = ? and a.status = 'ACTIVE' order by s.sequence, 3
                 """, (rs, i) -> new RosterEntry(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4),
-                    rs.getObject(5, LocalTime.class), events(jdbc, routeId, rs.getObject(2, UUID.class), day)), routeId);
+                    rs.getObject(5, LocalTime.class), events(jdbc, routeId, rs.getObject(2, UUID.class), day), rs.getString(6)), flags, routeId);
         });
     }
 

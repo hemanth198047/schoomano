@@ -570,6 +570,7 @@ function Safety({ me, trip }: { me: Me; trip: Trip }) {
                   {c.name}
                   {c.guardians.length > 0 &&
                     `: ${c.guardians.map((g) => `${g.name} ${g.mobile ?? 'no number'}`).join(', ')}`}
+                  {c.emergencyFlag && <strong>{` Alert: ${c.emergencyFlag}.`}</strong>}
                   {c.medicalDeclaration && (
                     <span className="muted">{` Health: ${c.medicalDeclaration}. Day phone: ${c.emergencyPhone ?? 'none'}.`}</span>
                   )}

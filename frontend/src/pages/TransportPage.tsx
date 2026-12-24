@@ -540,6 +540,7 @@ function RosterList({ route }: { route: TransportRoute }) {
             return (
               <li key={s.studentId}>
                 {s.name} <span className="muted">{s.stop}</span>{' '}
+                {s.emergencyFlag && <strong>{`Alert: ${s.emergencyFlag}. `}</strong>}
                 {done('BOARDED') ? (
                   <span>On the bus</span>
                 ) : (

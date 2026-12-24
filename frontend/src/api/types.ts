@@ -1093,6 +1093,7 @@ export interface RosterEntry {
   stop: string;
   pickupTime: string;
   today: BoardingRecord[];
+  emergencyFlag?: string | null;
 }
 
 export interface Activity {
@@ -1196,6 +1197,7 @@ export interface TripDaySheet {
     guardians: { name: string; mobile: string | null }[];
     medicalDeclaration?: string | null;
     emergencyPhone?: string | null;
+    emergencyFlag?: string | null;
   }[];
 }
 
