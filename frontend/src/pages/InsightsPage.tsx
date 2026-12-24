@@ -1,3 +1,4 @@
+import { MoneyBars, TrendChart } from './Charts';
 import { useState } from 'react';
 import type { AcademicStructure, AnalyticsOverview, Campus, Me, SchoolFigures } from '../api/types';
 import { useApiResource } from '../app/useApiResource';
@@ -162,6 +163,10 @@ function Figures({ d }: { d: AnalyticsOverview }) {
                 ))}
               </tbody>
             </table>
+            <TrendChart
+              title="Attendance by day (percent present or late)"
+              points={a.days.map((x) => ({ label: formatDay(x.date), value: x.percent }))}
+            />
             <table>
               <caption>By day</caption>
               <thead>
@@ -189,15 +194,24 @@ function Figures({ d }: { d: AnalyticsOverview }) {
         {f.invoices === 0 ? (
           <p className="muted">No invoices have been issued.</p>
         ) : (
-          <ul className="plain-list">
-            <li>
-              {f.invoices} invoices billed {formatPaise(f.billedPaise)}; {formatPaise(f.collectedPaise)}{' '}
-              collected ({pct(f.collectedPercent)}), {formatPaise(f.outstandingPaise)} outstanding.
-            </li>
-            <li>
-              Overdue: {f.overdueInvoices} invoices, {formatPaise(f.overduePaise)}.
-            </li>
-          </ul>
+          <>
+            <MoneyBars
+              rows={[
+                { label: 'Billed', paise: f.billedPaise },
+                { label: 'Collected', paise: f.collectedPaise },
+                { label: 'Outstanding', paise: f.outstandingPaise },
+              ]}
+            />
+            <ul className="plain-list">
+              <li>
+                {f.invoices} invoices billed {formatPaise(f.billedPaise)}; {formatPaise(f.collectedPaise)}{' '}
+                collected ({pct(f.collectedPercent)}), {formatPaise(f.outstandingPaise)} outstanding.
+              </li>
+              <li>
+                Overdue: {f.overdueInvoices} invoices, {formatPaise(f.overduePaise)}.
+              </li>
+            </ul>
+          </>
         )}
       </section>
     </>

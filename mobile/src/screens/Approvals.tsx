@@ -19,11 +19,13 @@ export function Approvals({
   me,
   onSignOut,
   onOpenGate,
+  onOpenCompliance,
 }: {
   client: Client;
   me: Me;
   onSignOut: () => void;
   onOpenGate?: () => void;
+  onOpenCompliance?: () => void;
 }) {
   const [rows, setRows] = useState<PendingRequest[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -64,6 +66,7 @@ export function Approvals({
       <View style={{ height: 12 }} />
       <Button label="Refresh" quiet onPress={() => void load()} />
       {onOpenGate && <Button label="Front gate" quiet onPress={onOpenGate} />}
+      {onOpenCompliance && <Button label="Compliance" quiet onPress={onOpenCompliance} />}
       <Button label="Sign out" quiet onPress={onSignOut} />
     </ScrollView>
   );
