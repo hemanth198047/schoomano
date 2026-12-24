@@ -313,6 +313,11 @@ function Progress({ homework }: { homework: HomeworkItem }) {
                   />
                 )}
               </Field>
+              <AttachedFiles
+                path={`/api/v1/students/${r.studentId}/homework/${homework.id}/work`}
+                what={`work by ${r.studentName} on ${homework.title}`}
+                canAdd
+              />
             </li>
           ))}
         </ul>

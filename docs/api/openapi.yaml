@@ -5504,6 +5504,14 @@ paths:
       summary: Where the school keeps new attached files (CONFIG_READ at the group)
     put:
       summary: Choose the database or the mounted volume (CONFIG_PUBLISH; the volume only when the operator provides one)
+  /api/v1/students/{studentId}/homework/{homeworkId}/work:
+    get:
+      summary: Files of a child's own work on a piece of homework
+    post:
+      summary: A guardian or the class teacher adds a PDF, PNG or JPEG of the child's work
+  /api/v1/students/{studentId}/homework/{homeworkId}/work/{fileId}:
+    get:
+      summary: Download a child's work file (audited)
   /api/v1/activities/{id}/leaders:
     post:
       summary: Appoint a member of campus staff as a leader (at most three)

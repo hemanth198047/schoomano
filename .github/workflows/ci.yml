@@ -136,6 +136,7 @@ jobs:
           $P -f backend/db/tests/trip_approval_test.sql
           $P -f backend/db/tests/journal_test.sql
           $P -f backend/db/tests/file_storage_test.sql
+          $P -f backend/db/tests/student_work_test.sql
           $P -f backend/db/tests/ops_check_history_test.sql
           $P -f backend/db/tests/transport_document_test.sql
           $P -f backend/db/tests/notice_programme_test.sql

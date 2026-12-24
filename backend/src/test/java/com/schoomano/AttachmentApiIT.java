@@ -96,6 +96,39 @@ class AttachmentApiIT extends ApiITSupport {
     }
 
     @Test
+    void aChildsWorkIsAddedByTheGuardianOrTeacherAndSeenOnlyByThoseWhoReadTheChild() throws Exception {
+        String sec = ownerString("select md5('section-CBSE-K12-5-A')::uuid");
+        String sci = ownerString("select s.id from subject s join programme p on p.id = s.programme_id where p.code = 'CBSE-K12' and s.code = 'SCI'");
+        String due = ownerString("select (current_date + 3)::text");
+        String anaya = "13000000-0000-4000-8000-000000000020";
+        String hw = JsonPath.read(mvc.perform(json(post("/api/v1/sections/" + sec + "/homework"), "dev-ravi",
+            "{\"subjectId\":\"" + sci + "\",\"title\":\"ZZ child work homework\",\"dueOn\":\"" + due + "\"}")).andExpect(status().isCreated())
+            .andReturn().getResponse().getContentAsString(), "$.id");
+        String url = "/api/v1/students/" + anaya + "/homework/" + hw + "/work";
+        try {
+            upload(url, "dev-other", "page.pdf", PDF).andExpect(status().isNotFound());
+            upload(url, "dev-karan", "page.pdf", PDF).andExpect(status().isNotFound());
+            String id = JsonPath.read(upload(url, "dev-meera", "page.pdf", PDF).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$[0].id");
+            mvc.perform(get(url + "/" + id).header("Authorization", dev("dev-meera"))).andExpect(status().isOk()).andExpect(content().bytes(PDF));
+            mvc.perform(get(url + "/" + id).header("Authorization", dev("dev-ravi"))).andExpect(status().isOk());
+            mvc.perform(get(url).header("Authorization", dev("dev-other"))).andExpect(status().isNotFound());
+            mvc.perform(get(url + "/" + id).header("Authorization", dev("dev-other"))).andExpect(status().isNotFound());
+            upload(url, "dev-ravi", "page2.pdf", (new String(PDF, java.nio.charset.StandardCharsets.ISO_8859_1) + "2").getBytes(java.nio.charset.StandardCharsets.ISO_8859_1))
+                .andExpect(status().isCreated());
+            mvc.perform(get(url).header("Authorization", dev("dev-meera"))).andExpect(jsonPath("$.length()").value(2));
+            // A child who is not in the class has no work to add.
+            upload("/api/v1/students/13000000-0000-4000-8000-000000000021/homework/" + hw + "/work", "dev-ravi", "x.pdf", PDF).andExpect(status().is4xxClientError());
+        } finally {
+            ownerUpdate("""
+                alter table attachment disable trigger attachment_check;
+                delete from attachment where kind = 'STUDENT_WORK' and owner_id in (select id from student_work where homework_id = '%1$s');
+                alter table attachment enable trigger attachment_check;
+                update homework set status = 'CANCELLED' where id = '%1$s';
+                """.formatted(hw));
+        }
+    }
+
+    @Test
     void noticeFilesReachTheSenderAndThoseItWasSentTo() throws Exception {
         String campus = "12000000-0000-4000-8000-000000000001";
         String notice = JsonPath.read(mvc.perform(json(post("/api/v1/campuses/" + campus + "/notices"), "dev-asha",

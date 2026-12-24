@@ -793,6 +793,66 @@ public class LearningController {
         return s == null || s.isBlank() ? null : s.trim();
     }
 
+    // ---- a child's own work, added by a guardian or the class's teacher -----------------------------------------------
+
+    private UUID workId(JdbcTemplate jdbc, UUID homeworkId, UUID studentId) {
+        return jdbc.queryForList("select id from student_work where homework_id = ? and student_person_id = ?", UUID.class, homeworkId, studentId)
+            .stream().findFirst().orElse(null);
+    }
+
+    /** Anyone who may already read the child's schoolwork may read the child's work. */
+    @GetMapping("/students/{studentId}/homework/{homeworkId}/work")
+    public List<AttachmentStore.FileView> studentWork(RequestContext ctx, @PathVariable UUID studentId, @PathVariable UUID homeworkId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireStudentAcademic(jdbc, ctx, studentId);
+            UUID id = workId(jdbc, homeworkId, studentId);
+            return id == null ? List.of() : files.list(jdbc, "STUDENT_WORK", id);
+        });
+    }
+
+    /** Only a guardian of the child, or the teacher of the class, may add work; never after the homework is cancelled. */
+    @PostMapping("/students/{studentId}/homework/{homeworkId}/work")
+    @ResponseStatus(HttpStatus.CREATED)
+    public List<AttachmentStore.FileView> addStudentWork(RequestContext ctx, @PathVariable UUID studentId, @PathVariable UUID homeworkId,
+                                                         @RequestPart("file") MultipartFile file) {
+        UploadedFile up = UploadedFile.accept(file, scanner);
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireStudentAcademic(jdbc, ctx, studentId);
+            Homework h = homework(jdbc, homeworkId);
+            boolean guardian = jdbc.queryForObject("""
+                select count(*) from guardian_relationship where guardian_person_id = ? and student_person_id = ? and status = 'ACTIVE'
+                   and can_view_academic and (valid_to is null or valid_to > now())
+                """, Long.class, ctx.actor().personId(), studentId) > 0;
+            if (!guardian) {
+                requireSection(jdbc, ctx, h.sectionId(), Permission.LEARNING_WRITE, true);
+                TeachingRule.requireMayTeach(jdbc, ctx, h.sectionId(), h.subjectId(), LocalDate.now(), "add a child's work to its homework");
+            }
+            UUID id = workId(jdbc, homeworkId, studentId);
+            if (id == null) {
+                try {
+                    id = jdbc.queryForObject("insert into student_work (tenant_id, homework_id, student_person_id, created_by) values (?, ?, ?, ?) returning id",
+                        UUID.class, ctx.tenant().value(), homeworkId, studentId, ctx.actor().personId());
+                } catch (DataIntegrityViolationException e) {
+                    throw ApiException.notFound();
+                }
+            }
+            files.add(jdbc, ctx, "STUDENT_WORK", id, up);
+            return files.list(jdbc, "STUDENT_WORK", id);
+        });
+    }
+
+    @GetMapping("/students/{studentId}/homework/{homeworkId}/work/{fileId}")
+    public ResponseEntity<byte[]> studentWorkFile(RequestContext ctx, @PathVariable UUID studentId, @PathVariable UUID homeworkId, @PathVariable UUID fileId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireStudentAcademic(jdbc, ctx, studentId);
+            UUID id = workId(jdbc, homeworkId, studentId);
+            if (id == null) {
+                throw ApiException.notFound();
+            }
+            return files.download(jdbc, ctx, "STUDENT_WORK", id, fileId);
+        });
+    }
+
     // ---- worksheets kept with homework -----------------------------------------------------------------------
 
     @PostMapping("/homework/{id}/files")
