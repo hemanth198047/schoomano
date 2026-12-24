@@ -39,6 +39,7 @@ const CompliancePage = lazy(() =>
 const FacilitiesPage = lazy(() =>
   import('./pages/FacilitiesPage').then((m) => ({ default: m.FacilitiesPage })),
 );
+const LibraryPage = lazy(() => import('./pages/LibraryPage').then((m) => ({ default: m.LibraryPage })));
 const TripsPage = lazy(() => import('./pages/TripsPage').then((m) => ({ default: m.TripsPage })));
 const ActivitiesPage = lazy(() =>
   import('./pages/ActivitiesPage').then((m) => ({ default: m.ActivitiesPage })),
@@ -269,6 +270,18 @@ function SignedIn() {
           element={
             <Suspense fallback={<LoadingState label="Opening facilities" />}>
               <FacilitiesPage
+                me={me.data}
+                campuses={campuses.status === 'ready' ? campuses.data : []}
+                selectedCampusId={selectedCampusId}
+              />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/library"
+          element={
+            <Suspense fallback={<LoadingState label="Opening library" />}>
+              <LibraryPage
                 me={me.data}
                 campuses={campuses.status === 'ready' ? campuses.data : []}
                 selectedCampusId={selectedCampusId}

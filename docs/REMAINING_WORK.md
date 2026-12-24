@@ -42,5 +42,7 @@ web (mobile where useful), tests, docs, CI. The detail for each module is in its
 ## Not on this list (needs an outside party)
 Real SMS provider and DLT; staff sign-in provider; payment gateway and merchant onboarding; push notification accounts; GPS hardware;
 the lawyer's review (D7) and everything that depends on it (audit, safeguarding and compliance retention, data-subject requests);
-real phone, Windows and macOS runs; native review of Hindi and State-language text; the pilot school. Deferred by decision:
-M20 library, M22 food, M23 hostel, M28 AI.
+real phone, Windows and macOS runs; native review of Hindi and State-language text; the pilot school.
+
+## Added back on 2026-12-24 (in progress)
+M20 library (B208, built), M22 food, M23 hostel, M28 AI assistance (off by default).

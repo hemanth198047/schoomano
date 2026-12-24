@@ -71,6 +71,13 @@ public enum Permission {
     VISITOR_READ(false),
     VISITOR_RECORD(true),
     VISITOR_EXPECT(true),
+    /** Library catalogue and loans (M20), meals and dietary needs (M22), hostel rooms and night roll call (M23). */
+    LIBRARY_READ(false),
+    LIBRARY_MANAGE(true),
+    FOOD_READ(false),
+    FOOD_MANAGE(true),
+    HOSTEL_READ(false),
+    HOSTEL_MANAGE(true),
     APIKEY_MANAGE(true),
     WEBHOOK_MANAGE(true),
     COMPLIANCE_READ(false),

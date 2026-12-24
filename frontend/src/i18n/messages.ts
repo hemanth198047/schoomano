@@ -20,6 +20,7 @@ export const en = {
   'nav.activities': 'Activities',
   'nav.trips': 'Trips',
   'nav.facilities': 'Facilities',
+  'nav.library': 'Library',
   'nav.compliance': 'Compliance',
   'nav.insights': 'Insights',
   'nav.visitors': 'Visitors',

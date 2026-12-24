@@ -5512,6 +5512,29 @@ paths:
   /api/v1/students/{studentId}/homework/{homeworkId}/work/{fileId}:
     get:
       summary: Download a child's work file (audited)
+  /api/v1/campuses/{campusId}/library/items:
+    get:
+      summary: Search the catalogue (LIBRARY_READ)
+    post:
+      summary: Add a title with a number of copies (LIBRARY_MANAGE)
+  /api/v1/library/items/{itemId}:
+    put:
+      summary: Change or withdraw a title (LIBRARY_MANAGE; never below the copies out on loan)
+  /api/v1/library/items/{itemId}/loans:
+    post:
+      summary: Lend a copy to an enrolled student or active staff member of the campus
+  /api/v1/library/loans/{loanId}/renew:
+    post:
+      summary: Renew a loan, at most twice
+  /api/v1/library/loans/{loanId}/return:
+    post:
+      summary: Record the return
+  /api/v1/campuses/{campusId}/library/loans:
+    get:
+      summary: Open loans of the campus with days overdue
+  /api/v1/campuses/{campusId}/library/borrowers/{personId}/loans:
+    get:
+      summary: Everything one person has borrowed (LIBRARY_MANAGE)
   /api/v1/activities/{id}/leaders:
     post:
       summary: Appoint a member of campus staff as a leader (at most three)

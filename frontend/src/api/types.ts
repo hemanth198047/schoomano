@@ -2038,3 +2038,29 @@ export interface TrialBalance {
   creditPaise: number;
   balanced: boolean;
 }
+
+export interface LibraryItem {
+  id: string;
+  title: string;
+  author: string | null;
+  isbn: string | null;
+  category: string | null;
+  copies: number;
+  onLoan: number;
+  available: number;
+  active: boolean;
+}
+
+export interface LibraryLoan {
+  id: string;
+  itemId: string;
+  title: string;
+  borrowerId: string;
+  borrower: string;
+  issuedOn: string;
+  dueOn: string;
+  renewals: number;
+  returnedOn: string | null;
+  overdue: boolean;
+  daysOverdue: number;
+}
