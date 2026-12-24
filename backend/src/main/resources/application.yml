@@ -14,6 +14,9 @@ spring:
     locations: classpath:db/migration
   jackson:
     default-property-inclusion: non_null
+    deserialization:
+      # Jackson 3 refuses a missing true/false field by default; requests that leave one out have always meant false.
+      fail-on-null-for-primitives: false
   servlet:
     multipart:
       # Imports accept files up to 5 MB (ImportController.MAX_BYTES); a little headroom for the form envelope.
