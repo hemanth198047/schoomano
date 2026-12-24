@@ -82,7 +82,7 @@ class MoreFilesApiIT extends ApiITSupport {
             "{\"employeeNo\":\"E-IT-4D4\",\"designation\":\"Teacher\",\"employmentType\":\"FULL_TIME\",\"joinedOn\":\"2020-04-01\"}")).andExpect(status().isOk());
         mvc.perform(json(put("/api/v1/academic-years/" + YEAR + "/leave-allowances"), "dev-mf-4d3", "{\"leaveType\":\"CASUAL\",\"days\":4}")).andExpect(status().isOk());
         String leave = JsonPath.read(create("/api/v1/academic-years/" + YEAR + "/leave-requests", "dev-mf-4d4",
-            "{\"leaveType\":\"CASUAL\",\"fromDate\":\"2027-06-07\",\"toDate\":\"2027-06-07\"}"), "$.id");
+            "{\"leaveType\":\"CASUAL\",\"fromDate\":\"2027-02-15\",\"toDate\":\"2027-02-15\"}"), "$.id");
         String papers = "/api/v1/leave-requests/" + leave + "/files";
         upload(papers, "dev-mf-4d5", "note.pdf", PDF).andExpect(status().isNotFound());
         upload(papers, "dev-mf-4d3", "note.pdf", PDF).andExpect(status().isNotFound());
