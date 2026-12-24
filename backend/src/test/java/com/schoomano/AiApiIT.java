@@ -66,8 +66,9 @@ class AiApiIT extends ApiITSupport {
             .andExpect(jsonPath("$.enabled").value(false));
         mvc.perform(json(post("/api/v1/ai/suggestions"), "dev-ai-4f7", ask)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ai_off"));
 
+        ownerUpdate("update config_version set effective_to = '2026-06-01T00:00:00Z' where config_key = 'flag.ai.enabled' and version = 1 and tenant_id = '" + TENANT + "'");
         ownerUpdate("insert into config_version (tenant_id, config_key, scope_level, scope_id, version, value, effective_from, status, change_note, created_by, published_by, published_at) "
-            + "values ('" + TENANT + "', 'flag.ai.enabled', 'GROUP', '" + TENANT + "', 1, 'true'::jsonb, '2020-01-01T00:00:00Z', "
+            + "values ('" + TENANT + "', 'flag.ai.enabled', 'GROUP', '" + TENANT + "', 2, 'true'::jsonb, '2026-06-01T00:00:00Z', "
             + "'PUBLISHED', 'it', '13000000-0000-4000-8000-000000000001', '13000000-0000-4000-8000-000000000001', now())");
         mvc.perform(get("/api/v1/ai/status").header("Authorization", dev("dev-ai-4f7"))).andExpect(jsonPath("$.enabled").value(true));
         mvc.perform(json(post("/api/v1/ai/suggestions"), "dev-ai-4f7", "{\"kind\":\"NOTICE_DRAFT\",\"text\":\"" + "x".repeat(4001) + "\"}"))
