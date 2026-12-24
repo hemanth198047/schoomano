@@ -319,6 +319,12 @@ public class WorkflowController {
                 ctx.tenant().value(), purchaseId, to, note == null || note.isBlank() ? null : note.trim(), ctx.actor().personId());
             audit.write(jdbc, ctx, "procurement." + to.toLowerCase(), "purchase_request", purchaseId.toString(), "SUCCESS", null, Map.of("viaWorkflow", true));
         }
+        if (!"APPROVED".equals(outcome)) {
+            for (UUID tripId : jdbc.queryForList("select id from trip where workflow_request_id = ? and status = 'PLANNED'", UUID.class, workflowId)) {
+                jdbc.update("update trip set status = 'CANCELLED' where id = ?", tripId);
+                audit.write(jdbc, ctx, "trip.cancelled", "trip", tripId.toString(), "SUCCESS", null, Map.of("viaWorkflow", true));
+            }
+        }
         for (UUID leaveId : jdbc.queryForList("select id from leave_request where workflow_request_id = ? and status = 'PENDING'", UUID.class, workflowId)) {
             try {
                 jdbc.update("update leave_request set status = ?, decided_by = ?, decision_note = ? where id = ?", to, ctx.actor().personId(),

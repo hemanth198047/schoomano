@@ -10,6 +10,7 @@ import type {
   TripDaySheet,
   TripParticipant,
   TripReadiness,
+  WorkflowChain,
 } from '../api/types';
 import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
@@ -81,7 +82,12 @@ export function TripsPage({
             <EmptyState title="No academic year yet" />
           )}
           {structure.status === 'ready' && structure.data.year && (
-            <Body key={structure.data.year.id} me={me} yearId={structure.data.year.id} />
+            <Body
+              key={structure.data.year.id}
+              me={me}
+              yearId={structure.data.year.id}
+              campusId={campusId ?? ''}
+            />
           )}
         </>
       )}
@@ -89,7 +95,7 @@ export function TripsPage({
   );
 }
 
-function Body({ me, yearId }: { me: Me; yearId: string }) {
+function Body({ me, yearId, campusId }: { me: Me; yearId: string; campusId: string }) {
   const [trips, reload] = useApiResource<Trip[]>(`/api/v1/academic-years/${yearId}/trips`);
   const [openId, setOpenId] = useState<string | null>(null);
   return (
@@ -112,6 +118,7 @@ function Body({ me, yearId }: { me: Me; yearId: string }) {
                       {formatDay(t.consentDeadline)}, {t.invited} invited, {t.given} said yes, {t.declined}{' '}
                       said no
                       {t.status !== 'PLANNED' ? `, ${t.status.toLowerCase()}` : ''}
+                      {t.approval === 'PENDING' ? ', waiting for approval' : ''}
                     </span>{' '}
                     <Button variant="quiet" onClick={() => setOpenId(openId === t.id ? null : t.id)}>
                       {openId === t.id ? `Hide ${t.name}` : `Open ${t.name}`}
@@ -123,14 +130,24 @@ function Body({ me, yearId }: { me: Me; yearId: string }) {
             </ul>
           ))}
       </section>
-      {canManageTrips(me) && <CreateForm yearId={yearId} onSaved={reload} />}
+      {canManageTrips(me) && <CreateForm yearId={yearId} campusId={campusId} onSaved={reload} />}
       {canSeeTrips(me) && <TripReportPanel yearId={yearId} />}
     </>
   );
 }
 
-function CreateForm({ yearId, onSaved }: { yearId: string; onSaved: () => void }) {
+function CreateForm({
+  yearId,
+  campusId,
+  onSaved,
+}: {
+  yearId: string;
+  campusId: string;
+  onSaved: () => void;
+}) {
   const session = useApiSession();
+  const [chains] = useApiResource<WorkflowChain[]>(`/api/v1/campuses/${campusId}/workflow-chains`);
+  const [chainId, setChainId] = useState('');
   const [name, setName] = useState('');
   const [destination, setDestination] = useState('');
   const [day, setDay] = useState('');
@@ -153,6 +170,7 @@ function CreateForm({ yearId, onSaved }: { yearId: string; onSaved: () => void }
           costPaise: paise,
           capacity: seats ? Number(seats) : undefined,
           requiresDeclaration: declaration || undefined,
+          chainId: chainId || undefined,
         },
       });
       setName('');
@@ -162,6 +180,7 @@ function CreateForm({ yearId, onSaved }: { yearId: string; onSaved: () => void }
       setCost('0');
       setSeats('');
       setDeclaration(false);
+      setChainId('');
       onSaved();
     } catch (e) {
       setError(message(e));
@@ -191,6 +210,20 @@ function CreateForm({ yearId, onSaved }: { yearId: string; onSaved: () => void }
             <input {...p} inputMode="numeric" value={seats} onChange={(e) => setSeats(e.target.value)} />
           )}
         </Field>
+        {chains.status === 'ready' && Array.isArray(chains.data) && chains.data.length > 0 && (
+          <Field label="Approval chain" hint="Optional. Families hear of the trip only once it is approved">
+            {(p) => (
+              <select {...p} value={chainId} onChange={(e) => setChainId(e.target.value)}>
+                <option value="">No approval needed</option>
+                {chains.data.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.steps.map((st) => st.label).join(', then ')})
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+        )}
         <p>
           <label>
             <input type="checkbox" checked={declaration} onChange={(e) => setDeclaration(e.target.checked)} />{' '}

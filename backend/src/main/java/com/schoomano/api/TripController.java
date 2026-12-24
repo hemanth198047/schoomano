@@ -52,8 +52,10 @@ public class TripController {
     private final AuditWriter audit;
     private final AcademicAccess access;
     private final ScopeDirectory scopes;
+    private final ApprovalNotifier notifier;
 
-    public TripController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, ScopeDirectory scopes) {
+    public TripController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, ScopeDirectory scopes, ApprovalNotifier notifier) {
+        this.notifier = notifier;
         this.tenantTx = tenantTx;
         this.authz = authz;
         this.audit = audit;
@@ -63,10 +65,10 @@ public class TripController {
 
     public record TripCreate(@NotBlank @Size(min = 2, max = 120) String name, @NotBlank @Size(min = 2, max = 200) String destination,
                              @NotNull LocalDate tripDate, @Min(0) long costPaise, @NotNull LocalDate consentDeadline,
-                             @Min(1) @Max(1000) Integer capacity, Boolean requiresDeclaration) { }
+                             @Min(1) @Max(1000) Integer capacity, Boolean requiresDeclaration, UUID chainId) { }
 
     public record TripView(UUID id, String name, String destination, LocalDate tripDate, long costPaise, LocalDate consentDeadline,
-                           Integer capacity, String status, int invited, int given, int declined, int departed, int returned) { }
+                           Integer capacity, String status, int invited, int given, int declined, int departed, int returned, String approval) { }
 
     public record InviteBatch(@NotEmpty @Size(max = 200) List<@NotNull UUID> studentIds) { }
 
@@ -125,12 +127,27 @@ public class TripController {
             if (req.tripDate().isBefore(LocalDate.now(IST))) {
                 throw ApiException.badRequest("trip_in_past", "Plan trips for today or later.");
             }
+            UUID workflowId = null;
+            if (req.chainId() != null) {
+                authz.requireOrNotFound(jdbc, ctx, Permission.WORKFLOW_SUBMIT, Resource.ordinary("workflow", null, access.campusPath(jdbc, ctx, year.campusId()), null));
+                try {
+                    workflowId = jdbc.queryForObject("""
+                        insert into workflow_request (tenant_id, campus_id, definition_id, requester_id, subject, details) values (?, ?, ?, ?, ?, ?) returning id
+                        """, UUID.class, ctx.tenant().value(), year.campusId(), req.chainId(), ctx.actor().personId(),
+                        "Trip: " + req.name().trim(), req.destination().trim() + " on " + req.tripDate());
+                } catch (DataIntegrityViolationException e) {
+                    throw ApiException.badRequest("unknown_chain", "Choose a published approval chain of this campus.");
+                }
+            }
             UUID id = jdbc.queryForObject("""
-                insert into trip (tenant_id, campus_id, academic_year_id, name, destination, trip_date, cost_paise, consent_deadline, capacity, created_by, requires_declaration)
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
+                insert into trip (tenant_id, campus_id, academic_year_id, name, destination, trip_date, cost_paise, consent_deadline, capacity, created_by, requires_declaration, workflow_request_id)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
                 """, UUID.class, ctx.tenant().value(), year.campusId(), yearId, req.name().trim(), req.destination().trim(), req.tripDate(),
-                req.costPaise(), req.consentDeadline(), req.capacity(), ctx.actor().personId(), Boolean.TRUE.equals(req.requiresDeclaration()));
+                req.costPaise(), req.consentDeadline(), req.capacity(), ctx.actor().personId(), Boolean.TRUE.equals(req.requiresDeclaration()), workflowId);
             audit.write(jdbc, ctx, "trip.planned", "trip", id.toString(), "SUCCESS", null, Map.of());
+            if (workflowId != null) {
+                notifier.waiting(jdbc, workflowId);
+            }
             return one(jdbc, id);
         });
     }
@@ -163,6 +180,9 @@ public class TripController {
                     throw new ApiException(HttpStatus.CONFLICT, "trip_finished", "This trip has already been completed or cancelled.");
                 }
             } catch (DataIntegrityViolationException e) {
+                if (String.valueOf(e.getMostSpecificCause().getMessage()).contains("not been approved")) {
+                    throw new ApiException(HttpStatus.CONFLICT, "not_approved", "This trip has not been approved yet.");
+                }
                 throw new ApiException(HttpStatus.CONFLICT, "too_early", "A trip cannot be completed before its day.");
             }
             audit.write(jdbc, ctx, action, "trip", id.toString(), "SUCCESS", null, Map.of());
@@ -411,6 +431,9 @@ public class TripController {
             if ("CANCELLED".equals(trip.status())) {
                 throw new ApiException(HttpStatus.CONFLICT, "trip_cancelled", "This trip was cancelled, so no fee can be invoiced.");
             }
+            if (jdbc.queryForObject("select count(*) from trip t join workflow_request w on w.tenant_id = t.tenant_id and w.id = t.workflow_request_id where t.id = ? and w.status <> 'APPROVED'", Long.class, id) > 0) {
+                throw new ApiException(HttpStatus.CONFLICT, "not_approved", "This trip has not been approved yet.");
+            }
             if (trip.cost() <= 0) {
                 throw ApiException.badRequest("no_fee", "This trip has no fee.");
             }
@@ -466,6 +489,9 @@ public class TripController {
                     blank(req.signedName()), blank(req.medicalDeclaration()), blank(req.emergencyPhone()));
             } catch (DataIntegrityViolationException e) {
                 String m = String.valueOf(e.getMostSpecificCause().getMessage());
+                if (m.contains("not been approved")) {
+                    throw new ApiException(HttpStatus.CONFLICT, "not_approved", "This trip has not been approved yet.");
+                }
                 if (m.contains("deadline")) {
                     throw new ApiException(HttpStatus.CONFLICT, "deadline_passed", "The consent deadline for this trip has passed. Please contact the school.");
                 }
@@ -496,6 +522,7 @@ public class TripController {
                                   order by c.decided_at desc, c.id limit 1), 'NONE'), t.requires_declaration
                   from trip_participant p join trip t on t.tenant_id = p.tenant_id and t.id = p.trip_id
                  where p.student_person_id = ? and p.status = 'INVITED' and t.status <> 'CANCELLED' and t.trip_date >= ? - 30
+                   and (t.workflow_request_id is null or exists (select 1 from workflow_request w where w.tenant_id = t.tenant_id and w.id = t.workflow_request_id and w.status = 'APPROVED'))
                  order by t.trip_date
                 """, (rs, i) -> new ChildTrip(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getObject(4, LocalDate.class),
                     rs.getLong(5), rs.getObject(6, LocalDate.class), rs.getString(7), rs.getString(8),
@@ -543,13 +570,14 @@ public class TripController {
                (select count(*) from trip_participant p where p.trip_id = t.id and p.status = 'INVITED'
                    and (select c.decision from trip_consent c where c.trip_id = p.trip_id and c.student_person_id = p.student_person_id order by c.decided_at desc, c.id limit 1) = 'DECLINED'),
                (select count(*) from trip_headcount h where h.trip_id = t.id and h.checkpoint = 'DEPARTED'),
-               (select count(*) from trip_headcount h where h.trip_id = t.id and h.checkpoint = 'RETURNED')
+               (select count(*) from trip_headcount h where h.trip_id = t.id and h.checkpoint = 'RETURNED'),
+               (select w.status from workflow_request w where w.tenant_id = t.tenant_id and w.id = t.workflow_request_id)
           from trip t
         """;
 
     private static final org.springframework.jdbc.core.RowMapper<TripView> VIEW = (rs, i) -> new TripView(rs.getObject(1, UUID.class), rs.getString(2),
         rs.getString(3), rs.getObject(4, LocalDate.class), rs.getLong(5), rs.getObject(6, LocalDate.class), (Integer) rs.getObject(7), rs.getString(8),
-        rs.getInt(9), rs.getInt(10), rs.getInt(11), rs.getInt(12), rs.getInt(13));
+        rs.getInt(9), rs.getInt(10), rs.getInt(11), rs.getInt(12), rs.getInt(13), rs.getString(14));
 
     private TripView one(JdbcTemplate jdbc, UUID id) {
         return jdbc.query(VIEW_SQL + " where t.id = ?", VIEW, id).stream().findFirst().orElseThrow(ApiException::notFound);

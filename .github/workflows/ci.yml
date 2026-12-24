@@ -133,7 +133,7 @@ jobs:
           $P -f backend/db/tests/activity_leader_test.sql
           $P -f backend/db/tests/workflow_roles_test.sql
           $P -f backend/db/tests/workflow_trigger_test.sql
-          $P -f backend/db/tests/ops_check_history_test.sql
+          $P -f backend/db/tests/trip_approval_test.sql
           $P -f backend/db/tests/ops_check_history_test.sql
           $P -f backend/db/tests/transport_document_test.sql
           $P -f backend/db/tests/notice_programme_test.sql

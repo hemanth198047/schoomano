@@ -1162,6 +1162,7 @@ export interface Trip {
   declined: number;
   departed: number;
   returned: number;
+  approval?: 'PENDING' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN' | null;
 }
 
 export interface TripParticipant {
