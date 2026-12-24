@@ -29,6 +29,9 @@ class AdmissionFeeApiIT extends ApiITSupport {
         String url = "/api/v1/admissions/" + app + "/fee";
         String app2 = "00000000-0000-4000-8000-000000000000";
         try {
+            String steps = "/api/v1/admissions/" + app + "/steps";
+            mvc.perform(json(post(steps), "dev-ravi", "{\"kind\":\"INTERVIEW\",\"scheduledOn\":\"2027-01-10\"}")).andExpect(status().isNotFound());
+            mvc.perform(json(post(steps), "dev-meera", "{\"kind\":\"INTERVIEW\",\"scheduledOn\":\"2027-01-10\"}")).andExpect(status().isNotFound());
             mvc.perform(json(put(url), "dev-ravi", "{\"amountPaise\":50000}")).andExpect(status().isNotFound());
             mvc.perform(json(put(url), "dev-meera", "{\"amountPaise\":50000}")).andExpect(status().isNotFound());
             mvc.perform(json(put(url), "dev-asha", "{\"amountPaise\":5}")).andExpect(status().isBadRequest());

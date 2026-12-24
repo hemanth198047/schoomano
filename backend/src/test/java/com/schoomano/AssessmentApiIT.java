@@ -97,6 +97,12 @@ class AssessmentApiIT extends ApiITSupport {
             "{\"subjectId\":\"" + math + "\",\"termId\":\"" + term + "\",\"name\":\"Half-yearly\",\"maxMarks\":50,\"weightPercent\":100}"))
             .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
 
+        mvc.perform(as(get(base + "/assessments"), "dev-ravi")).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
+            .andExpect(jsonPath("$[?(@.id=='" + engId + "')].name").value(org.hamcrest.Matchers.hasItem("Unit test 1")));
+
+        mvc.perform(as(post("/api/v1/assessments/" + engId + "/lock"), "dev-meera")).andExpect(status().isNotFound());
+        mvc.perform(as(post("/api/v1/assessments/" + engId + "/lock"), "dev-g1111")).andExpect(status().isNotFound());
+
         // Entering marks: bounded, no one outside the class, kinds consistent.
         String engUrl = "/api/v1/assessments/" + engId + "/marks";
         mvc.perform(json(put(engUrl), "dev-ravi", entries(S1, "SCORED", "21"))).andExpect(status().isBadRequest());

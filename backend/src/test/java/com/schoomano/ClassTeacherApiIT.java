@@ -44,6 +44,8 @@ class ClassTeacherApiIT extends ApiITSupport {
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].teacherPersonId").value(RAVI))
                 .andReturn().getResponse().getContentAsString();
             String assignmentId = JsonPath.read(assigned, "$[0].id");
+            mvc.perform(get(teachers).header("Authorization", dev("dev-ravi"))).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].teacherPersonId").value(RAVI));
             mvc.perform(json(post(teachers), "dev-asha", "{\"teacherPersonId\":\"" + RAVI + "\"}")).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("already_assigned"));
 

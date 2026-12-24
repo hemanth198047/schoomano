@@ -120,8 +120,17 @@ describe('SettingsPage', () => {
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Published version 2'));
   });
 
-  it('does not offer editing to roles without publish rights', async () => {
+  it('is not offered to a teacher, who is told so instead of meeting errors', async () => {
+    const calls = stubFetch(() => ({ status: 404, body: { code: 'not_found' } }));
     renderWithApp(<SettingsPage me={teacher} />);
+    expect(await screen.findByText('Not available')).toBeInTheDocument();
+    expect(calls).toHaveLength(0);
+  });
+
+  it('does not offer editing to roles without publish rights', async () => {
+    renderWithApp(
+      <SettingsPage me={{ ...teacher, roles: [{ ...teacher.roles[0]!, roleKey: 'campus_admin' }] }} />,
+    );
     expect(
       await screen.findByText('Only a group administrator can change this setting.'),
     ).toBeInTheDocument();

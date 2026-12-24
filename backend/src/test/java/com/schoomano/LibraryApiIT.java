@@ -61,6 +61,8 @@ class LibraryApiIT extends ApiITSupport {
         mvc.perform(get("/api/v1/campuses/" + CAMPUS + "/library/loans").header("Authorization", dev("dev-lib-4f2"))).andExpect(status().isOk())
             .andExpect(jsonPath("$[?(@.id=='" + loan + "')].renewals").value(0));
 
+        mvc.perform(post("/api/v1/library/loans/" + loan + "/renew").header("Authorization", dev("dev-lib-4f2"))).andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/library/loans/" + loan + "/renew").header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());
         mvc.perform(post("/api/v1/library/loans/" + loan + "/renew").header("Authorization", dev("dev-lib-4f1"))).andExpect(status().isOk())
             .andExpect(jsonPath("$.renewals").value(1));
         mvc.perform(post("/api/v1/library/loans/" + loan + "/renew").header("Authorization", dev("dev-lib-4f1"))).andExpect(status().isOk());

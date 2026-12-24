@@ -67,7 +67,31 @@ const tone = (s: AdmissionStatus) =>
         : 'warning';
 const message = (e: unknown) => (e instanceof ApiError ? e.detail : 'Something went wrong. Try again.');
 
-export function AdmissionsPage({
+/** The office and principals handle admissions; custom roles are checked by the server. */
+export const canSeeAdmissions = (me: Me) =>
+  me.roles.some(
+    (r) =>
+      ['group_admin', 'campus_admin', 'principal'].includes(r.roleKey) || r.roleKey.startsWith('custom_'),
+  );
+
+export function AdmissionsPage(props: { me: Me; campuses: Campus[]; selectedCampusId: string | null }) {
+  if (!canSeeAdmissions(props.me)) {
+    return (
+      <>
+        <PageHeader
+          title="Admissions"
+          lead="Follow each family from first enquiry to a place in a class. Every step is recorded."
+        />
+        <EmptyState title="Not available">
+          <p>Admissions are handled by the school office.</p>
+        </EmptyState>
+      </>
+    );
+  }
+  return <AdmissionsContent {...props} />;
+}
+
+function AdmissionsContent({
   me,
   campuses,
   selectedCampusId,

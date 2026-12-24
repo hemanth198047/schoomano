@@ -711,6 +711,14 @@ public class LearningController {
     public ProgressRow acknowledge(RequestContext ctx, @PathVariable UUID studentId, @PathVariable UUID homeworkId) {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             requireStudentAcademic(jdbc, ctx, studentId);
+            // The acknowledgement says "a parent has seen this", so only a guardian with academic access can make it, not staff who can read the child.
+            if (jdbc.queryForObject("""
+                select count(*) from guardian_relationship
+                 where guardian_person_id = ? and student_person_id = ? and status = 'ACTIVE' and can_view_academic
+                   and valid_from <= now() and (valid_to is null or valid_to > now())
+                """, Long.class, ctx.actor().personId(), studentId) == 0) {
+                throw ApiException.notFound();
+            }
             int added;
             try {
                 added = jdbc.update("""

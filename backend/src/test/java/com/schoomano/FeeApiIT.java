@@ -227,6 +227,8 @@ class FeeApiIT extends ApiITSupport {
             .andExpect(status().isOk()).andExpect(jsonPath("$.rule.amountPaise").value(50000)).andExpect(jsonPath("$.rule.graceDays").value(5));
         mvc.perform(json(put(rule), "dev-fin802", "{\"feeHeadId\":\"" + head + "\",\"graceDays\":7,\"amountPaise\":50000}"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.rule.graceDays").value(7));
+        mvc.perform(as(get(rule), "dev-fin802")).andExpect(status().isOk()).andExpect(jsonPath("$.rule.graceDays").value(7))
+            .andExpect(jsonPath("$.rule.amountPaise").value(50000));
 
         // One long overdue invoice, one still inside the grace.
         String late = JsonPath.read(mvc.perform(json(post("/api/v1/academic-years/" + NORTH_YEAR + "/invoices"), "dev-fin802",
@@ -455,6 +457,7 @@ class FeeApiIT extends ApiITSupport {
         String inv = issue("[{\"description\":\"Credit tuition\",\"amountPaise\":100000}]");
         String url = "/api/v1/invoices/" + inv + "/credit-notes";
         mvc.perform(json(post(url), "dev-g811", "{\"amountPaise\":1000,\"reason\":\"Parent asks for a waiver\"}")).andExpect(status().is4xxClientError());
+        mvc.perform(json(post(url), "dev-ravi", "{\"amountPaise\":1000,\"reason\":\"Parent asks for a waiver\"}")).andExpect(status().isNotFound());
         mvc.perform(json(post(url), "dev-fin802", "{\"amountPaise\":1000,\"reason\":\"no\"}")).andExpect(status().isBadRequest());
         mvc.perform(json(post(url), "dev-fin802", "{\"amountPaise\":100000,\"reason\":\"Waive everything\"}")).andExpect(status().isConflict())
             .andExpect(jsonPath("$.code").value("credit_rejected"));

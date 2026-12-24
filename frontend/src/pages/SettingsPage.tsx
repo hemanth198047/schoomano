@@ -43,7 +43,31 @@ const show = (def: SettingDef, v: unknown) =>
         : 'Off'
       : `${String(v)} minutes`;
 
+/** Group and campus administrators and principals read the school's rules; custom roles are checked by the server. */
+export const canSeeSettings = (me: Me) =>
+  me.roles.some(
+    (r) =>
+      ['group_admin', 'campus_admin', 'principal'].includes(r.roleKey) || r.roleKey.startsWith('custom_'),
+  );
+
 export function SettingsPage({ me }: { me: Me }) {
+  if (!canSeeSettings(me)) {
+    return (
+      <>
+        <PageHeader
+          title="Settings and rules"
+          lead="The rules the school runs by, and when each one took effect."
+        />
+        <EmptyState title="Not available">
+          <p>Only the school's administrators and principals see these settings.</p>
+        </EmptyState>
+      </>
+    );
+  }
+  return <SettingsContent me={me} />;
+}
+
+function SettingsContent({ me }: { me: Me }) {
   const [selected, setSelected] = useState(settings[0]!.key);
   const def = settings.find((s) => s.key === selected)!;
   const canEdit = me.roles.some((r) => r.roleKey === 'group_admin');

@@ -115,6 +115,9 @@ class AttachmentApiIT extends ApiITSupport {
             mvc.perform(get(url + "/" + id).header("Authorization", dev("dev-ravi"))).andExpect(status().isOk());
             mvc.perform(get(url).header("Authorization", dev("dev-other"))).andExpect(status().isNotFound());
             mvc.perform(get(url + "/" + id).header("Authorization", dev("dev-other"))).andExpect(status().isNotFound());
+            // A guardian whose link gives notices only cannot list or fetch the child's work, even with its address.
+            mvc.perform(get(url).header("Authorization", dev("dev-karan"))).andExpect(status().isNotFound());
+            mvc.perform(get(url + "/" + id).header("Authorization", dev("dev-karan"))).andExpect(status().isNotFound());
             upload(url, "dev-ravi", "page2.pdf", (new String(PDF, java.nio.charset.StandardCharsets.ISO_8859_1) + "2").getBytes(java.nio.charset.StandardCharsets.ISO_8859_1))
                 .andExpect(status().isCreated());
             mvc.perform(get(url).header("Authorization", dev("dev-meera"))).andExpect(jsonPath("$.length()").value(2));

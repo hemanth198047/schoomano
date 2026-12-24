@@ -14,7 +14,7 @@ import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
 import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
-import { ErrorState, LoadingState } from '../components/States';
+import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatDateTime } from '../lib/format';
 
@@ -31,6 +31,21 @@ const stateTone = (s: SupportGrant['state']) =>
   s === 'ACTIVE' ? 'warning' : s === 'UPCOMING' ? 'info' : 'neutral';
 
 export function SupportPage({ me }: { me: Me }) {
+  if (!canSeeSupportPage(me)) {
+    return (
+      <>
+        <PageHeader
+          title="Support and audit"
+          lead="Who has had access, what they did, and whether the school is running smoothly."
+        />
+        <EmptyState title="Not available">
+          <p>
+            Only the school group's administrators and principals read the audit trail and support access.
+          </p>
+        </EmptyState>
+      </>
+    );
+  }
   return (
     <>
       <PageHeader

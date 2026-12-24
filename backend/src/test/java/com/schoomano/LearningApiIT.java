@@ -171,6 +171,9 @@ class LearningApiIT extends ApiITSupport {
         mvc.perform(as(get(progress), "dev-karan")).andExpect(status().isNotFound());
         String ack = "/api/v1/students/" + anaya + "/homework/" + hw + "/acknowledge";
         mvc.perform(as(post(ack), "dev-karan")).andExpect(status().isNotFound());
+        // Staff who can read the child's work cannot say a parent has seen it.
+        mvc.perform(as(post(ack), "dev-ravi")).andExpect(status().isNotFound());
+        mvc.perform(as(post(ack), "dev-asha")).andExpect(status().isNotFound());
         mvc.perform(as(post(ack), "dev-meera")).andExpect(status().isOk()).andExpect(jsonPath("$.acknowledgedAt").isNotEmpty());
         mvc.perform(as(post(ack), "dev-meera")).andExpect(status().isOk()).andExpect(jsonPath("$.acknowledgedAt").isNotEmpty());
         org.junit.jupiter.api.Assertions.assertEquals(1, ownerCount("select count(*) from audit_event where action = 'homework.acknowledged' and resource_id = '" + hw + "'"));

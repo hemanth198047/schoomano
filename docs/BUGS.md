@@ -12,6 +12,11 @@ closed only when the test that found it passes and the full suite is green. Seve
 | BUG-004 | Full IT run, reverse order | Low (test) | `GuardianHealthApiIT` and `StudentMergeApiIT` linked new children to the seeded guardian Meera, so `StageAApiIT` saw extra children. | Both now use their own guardians. | Fixed |
 | BUG-005 | Blind access sweep (`AccessSweepApiIT`) | Medium | 15 file-upload and import endpoints answered HTTP 500 instead of a 4xx when the request had the wrong content type or was oversized. | `ApiExceptionHandler` now keeps framework client errors as 4xx (413 for too-large uploads); only real failures stay 500. | Fixed |
 | BUG-006 | CI on the pushed testing commit | Low (test) | `FoodPage.test.tsx` had a type error (an array element that may be undefined) that only the full typecheck sees; I had run the new web tests singly. | Fixed the line; the full web check (format, lint, typecheck, tests, build) is now run before every push. | Fixed |
+| BUG-007 | Mutation spot-check (library permission removed) | Medium (test gap) | The blind sweep used random ids, so a removed permission check still gave "not found", and it accepted any empty list from a person with no role. A removed check on the library list was not caught by the sweep. | The sweep now uses the real campus, year, child, class and programme ids for the role-less pass, and only eight named endpoints (own notices, own timetable, campuses the caller may see, and similar) may answer; each must answer an empty list. The library mutant is now caught. | Fixed |
+| BUG-008 | Probe of the whole suite as a teacher and a guardian | Medium | Any staff member who could read a child's academic record (for example a teacher) could press "acknowledge" on that child's homework, which records that a parent has seen it. | Acknowledging now needs an active guardian link with academic access; staff get "not found". Tests added for a teacher and an administrator. | Fixed |
+| BUG-009 | Browser run (Chrome, real backend, four people) | Medium | The Support, Settings and Admissions pages opened for people with no access, called endpoints that refused them, and showed error alerts or an endless "Loading…". | Each page now checks the person's role first and shows "Not available" without calling the server. Tests added for a teacher and a guardian. | Fixed |
+| BUG-010 | Mutation testing (a permission check removed one at a time) | Medium (test gap) | Removing the permission check from about 40 controller methods: 14 were not caught by any test (role grant and end, fee plans, late fees, chart of accounts, vaccinations, imports list, budgets, admission steps, library renew, outing return, assessment lock, notice templates, counsellors, timetable status, household leave, adding guardians, workflow inbox, student work download, credit note, leave request chain). | Refusal tests added for each (librarian, teacher, guardian, another-school person). All re-run and now caught. Two judged equivalent (a second check follows the removed one). | Fixed |
+| BUG-011 | Full suite, reverse order | Low (test) | My new test used staff ids that two older tests already used, so the older tests failed only in some orders. | Own ids used. All three orders pass. | Fixed |
 
 ## Test runs
 
@@ -25,10 +30,17 @@ closed only when the test that found it passes and the full suite is green. Seve
 | 6 | Success and refusal tests added for every gap (file lists, contract and exit steps, trip removals, booking series rejection, year close, grades, subjects, fee waiver, payroll removal, imports, AI discard, hostel room change, support shares); full suite in random order | Pass; every one of the 591 endpoints now answers 2xx in at least one test (171 unit, 211 integration plus the access sweep) |
 | 7 | All 136 database tests on a freshly migrated database; every one wired once in CI | Pass |
 | 8 | Mutation spot-check: one permission check removed from the library list | Caught by `LibraryApiIT` (the blind sweep alone did not, because that endpoint answers an empty list to a person with no role, which the sweep allows) |
-| 9 | Web: 349 tests, typecheck, lint, format, build; mobile: 73 tests | Pass (line coverage 86% before the last three test files) |
+| 9 | Web: 349 tests, typecheck, lint, format, build; mobile: 73 tests | Pass (before the BUG-009 gates) |
+| 10 | Whole-suite probe: every signed-in request replayed as a person with no role and as a person of another school | Everything refused except own-data endpoints (named in the sweep); BUG-008 found |
+| 11 | Mutation testing, about 40 single permission-check removals | 14 survived at first (BUG-010); all but two equivalent ones now caught |
+| 12 | Browser run: real backend, built web, four people, every menu page | BUG-009 found and fixed |
+| 13 | Full backend suite (171 unit, 215 integration including the sweep) in alphabetical, reverse and random order | Pass (BUG-011 fixed on the way) |
+| 14 | Web: full check after the page gates | Pass |
 
 ## Known limits of this testing (stated plainly)
 
 - Everything above ran against a local PostgreSQL 16 and in CI; no real SMS, sign-in provider, payment gateway, push, GPS, mail, object storage or AI service was exercised, because none exists to test against yet.
 - No real-device run, no native Hindi review, no pilot school, no lawyer review: these need people outside this repository.
-- The blind access sweep treats an empty list answer for a person with no role as acceptable, so endpoint-specific tests carry the proof for those.
+- The blind access sweep now allows empty lists only on eight named endpoints, but two mutants remain equivalent (a second check follows the removed one).
+- Browser run was headless Chrome with development sign-in; attendance saving and a fee payment were not clicked through, and the pages TransportPage, AcademicManage, StudentSupportPage, CertificateButton and ReportCardsView have lower web test coverage (66 to 73 percent).
+- Not exercised: the public payment webhook with a real signature.

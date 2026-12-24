@@ -69,6 +69,18 @@ const seats = [
 ];
 
 describe('AdmissionsPage', () => {
+  it('tells a guardian it is not available and asks the server for nothing', async () => {
+    const calls = stubFetch(() => ({ status: 404, body: { code: 'not_found' } }));
+    const guardian: Me = {
+      ...admin,
+      roles: [],
+      children: [{ studentId: 's1', displayName: 'Anaya', schoolRef: 'A1', capabilities: [] }],
+    };
+    renderWithApp(<AdmissionsPage me={guardian} campuses={campuses} selectedCampusId={null} />);
+    expect(await screen.findByText('Not available')).toBeInTheDocument();
+    expect(calls).toHaveLength(0);
+  });
+
   it('knows who manages admissions', () => {
     expect(canManageAdmissions(admin)).toBe(true);
     expect(canManageAdmissions(principal)).toBe(false);

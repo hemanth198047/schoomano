@@ -85,6 +85,9 @@ class HostelApiIT extends ApiITSupport {
             .andExpect(status().isBadRequest());
         mvc.perform(json(put(roll), "dev-host-4f5", "{\"date\":\"" + today + "\",\"marks\":[{\"studentId\":\"" + ANAYA + "\",\"status\":\"OUT\"}]}"))
             .andExpect(status().isOk());
+        // Only hostel staff take a boarder back in: not a teacher, not a guardian.
+        mvc.perform(post("/api/v1/hostel/outings/" + outing + "/back").header("Authorization", dev("dev-host-4f6"))).andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/hostel/outings/" + outing + "/back").header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());
         mvc.perform(post("/api/v1/hostel/outings/" + outing + "/back").header("Authorization", dev("dev-host-4f5"))).andExpect(status().isOk())
             .andExpect(jsonPath("$.inAt").isNotEmpty());
         mvc.perform(post("/api/v1/hostel/outings/" + outing + "/back").header("Authorization", dev("dev-host-4f5"))).andExpect(status().isConflict());

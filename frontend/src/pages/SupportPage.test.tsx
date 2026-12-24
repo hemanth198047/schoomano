@@ -46,6 +46,13 @@ const rows = [
 ];
 
 describe('SupportPage', () => {
+  it('tells a teacher it is not available and asks the server for nothing', async () => {
+    const calls = stubFetch(() => ({ status: 404, body: { code: 'not_found' } }));
+    renderWithApp(<SupportPage me={teacher} />);
+    expect(await screen.findByText('Not available')).toBeInTheDocument();
+    expect(calls).toHaveLength(0);
+  });
+
   it('shows the page to administrators, principals and support, and approvals only to administrators', () => {
     expect(canSeeSupportPage(admin)).toBe(true);
     expect(canSeeSupportPage(principal)).toBe(true);
