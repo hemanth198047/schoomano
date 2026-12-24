@@ -116,7 +116,7 @@ describe('FoodPage', () => {
       await screen.findByRole('button', { name: 'Record a meal served for Rice and chutney' }),
     );
     await userEvent.type(await screen.findByLabelText('Child served'), 'Anaya');
-    await userEvent.click(screen.getAllByRole('button', { name: 'Search' })[0]);
+    await userEvent.click(screen.getAllByRole('button', { name: 'Search' })[0]!);
     await userEvent.click(await screen.findByRole('button', { name: 'Served Anaya Rao' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('must not be served');
   });

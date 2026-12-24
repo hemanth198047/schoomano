@@ -11,6 +11,7 @@ closed only when the test that found it passes and the full suite is green. Seve
 | BUG-003 | Full IT run, filesystem order | Low (test) | `RouteFeeApiIT` assumed Anaya had no transport route, but `TransportApiIT` leaves her on one when it runs first. | The test ends any active route for her before it starts. | Fixed |
 | BUG-004 | Full IT run, reverse order | Low (test) | `GuardianHealthApiIT` and `StudentMergeApiIT` linked new children to the seeded guardian Meera, so `StageAApiIT` saw extra children. | Both now use their own guardians. | Fixed |
 | BUG-005 | Blind access sweep (`AccessSweepApiIT`) | Medium | 15 file-upload and import endpoints answered HTTP 500 instead of a 4xx when the request had the wrong content type or was oversized. | `ApiExceptionHandler` now keeps framework client errors as 4xx (413 for too-large uploads); only real failures stay 500. | Fixed |
+| BUG-006 | CI on the pushed testing commit | Low (test) | `FoodPage.test.tsx` had a type error (an array element that may be undefined) that only the full typecheck sees; I had run the new web tests singly. | Fixed the line; the full web check (format, lint, typecheck, tests, build) is now run before every push. | Fixed |
 
 ## Test runs
 
