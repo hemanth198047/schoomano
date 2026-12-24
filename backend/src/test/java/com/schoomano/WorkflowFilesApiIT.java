@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -63,6 +64,8 @@ class WorkflowFilesApiIT extends ApiITSupport {
         String id = JsonPath.read(create("/api/v1/campuses/" + CAMPUS + "/workflow-requests", "dev-wf-3f3",
             "{\"chainId\":\"" + chainId + "\",\"subject\":\"IT Files request\",\"details\":\"With a quote\"}"), "$.id");
         String url = "/api/v1/workflow-requests/" + id + "/files";
+        // Without a volume provided by the operator, the filesystem cannot be chosen.
+        mvc.perform(json(put("/api/v1/files/storage"), "dev-asha", "{\"backend\":\"FILESYSTEM\"}")).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("no_volume"));
 
         // Strangers and other teachers are told nothing; the approver may read but not add; the requester adds.
         upload(url, "dev-wf-3f5", "quote.pdf", PDF).andExpect(status().isNotFound());

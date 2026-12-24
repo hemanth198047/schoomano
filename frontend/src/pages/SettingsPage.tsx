@@ -10,6 +10,7 @@ import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatDateTime, localInputToIsoIst } from '../lib/format';
+import { FileStoragePanel } from './FileStoragePanel';
 
 interface SettingDef {
   key: string;
@@ -139,6 +140,7 @@ export function SettingsPage({ me }: { me: Me }) {
       ) : (
         <p className="muted">Only a group administrator can change this setting.</p>
       )}
+      <FileStoragePanel />
     </>
   );
 }

@@ -3,6 +3,7 @@ package com.schoomano.api;
 import com.schoomano.domain.documents.UploadRules;
 import com.schoomano.platform.ApiException;
 import com.schoomano.platform.AuditWriter;
+import com.schoomano.platform.BlobDisk;
 import com.schoomano.platform.RequestContext;
 import com.schoomano.platform.UploadedFile;
 import java.time.OffsetDateTime;
@@ -28,20 +29,33 @@ public class AttachmentStore {
     public record FileView(UUID id, String fileName, String contentType, int sizeBytes, String by, OffsetDateTime at) { }
 
     private final AuditWriter audit;
+    private final BlobDisk disk;
 
-    public AttachmentStore(AuditWriter audit) {
+    public AttachmentStore(AuditWriter audit, BlobDisk disk) {
         this.audit = audit;
+        this.disk = disk;
+    }
+
+    /** Where this school keeps new files; the filesystem only when the operator has provided a volume. */
+    public String backend(JdbcTemplate jdbc) {
+        String b = jdbc.query("select backend from school_file_storage", (rs, i) -> rs.getString(1)).stream().findFirst().orElse("DATABASE");
+        return "FILESYSTEM".equals(b) && disk.available() ? "FILESYSTEM" : "DATABASE";
     }
 
     public FileView add(JdbcTemplate jdbc, RequestContext ctx, String kind, UUID ownerId, UploadedFile up) {
         UUID id;
+        boolean onDisk = "FILESYSTEM".equals(backend(jdbc));
+        String key = onDisk ? disk.put(ctx.tenant().value(), up.bytes()) : null;
         try {
             id = jdbc.queryForObject("""
-                insert into attachment (tenant_id, kind, owner_id, file_name, content_type, size_bytes, sha256, content, uploaded_by)
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
-                """, UUID.class, ctx.tenant().value(), kind, ownerId, up.fileName(), up.contentType(), up.bytes().length, up.sha256(), up.bytes(),
-                ctx.actor().personId());
+                insert into attachment (tenant_id, kind, owner_id, file_name, content_type, size_bytes, sha256, content, storage_key, uploaded_by)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
+                """, UUID.class, ctx.tenant().value(), kind, ownerId, up.fileName(), up.contentType(), up.bytes().length, up.sha256(),
+                onDisk ? null : up.bytes(), key, ctx.actor().personId());
         } catch (DataIntegrityViolationException e) {
+            if (key != null) {
+                disk.remove(ctx.tenant().value(), key);
+            }
             throw new ApiException(HttpStatus.CONFLICT, "too_many_files", "A record can have at most 5 files.");
         }
         audit.write(jdbc, ctx, "attachment.added", kind.toLowerCase(), ownerId.toString(), "SUCCESS", null,
@@ -60,17 +74,24 @@ public class AttachmentStore {
 
     public ResponseEntity<byte[]> download(JdbcTemplate jdbc, RequestContext ctx, String kind, UUID ownerId, UUID fileId) {
         List<Map<String, Object>> rows = jdbc.queryForList(
-            "select file_name, content_type, content from attachment where id = ? and kind = ? and owner_id = ?", fileId, kind, ownerId);
+            "select file_name, content_type, content, storage_key, sha256 from attachment where id = ? and kind = ? and owner_id = ?", fileId, kind, ownerId);
         if (rows.isEmpty()) {
             throw ApiException.notFound();
         }
         Map<String, Object> r = rows.get(0);
+        byte[] bytes = (byte[]) r.get("content");
+        if (bytes == null) {
+            bytes = disk.get(ctx.tenant().value(), (String) r.get("storage_key"));
+            if (bytes == null || !r.get("sha256").equals(UploadRules.sha256(bytes))) {
+                throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "file_unavailable", "This file cannot be read right now. Tell the school's administrator.");
+            }
+        }
         audit.write(jdbc, ctx, "attachment.read", kind.toLowerCase(), ownerId.toString(), "SUCCESS", null, Map.of("fileId", fileId.toString()));
         return ResponseEntity.ok()
             .header(HttpHeaders.CONTENT_DISPOSITION, UploadRules.contentDisposition((String) r.get("file_name")))
             .header("X-Content-Type-Options", "nosniff")
             .header(HttpHeaders.CACHE_CONTROL, "no-store")
             .contentType(MediaType.parseMediaType((String) r.get("content_type")))
-            .body((byte[]) r.get("content"));
+            .body(bytes);
     }
 }
