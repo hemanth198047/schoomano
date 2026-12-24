@@ -32,6 +32,12 @@ public class ApiKeyFilter extends OncePerRequestFilter {
             String token = header.substring(PREFIX.length());
             var identity = keys.authenticate(token);
             if (identity.isPresent()) {
+                if (!ApiKeyScopes.allows(keys.scopesFor(token), request.getRequestURI())) {
+                    response.setStatus(403);
+                    response.setContentType("application/json");
+                    response.getWriter().write("{\"code\":\"key_scope\",\"detail\":\"This key is not allowed to use this part of the system.\"}");
+                    return;
+                }
                 var wait = keys.refusedFor(token);
                 if (wait.isPresent()) {
                     response.setStatus(429);

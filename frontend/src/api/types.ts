@@ -1403,6 +1403,8 @@ export interface ApiKey {
   status: 'ACTIVE' | 'EXPIRED' | 'REVOKED';
   createdBy: string | null;
   hourlyLimit?: number;
+  /** Groups of routes the key is held to; empty means no limit beyond its role. */
+  scopes?: string[];
 }
 
 export interface ApiKeyUsage {

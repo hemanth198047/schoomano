@@ -5406,6 +5406,12 @@ paths:
       responses:
         '200': { description: Checked in }
         '409': { description: Not today, already arrived, or ended }
+  /api/v1/api-keys/{id}/scopes:
+    post:
+      summary: Hold a key to named groups of routes (empty list removes the limit)
+      responses:
+        '200': { description: Key with its groups }
+        '400': { description: Unknown group }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

@@ -4,6 +4,7 @@ import com.schoomano.platform.TenantTx;
 import java.security.SecureRandom;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
 
@@ -42,5 +43,15 @@ public class ApiKeyService {
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         return tx.runWithoutTenant(jdbc -> jdbc.query("select allowed, retry_after from api_key_hit(?, ?)",
             (rs, i) -> rs.getBoolean(1) ? Optional.<Integer>empty() : Optional.of(rs.getInt(2)), SessionTokens.hash(token), now)).stream().findFirst().orElse(Optional.empty());
+    }
+
+    /** The groups of routes a live key is limited to; empty when it has no limit (or is not live). */
+    public List<String> scopesFor(String token) {
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        return tx.runWithoutTenant(jdbc -> {
+            String raw = jdbc.queryForObject("select api_key_scopes(?, ?)::text", String.class, SessionTokens.hash(token), now);
+            String inner = raw == null ? "" : raw.replace("{", "").replace("}", "");
+            return inner.isBlank() ? List.<String>of() : List.of(inner.split(","));
+        });
     }
 }

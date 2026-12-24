@@ -53,7 +53,9 @@ public class ApiKeyController {
     public record KeyCreate(@NotBlank @Size(min = 3, max = 80) String name, @Min(1) @Max(730) Integer validDays) { }
 
     public record KeyView(UUID id, String name, String hint, OffsetDateTime createdAt, OffsetDateTime expiresAt, OffsetDateTime lastUsedAt,
-                          OffsetDateTime revokedAt, String status, String createdBy, int hourlyLimit) { }
+                          OffsetDateTime revokedAt, String status, String createdBy, int hourlyLimit, List<String> scopes) { }
+
+    public record ScopeSet(@jakarta.validation.constraints.NotNull @jakarta.validation.constraints.Size(max = 9) List<String> scopes) { }
 
     public record LimitSet(@jakarta.validation.constraints.NotNull @jakarta.validation.constraints.Min(10) @jakarta.validation.constraints.Max(100000) Integer hourlyLimit) { }
 
@@ -99,6 +101,29 @@ public class ApiKeyController {
         });
     }
 
+    private static List<String> parseScopes(String raw) {
+        String inner = raw == null ? "" : raw.replace("{", "").replace("}", "");
+        return inner.isBlank() ? List.of() : List.of(inner.split(","));
+    }
+
+    /** Limits a key to named groups of routes (an empty list removes the limit). Groups: see ApiKeyScopes.GROUPS. */
+    @PostMapping("/api-keys/{id}/scopes")
+    public KeyView setScopes(RequestContext ctx, @PathVariable UUID id, @jakarta.validation.Valid @org.springframework.web.bind.annotation.RequestBody ScopeSet req) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            UUID campusId = jdbc.queryForList("select campus_id from api_key where id = ?", UUID.class, id).stream().findFirst().orElseThrow(ApiException::notFound);
+            require(jdbc, ctx, campusId);
+            if (!com.schoomano.security.ApiKeyScopes.GROUPS.containsAll(req.scopes())) {
+                throw ApiException.badRequest("invalid_scope", "Choose from: " + String.join(", ", com.schoomano.security.ApiKeyScopes.GROUPS) + ".");
+            }
+            if (!Boolean.TRUE.equals(jdbc.queryForObject("select api_key_set_scopes(?, ?::text[])", Boolean.class, id,
+                "{" + String.join(",", req.scopes()) + "}"))) {
+                throw new ApiException(HttpStatus.CONFLICT, "already_revoked", "A revoked key has no scope to change.");
+            }
+            audit.write(jdbc, ctx, "apikey.scopes_set", "api_key", id.toString(), "SUCCESS", null, Map.of("scopes", String.join(",", req.scopes())));
+            return list(jdbc, "k.id = ?", id).get(0);
+        });
+    }
+
     @PostMapping("/api-keys/{id}/limit")
     public KeyView setLimit(RequestContext ctx, @PathVariable UUID id, @jakarta.validation.Valid @org.springframework.web.bind.annotation.RequestBody LimitSet req) {
         return tenantTx.run(ctx.tenant(), jdbc -> {
@@ -134,10 +159,10 @@ public class ApiKeyController {
         return jdbc.query("""
             select k.id, k.name, k.token_hint, k.created_at, k.expires_at, k.last_used_at, k.revoked_at,
                    case when k.revoked_at is not null then 'REVOKED' when k.expires_at <= now() then 'EXPIRED' else 'ACTIVE' end,
-                   trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), k.hourly_limit
+                   trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), k.hourly_limit, k.scopes::text
               from api_key k left join person p on p.tenant_id = k.tenant_id and p.id = k.created_by
              where """ + " " + where + " order by k.created_at desc limit 200",
             (rs, i) -> new KeyView(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getObject(4, OffsetDateTime.class),
-                rs.getObject(5, OffsetDateTime.class), rs.getObject(6, OffsetDateTime.class), rs.getObject(7, OffsetDateTime.class), rs.getString(8), rs.getString(9), rs.getInt(10)), args);
+                rs.getObject(5, OffsetDateTime.class), rs.getObject(6, OffsetDateTime.class), rs.getObject(7, OffsetDateTime.class), rs.getString(8), rs.getString(9), rs.getInt(10), parseScopes(rs.getString(11))), args);
     }
 }

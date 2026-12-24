@@ -75,6 +75,17 @@ class ApiKeyApiIT extends ApiITSupport {
         String other = JsonPath.read(mvc.perform(json(post(keys), admin, "{\"name\":\"Canteen\"}")).andExpect(status().isCreated())
             .andReturn().getResponse().getContentAsString(), "$.secret");
         mvc.perform(as(get("/api/v1/campuses"), "Bearer " + other)).andExpect(status().isOk());
+        // B185: a key can be held to named groups of routes; other routes get 403 before they are counted; only the campus changes it.
+        String otherId = ownerString("select id::text from api_key where name = 'Canteen'");
+        String scopes = "/api/v1/api-keys/" + otherId + "/scopes";
+        mvc.perform(json(post(scopes), dev("dev-ak-d52"), "{\"scopes\":[\"fees\"]}")).andExpect(status().isNotFound());
+        mvc.perform(json(post(scopes), admin, "{\"scopes\":[\"everything\"]}")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("invalid_scope"));
+        mvc.perform(json(post(scopes), admin, "{\"scopes\":[\"fees\"]}")).andExpect(status().isOk()).andExpect(jsonPath("$.scopes[0]").value("fees"));
+        mvc.perform(as(get("/api/v1/campuses/" + CAMPUS + "/visits"), "Bearer " + other)).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("key_scope"));
+        mvc.perform(as(get("/api/v1/campuses/" + CAMPUS + "/fee-heads"), "Bearer " + other)).andExpect(result ->
+            org.junit.jupiter.api.Assertions.assertNotEquals(403, result.getResponse().getStatus()));
+        mvc.perform(json(post(scopes), admin, "{\"scopes\":[]}")).andExpect(status().isOk());
+        mvc.perform(as(get("/api/v1/campuses"), "Bearer " + other)).andExpect(status().isOk());
         // B179: a limit of 10 an hour; the 11th request of the hour is refused with a wait, the usage log shows it, only the campus changes it.
         String limit = "/api/v1/api-keys/" + id + "/limit";
         mvc.perform(json(post(limit), admin, "{\"hourlyLimit\":5}")).andExpect(status().isBadRequest());

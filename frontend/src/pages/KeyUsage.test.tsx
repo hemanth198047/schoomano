@@ -41,4 +41,17 @@ describe('KeyUsage', () => {
     const post = calls.find((c) => c.url.endsWith('/api-keys/k1/limit'))!;
     expect(JSON.parse(String(post.init.body))).toEqual({ hourlyLimit: 2500 });
   });
+
+  it('holds a key to the parts of the system that are ticked', async () => {
+    const calls = stubFetch((url) =>
+      url.endsWith('/usage') ? { body: { hourlyLimit: 1000, requestsThisHour: 0, hours: [] } } : { body: {} },
+    );
+    renderWithApp(<KeyUsage k={key} onChanged={() => undefined} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Usage of Canteen' }));
+    await userEvent.click(await screen.findByLabelText('Fees'));
+    await userEvent.click(screen.getByLabelText('Attendance'));
+    await userEvent.click(screen.getByRole('button', { name: 'Save the parts for Canteen' }));
+    const post = calls.find((c) => c.url.endsWith('/api-keys/k1/scopes'))!;
+    expect(JSON.parse(String(post.init.body))).toEqual({ scopes: ['fees', 'attendance'] });
+  });
 });
