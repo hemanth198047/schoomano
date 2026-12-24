@@ -18,6 +18,7 @@ import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { Achievements, EditActivity } from './ActivityExtras';
 import { ActivityWaitlist } from './ActivityWaitlist';
 import { ActivityFee } from './ActivityFee';
+import { ActivityConsents } from './ActivityConsents';
 import { ActivityReport } from './ActivityReport';
 import { ActivityFixtures } from './ActivityFixtures';
 import { Houses } from './Houses';
@@ -121,6 +122,9 @@ function Body({ me, campusId, yearId }: { me: Me; campusId: string; yearId: stri
                       {openId === a.id ? `Hide ${a.name}` : `Open ${a.name}`}
                     </Button>
                   </p>
+                  {openId === a.id && a.requiresConsent && canManageActivities(me) && (
+                    <ActivityConsents activityId={a.id} />
+                  )}
                   {openId === a.id && <Detail me={me} yearId={yearId} activity={a} onChanged={reload} />}
                 </li>
               ))}
@@ -140,6 +144,7 @@ function CreateForm({ yearId, onSaved }: { yearId: string; onSaved: () => void }
   const [kind, setKind] = useState<Activity['kind']>('CLUB');
   const [capacity, setCapacity] = useState('');
   const [lead, setLead] = useState('');
+  const [consent, setConsent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function add() {
     setError(null);
@@ -151,11 +156,13 @@ function CreateForm({ yearId, onSaved }: { yearId: string; onSaved: () => void }
           kind,
           capacity: capacity ? Number(capacity) : undefined,
           leadName: lead.trim() || undefined,
+          requiresConsent: consent || undefined,
         },
       });
       setName('');
       setCapacity('');
       setLead('');
+      setConsent(false);
       onSaved();
     } catch (e) {
       setError(message(e));
@@ -192,6 +199,10 @@ function CreateForm({ yearId, onSaved }: { yearId: string; onSaved: () => void }
         <Field label="Led by">
           {(p) => <input {...p} value={lead} onChange={(e) => setLead(e.target.value)} />}
         </Field>
+        <label>
+          <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} /> Asks for
+          parent consent
+        </label>
       </div>
       {error && (
         <p className="notice" role="alert">

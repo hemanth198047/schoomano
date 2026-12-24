@@ -171,4 +171,43 @@ class ActivityApiIT extends ApiITSupport {
         mvc.perform(json(patch(edit), "dev-ac-e01", "{\"capacity\":9}")).andExpect(status().isConflict())
             .andExpect(jsonPath("$.code").value("activity_closed"));
     }
+
+    @Test
+    void guardianConsentOpensTheDoorToAnActivityThatAsksForIt() throws Exception {
+        staff("e01", "dev-ac-e01", "campus_admin");
+        String list = "/api/v1/academic-years/" + YEAR + "/activities";
+        try {
+            String activity = JsonPath.read(create(list, "dev-ac-e01", "{\"name\":\"IT Consent club\",\"kind\":\"CLUB\",\"requiresConsent\":true}"), "$.id");
+            mvc.perform(as(get(list), "dev-ac-e01")).andExpect(jsonPath("$[?(@.id=='" + activity + "')].requiresConsent").value(true));
+            String members = "/api/v1/activities/" + activity + "/members";
+            String consent = "/api/v1/activities/" + activity + "/consent";
+            String give = "{\"studentId\":\"" + ANAYA + "\",\"decision\":\"GIVEN\",\"note\":\"Happy for her to join\"}";
+
+            // Without an answer the office cannot add her; the guardian sees the offer with no answer yet.
+            mvc.perform(json(post(members), "dev-ac-e01", "{\"studentId\":\"" + ANAYA + "\"}")).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("consent_needed"));
+            mvc.perform(as(get("/api/v1/students/" + ANAYA + "/activity-consents"), "dev-meera")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.activityId=='" + activity + "')].decision").value("NONE"));
+
+            // Only her guardian answers, for her own child, and a decline still keeps her out.
+            mvc.perform(json(post(consent), "dev-karan", give)).andExpect(status().isNotFound());
+            mvc.perform(json(post(consent), "dev-ac-e01", give)).andExpect(status().isNotFound());
+            mvc.perform(json(post(consent), "dev-meera", give.replace("GIVEN", "DECLINED"))).andExpect(status().isOk()).andExpect(jsonPath("$.replacedEarlier").value(false));
+            mvc.perform(json(post(members), "dev-ac-e01", "{\"studentId\":\"" + ANAYA + "\"}")).andExpect(status().isConflict());
+            mvc.perform(json(post(consent), "dev-meera", give)).andExpect(status().isOk()).andExpect(jsonPath("$.replacedEarlier").value(true));
+            mvc.perform(json(post(members), "dev-ac-e01", "{\"studentId\":\"" + ANAYA + "\"}")).andExpect(status().isCreated());
+
+            // Staff see the latest answer and that she is in; a free activity takes no consent.
+            mvc.perform(as(get("/api/v1/activities/" + activity + "/consents"), "dev-ac-e01")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].decision").value("GIVEN")).andExpect(jsonPath("$[0].member").value(true));
+            mvc.perform(as(get("/api/v1/activities/" + activity + "/consents"), "dev-meera")).andExpect(status().isNotFound());
+            String free = JsonPath.read(create(list, "dev-ac-e01", "{\"name\":\"IT Free club\",\"kind\":\"CLUB\"}"), "$.id");
+            mvc.perform(json(post("/api/v1/activities/" + free + "/consent"), "dev-meera", give)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("no_consent_needed"));
+        } finally {
+            ownerUpdate("alter table activity_member disable trigger user; alter table activity_consent disable trigger user; alter table activity disable trigger user;"
+                + "delete from activity_member where activity_id in (select id from activity where name in ('IT Consent club', 'IT Free club'));"
+                + "delete from activity_consent where activity_id in (select id from activity where name in ('IT Consent club', 'IT Free club'));"
+                + "delete from activity where name in ('IT Consent club', 'IT Free club');"
+                + "alter table activity_member enable trigger user; alter table activity_consent enable trigger user; alter table activity enable trigger user;");
+        }
+    }
 }

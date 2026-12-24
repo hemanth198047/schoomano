@@ -162,3 +162,12 @@ export interface ChildTrip {
   /** The school asks for a signed name, a medical declaration and a phone number with the consent. */
   requiresDeclaration?: boolean;
 }
+
+export interface ActivityOffer {
+  activityId: string;
+  name: string;
+  kind: string;
+  feePaise: number;
+  decision: 'NONE' | 'GIVEN' | 'DECLINED';
+  member: boolean;
+}

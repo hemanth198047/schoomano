@@ -3,7 +3,7 @@ import { ScrollView, TextInput, View } from 'react-native';
 import { ApiError, type Client } from '../core/api';
 import { formatPaise } from '../core/money';
 import { homeworkLine, progressLine } from '../core/homework';
-import { activityLine, leaderLine } from '../core/activities';
+import { activityLine, leaderLine, offerLine } from '../core/activities';
 import { deviceLine, otherDevices, type MyDevice } from '../core/devices';
 import { boardingLines, routeLine } from '../core/transport';
 import { consentLine, declarationProblem, tripLine, type Declaration } from '../core/trips';
@@ -12,6 +12,7 @@ import type {
   ChildAttendance,
   InboxItem,
   InvoiceSummary,
+  ActivityOffer,
   ChildActivity,
   ChildTrip,
   ChildTransport,
@@ -119,6 +120,7 @@ function ChildView({ client, child }: { client: Client; child: Child }) {
       {child.capabilities.includes('VIEW_ACADEMIC') && (
         <>
           <Activities client={client} studentId={child.studentId} />
+          <ActivityConsents client={client} studentId={child.studentId} />
           <Trips client={client} studentId={child.studentId} />
           <Homework client={client} studentId={child.studentId} />
           <ReportCards client={client} studentId={child.studentId} />
@@ -188,6 +190,54 @@ function Activities({ client, studentId }: { client: Client; studentId: string }
         <View key={a.activityId}>
           <Body strong>{activityLine(a)}</Body>
           {leaderLine(a) && <Body muted>{leaderLine(a)}</Body>}
+        </View>
+      ))}
+    </Card>
+  );
+}
+
+function ActivityConsents({ client, studentId }: { client: Client; studentId: string }) {
+  const [items, setItems] = useState<ActivityOffer[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => {
+    client
+      .request<ActivityOffer[]>(`/api/v1/students/${studentId}/activity-consents`)
+      .then(setItems)
+      .catch((e: unknown) => {
+        if (e instanceof ApiError && e.status === 404) setItems([]);
+        else setError(oops(e));
+      });
+  }, [client, studentId]);
+  useEffect(() => {
+    load();
+  }, [load]);
+  async function decide(o: ActivityOffer, decision: 'GIVEN' | 'DECLINED') {
+    setError(null);
+    try {
+      await client.request(`/api/v1/activities/${o.activityId}/consent`, {
+        method: 'POST',
+        json: { studentId, decision },
+      });
+      load();
+    } catch (e) {
+      setError(oops(e));
+    }
+  }
+  if (items && items.length === 0 && !error) return null;
+  return (
+    <Card>
+      <Heading>Activities that need your consent</Heading>
+      {error && <Notice kind="error">{error}</Notice>}
+      {!items && !error && <Body muted>Loading…</Body>}
+      {items?.map((o) => (
+        <View key={o.activityId}>
+          <Body strong>{offerLine(o)}</Body>
+          {!o.member && o.decision !== 'GIVEN' && (
+            <Button label={`Allow ${o.name}`} onPress={() => void decide(o, 'GIVEN')} />
+          )}
+          {!o.member && o.decision !== 'DECLINED' && (
+            <Button label={`Do not allow ${o.name}`} onPress={() => void decide(o, 'DECLINED')} />
+          )}
         </View>
       ))}
     </Card>

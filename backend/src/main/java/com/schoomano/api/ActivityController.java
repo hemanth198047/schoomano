@@ -57,10 +57,10 @@ public class ActivityController {
     }
 
     public record ActivityCreate(@NotBlank @Size(min = 2, max = 80) String name, @NotNull @Pattern(regexp = "CLUB|SPORT|ARTS|OTHER") String kind,
-                                 @Min(1) @Max(500) Integer capacity, @Size(min = 2, max = 80) String leadName) { }
+                                 @Min(1) @Max(500) Integer capacity, @Size(min = 2, max = 80) String leadName, Boolean requiresConsent) { }
 
     public record ActivityView(UUID id, String name, String kind, Integer capacity, String leadName, String status, int members, int sessions,
-                               long feePaise) { }
+                               long feePaise, boolean requiresConsent) { }
 
     public record MemberCreate(@NotNull UUID studentId) { }
 
@@ -114,9 +114,9 @@ public class ActivityController {
             manage(jdbc, ctx, year.campusId());
             try {
                 UUID id = jdbc.queryForObject("""
-                    insert into activity (tenant_id, campus_id, academic_year_id, name, kind, capacity, lead_name) values (?, ?, ?, ?, ?, ?, ?) returning id
+                    insert into activity (tenant_id, campus_id, academic_year_id, name, kind, capacity, lead_name, requires_consent) values (?, ?, ?, ?, ?, ?, ?, ?) returning id
                     """, UUID.class, ctx.tenant().value(), year.campusId(), yearId, req.name().trim(), req.kind(), req.capacity(),
-                    req.leadName() == null ? null : req.leadName().trim());
+                    req.leadName() == null ? null : req.leadName().trim(), Boolean.TRUE.equals(req.requiresConsent()));
                 audit.write(jdbc, ctx, "activity.created", "activity", id.toString(), "SUCCESS", null, Map.of());
                 return one(jdbc, id);
             } catch (DataIntegrityViolationException e) {
@@ -280,6 +280,9 @@ public class ActivityController {
                 return Map.of("id", memberId);
             } catch (DataIntegrityViolationException e) {
                 String m = String.valueOf(e.getMostSpecificCause().getMessage());
+                if (m.contains("consent needed")) {
+                    throw new ApiException(HttpStatus.CONFLICT, "consent_needed", "A guardian has not given consent for this activity yet.");
+                }
                 if (m.contains("activity full")) {
                     throw new ApiException(HttpStatus.CONFLICT, "activity_full", "This activity has no seats left.");
                 }
@@ -392,6 +395,9 @@ public class ActivityController {
                     UUID.class, ctx.tenant().value(), activityId, studentId);
             } catch (DataIntegrityViolationException e) {
                 String m = String.valueOf(e.getMostSpecificCause().getMessage());
+                if (m.contains("consent needed")) {
+                    throw new ApiException(HttpStatus.CONFLICT, "consent_needed", "A guardian has not given consent for this activity yet.");
+                }
                 if (m.contains("activity full")) {
                     throw new ApiException(HttpStatus.CONFLICT, "activity_full", "This activity has no seats left.");
                 }
@@ -590,12 +596,12 @@ public class ActivityController {
     private static final String VIEW_SQL = """
         select a.id, a.name, a.kind, a.capacity, a.lead_name, a.status,
                (select count(*) from activity_member m where m.activity_id = a.id and m.status = 'ACTIVE'),
-               (select count(*) from activity_session s where s.activity_id = a.id), a.fee_paise
+               (select count(*) from activity_session s where s.activity_id = a.id), a.fee_paise, a.requires_consent
           from activity a
         """;
 
     private static final org.springframework.jdbc.core.RowMapper<ActivityView> VIEW = (rs, i) -> new ActivityView(rs.getObject(1, UUID.class),
-        rs.getString(2), rs.getString(3), (Integer) rs.getObject(4), rs.getString(5), rs.getString(6), rs.getInt(7), rs.getInt(8), rs.getLong(9));
+        rs.getString(2), rs.getString(3), (Integer) rs.getObject(4), rs.getString(5), rs.getString(6), rs.getInt(7), rs.getInt(8), rs.getLong(9), rs.getBoolean(10));
 
     private ActivityView one(JdbcTemplate jdbc, UUID id) {
         return jdbc.query(VIEW_SQL + " where a.id = ?", VIEW, id).stream().findFirst().orElseThrow(ApiException::notFound);

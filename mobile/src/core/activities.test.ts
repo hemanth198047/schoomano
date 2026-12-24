@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { activityLine, leaderLine } from './activities';
-import type { ChildActivity } from './types';
+import { activityLine, leaderLine, offerLine } from './activities';
+import type { ActivityOffer, ChildActivity } from './types';
 
 const base: ChildActivity = {
   activityId: 'a',
@@ -23,5 +23,26 @@ describe('activities', () => {
   it('names the leader only when there is one', () => {
     expect(leaderLine(base)).toBeNull();
     expect(leaderLine({ ...base, leadName: 'Mr Rao' })).toBe('Led by Mr Rao');
+  });
+
+  it('words each stage of a consent request', () => {
+    const o: ActivityOffer = {
+      activityId: 'a',
+      name: 'Robotics',
+      kind: 'CLUB',
+      feePaise: 50000,
+      decision: 'NONE',
+      member: false,
+    };
+    expect(offerLine(o)).toBe(
+      'Robotics (fee ₹500.00): the school needs your consent for your child to join.',
+    );
+    expect(offerLine({ ...o, feePaise: 0, decision: 'GIVEN' })).toBe(
+      'Robotics (free): you agreed. The school will add your child.',
+    );
+    expect(offerLine({ ...o, decision: 'DECLINED' })).toContain('you said no');
+    expect(offerLine({ ...o, decision: 'GIVEN', member: true })).toBe(
+      'Robotics (fee ₹500.00): your child is in.',
+    );
   });
 });

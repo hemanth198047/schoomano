@@ -1098,6 +1098,8 @@ export interface Activity {
   sessions: number;
   /** Fee per member in paise; 0 means free. */
   feePaise?: number;
+  /** Guardians must say yes before a child can join. */
+  requiresConsent?: boolean;
 }
 
 export interface ActivityAchievement {

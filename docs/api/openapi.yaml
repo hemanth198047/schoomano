@@ -5369,6 +5369,22 @@ paths:
       responses:
         '200': { description: Taken down }
         '409': { description: already_removed }
+  /api/v1/activities/{id}/consent:
+    post:
+      summary: A guardian gives or declines consent for their child to join an activity
+      responses:
+        '200': { description: Answer saved }
+        '409': { description: Activity closed or asks for no consent }
+  /api/v1/students/{studentId}/activity-consents:
+    get:
+      summary: Open activities that ask for consent, with the guardian's latest answer
+      responses:
+        '200': { description: List }
+  /api/v1/activities/{id}/consents:
+    get:
+      summary: Latest consent answer for each child
+      responses:
+        '200': { description: List }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]
