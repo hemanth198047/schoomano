@@ -53,12 +53,19 @@ public class WorkflowController {
         this.access = access;
     }
 
-    public record StepInput(@NotBlank @Pattern(regexp = "^[a-z][a-z0-9_]{2,40}$") String roleKey, @NotBlank @Size(min = 2, max = 80) String label) { }
+    /** mode is SINGLE (default), ANY_OF (one of roleKey and alsoRoleKeys approves) or ALL_OF (every one of them approves, in any order). */
+    public record StepInput(@NotBlank @Pattern(regexp = "^[a-z][a-z0-9_]{2,40}$") String roleKey, @NotBlank @Size(min = 2, max = 80) String label,
+                            @Pattern(regexp = "SINGLE|ANY_OF|ALL_OF") String mode,
+                            @Size(max = 3) List<@Pattern(regexp = "^[a-z][a-z0-9_]{2,40}$") String> alsoRoleKeys) { }
 
     public record ChainCreate(@NotBlank @Pattern(regexp = "^[a-z][a-z0-9-]{2,40}$") String chainKey, @NotBlank @Size(min = 3, max = 120) String name,
                               @NotEmpty @Size(max = 8) List<@Valid StepInput> steps, UUID escalateToPersonId) { }
 
-    public record StepView(int position, String roleKey, String label, String decision, String decidedBy, String note, OffsetDateTime decidedAt) { }
+    public record DecisionLine(String roleKey, String decision, String decidedBy, String note, OffsetDateTime decidedAt) { }
+
+    /** decision, decidedBy, note and decidedAt describe the latest decision at the step; decisions lists all of them (several at an ALL_OF step). */
+    public record StepView(int position, String roleKey, String label, String decision, String decidedBy, String note, OffsetDateTime decidedAt,
+                           String mode, List<String> alsoRoleKeys, List<DecisionLine> decisions) { }
 
     public record ChainView(UUID id, String chainKey, int version, String name, String status, List<StepView> steps, String escalateTo) { }
 
@@ -90,8 +97,16 @@ public class WorkflowController {
                     req.escalateToPersonId());
                 int pos = 1;
                 for (StepInput s : req.steps()) {
-                    jdbc.update("insert into workflow_step (tenant_id, definition_id, position, role_key, label) values (?, ?, ?, ?, ?)",
-                        ctx.tenant().value(), id, pos++, s.roleKey(), s.label().trim());
+                    String mode = s.mode() == null ? "SINGLE" : s.mode();
+                    List<String> also = s.alsoRoleKeys() == null ? List.of() : s.alsoRoleKeys().stream().distinct().toList();
+                    if ("SINGLE".equals(mode) ? !also.isEmpty() : (also.isEmpty() || also.contains(s.roleKey()))) {
+                        throw ApiException.badRequest("invalid_roles", "A step for several roles needs at least one other role, and a single-role step takes none.");
+                    }
+                    UUID stepId = jdbc.queryForObject("insert into workflow_step (tenant_id, definition_id, position, role_key, label, mode) values (?, ?, ?, ?, ?, ?) returning id",
+                        UUID.class, ctx.tenant().value(), id, pos++, s.roleKey(), s.label().trim(), mode);
+                    for (String role : also) {
+                        jdbc.update("insert into workflow_step_role (tenant_id, step_id, role_key) values (?, ?, ?)", ctx.tenant().value(), stepId, role);
+                    }
                 }
             } catch (DataIntegrityViolationException e) {
                 throw new ApiException(HttpStatus.CONFLICT, "chain_conflict", "Someone just drafted a version of this chain. Try again.");
@@ -177,12 +192,13 @@ public class WorkflowController {
                     requireDecider(jdbc, ctx, campusId);
                     ids = jdbc.queryForList("""
                         select r.id from workflow_request r
-                          join workflow_step s on s.tenant_id = r.tenant_id and s.definition_id = r.definition_id and s.position = r.current_step
                          where r.campus_id = ? and r.status = 'PENDING' and r.requester_id <> ?
-                           and (exists (select 1 from role_grant g where g.person_id = ? and g.role_key = s.role_key and (g.valid_to is null or g.valid_to > now()))
-                                or workflow_delegator(r.tenant_id, ?, s.role_key, r.campus_id, r.requester_id) is not null)
+                           and not exists (select 1 from workflow_decision x where x.tenant_id = r.tenant_id and x.request_id = r.id and x.position = r.current_step and x.decider_id = ?)
+                           and exists (select 1 from workflow_open_roles(r.tenant_id, r.id) ro
+                                        where exists (select 1 from role_grant g where g.person_id = ? and g.role_key = ro and (g.valid_to is null or g.valid_to > now()))
+                                           or workflow_delegator(r.tenant_id, ?, ro, r.campus_id, r.requester_id) is not null)
                          order by r.submitted_at limit 100
-                        """, UUID.class, campusId, me, me, me);
+                        """, UUID.class, campusId, me, me, me, me);
                 }
                 case "all" -> {
                     require(jdbc, ctx, Permission.WORKFLOW_READ, campusId);
@@ -215,6 +231,9 @@ public class WorkflowController {
             }
             int step = (Integer) r.get("current_step");
             int steps = jdbc.queryForObject("select count(*) from workflow_step where definition_id = ?", Integer.class, r.get("definition_id"));
+            if (jdbc.queryForObject("select count(*) from workflow_decision where request_id = ? and position = ? and decider_id = ?", Long.class, id, step, ctx.actor().personId()) > 0) {
+                throw new ApiException(HttpStatus.CONFLICT, "already_decided", "You have already decided this step.");
+            }
             try {
                 jdbc.update("insert into workflow_decision (tenant_id, request_id, position, decider_id, decision, note) values (?, ?, ?, ?, ?, ?)",
                     ctx.tenant().value(), id, step, ctx.actor().personId(), req.decision(), req.note() == null || req.note().isBlank() ? null : req.note().trim());
@@ -224,6 +243,8 @@ public class WorkflowController {
             }
             if ("REJECTED".equals(req.decision())) {
                 jdbc.update("update workflow_request set status = 'REJECTED', closed_at = clock_timestamp() where id = ?", id);
+            } else if (!Boolean.TRUE.equals(jdbc.queryForObject("select workflow_step_done(?, ?, ?)", Boolean.class, ctx.tenant().value(), id, step))) {
+                // A step for all of several roles is still waiting for the others: nothing moves yet.
             } else if (step == steps) {
                 jdbc.update("update workflow_request set status = 'APPROVED', closed_at = clock_timestamp() where id = ?", id);
             } else {
@@ -266,7 +287,9 @@ public class WorkflowController {
             UUID campusId = (UUID) r.get("campus_id");
             boolean mine = ctx.actor().personId().equals(r.get("requester_id"));
             boolean holdsRole = jdbc.queryForObject("""
-                select count(*) from workflow_step s join role_grant g on g.role_key = s.role_key and g.person_id = ? and (g.valid_to is null or g.valid_to > now())
+                select count(*) from workflow_step s
+                  join lateral workflow_step_roles(s.tenant_id, s.definition_id, s.position) sr(role_key) on true
+                  join role_grant g on g.role_key = sr.role_key and g.person_id = ? and (g.valid_to is null or g.valid_to > now())
                  where s.definition_id = ?
                 """, Long.class, ctx.actor().personId(), r.get("definition_id")) > 0;
             boolean delegated = hasActiveDelegation(jdbc, ctx.actor().personId(), campusId);
@@ -333,8 +356,9 @@ public class WorkflowController {
     }
 
     private ChainView chain(JdbcTemplate jdbc, UUID id) {
-        List<StepView> steps = jdbc.query("select position, role_key, label from workflow_step where definition_id = ? order by position",
-            (rs, i) -> new StepView(rs.getInt(1), rs.getString(2), rs.getString(3), null, null, null, null), id);
+        List<StepView> steps = jdbc.query("select position, role_key, label, mode, id from workflow_step where definition_id = ? order by position",
+            (rs, i) -> new StepView(rs.getInt(1), rs.getString(2), rs.getString(3), null, null, null, null, rs.getString(4),
+                jdbc.queryForList("select role_key from workflow_step_role where step_id = ? order by role_key", String.class, rs.getObject(5, UUID.class)), List.of()), id);
         return jdbc.query("""
             select d.id, d.chain_key, d.version, d.name, d.status, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, ''))
               from workflow_definition d left join person p on p.tenant_id = d.tenant_id and p.id = d.escalate_to where d.id = ?
@@ -345,17 +369,26 @@ public class WorkflowController {
     }
 
     private RequestView request(JdbcTemplate jdbc, RequestContext ctx, UUID id) {
-        List<StepView> steps = jdbc.query("""
-            select s.position, s.role_key, s.label, d.decision, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, ''))
-                   || case when d.delegated_by is null then '' else ' (standing in for ' || trim(coalesce(dp.given_name, '') || ' ' || coalesce(dp.family_name, '')) || ')' end,
-                   d.note, d.decided_at
-              from workflow_request r join workflow_step s on s.tenant_id = r.tenant_id and s.definition_id = r.definition_id
-                   left join workflow_decision d on d.tenant_id = r.tenant_id and d.request_id = r.id and d.position = s.position
-                   left join person p on p.tenant_id = d.tenant_id and p.id = d.decider_id
-                   left join person dp on dp.tenant_id = d.tenant_id and dp.id = d.delegated_by
+        List<StepView> steps = new ArrayList<>();
+        List<Map<String, Object>> stepRows = jdbc.queryForList("""
+            select s.position, s.role_key, s.label, s.mode, s.id from workflow_request r join workflow_step s on s.tenant_id = r.tenant_id and s.definition_id = r.definition_id
              where r.id = ? order by s.position
-            """, (rs, i) -> new StepView(rs.getInt(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6),
-                rs.getObject(7, OffsetDateTime.class)), id);
+            """, id);
+        for (Map<String, Object> row : stepRows) {
+            int position = ((Number) row.get("position")).intValue();
+            List<DecisionLine> lines = jdbc.query("""
+                select d.role_key, d.decision, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, ''))
+                       || case when d.delegated_by is null then '' else ' (standing in for ' || trim(coalesce(dp.given_name, '') || ' ' || coalesce(dp.family_name, '')) || ')' end,
+                       d.note, d.decided_at
+                  from workflow_decision d join person p on p.tenant_id = d.tenant_id and p.id = d.decider_id
+                       left join person dp on dp.tenant_id = d.tenant_id and dp.id = d.delegated_by
+                 where d.request_id = ? and d.position = ? order by d.decided_at
+                """, (rs, i) -> new DecisionLine(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getObject(5, OffsetDateTime.class)), id, position);
+            DecisionLine last = lines.isEmpty() ? null : lines.get(lines.size() - 1);
+            steps.add(new StepView(position, (String) row.get("role_key"), (String) row.get("label"), last == null ? null : last.decision(),
+                last == null ? null : last.decidedBy(), last == null ? null : last.note(), last == null ? null : last.decidedAt(), (String) row.get("mode"),
+                jdbc.queryForList("select role_key from workflow_step_role where step_id = ? order by role_key", String.class, row.get("id")), lines));
+        }
         return jdbc.query("""
             select r.id, d.name, d.version, r.subject, r.details, r.status, r.current_step,
                    trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')), r.requester_id, r.submitted_at, r.closed_at

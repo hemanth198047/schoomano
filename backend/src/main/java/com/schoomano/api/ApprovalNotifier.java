@@ -24,10 +24,11 @@ public class ApprovalNotifier {
               join person p on p.tenant_id = r.tenant_id and p.id = r.requester_id
              where r.id = ?
             """, workflowRequestId);
+        List<String> roles = openRoles(jdbc, workflowRequestId, String.valueOf(r.get("role_key")));
         List<UUID> holders = jdbc.queryForList("""
-            select distinct person_id from role_grant where role_key = ? and person_id <> ? and (valid_to is null or valid_to > now())
-            """, UUID.class, r.get("role_key"), r.get("requester_id"));
-        holders = withDelegates(jdbc, (UUID) r.get("campus_id"), List.of(String.valueOf(r.get("role_key"))), (UUID) r.get("requester_id"), holders);
+            select distinct person_id from role_grant where role_key = any (?::text[]) and person_id <> ? and (valid_to is null or valid_to > now())
+            """, UUID.class, "{" + String.join(",", roles) + "}", r.get("requester_id"));
+        holders = withDelegates(jdbc, (UUID) r.get("campus_id"), roles, (UUID) r.get("requester_id"), holders);
         tell(jdbc, (UUID) r.get("campus_id"), "Approval waiting: " + r.get("subject"),
             r.get("requester") + " asked for approval (" + r.get("name") + "). It is waiting for you as " + r.get("label") + ".", holders);
     }
@@ -37,7 +38,13 @@ public class ApprovalNotifier {
         Map<String, Object> r = overdue(jdbc, workflowRequestId);
         tell(jdbc, (UUID) r.get("campus_id"), "Reminder: " + r.get("subject"),
             r.get("requester") + "'s request has been waiting " + ago(r) + " for you as " + r.get("label") + ".",
-            holders(jdbc, (UUID) r.get("campus_id"), List.of(String.valueOf(r.get("role_key"))), (UUID) r.get("requester_id")));
+            holders(jdbc, (UUID) r.get("campus_id"), openRoles(jdbc, workflowRequestId, String.valueOf(r.get("role_key"))), (UUID) r.get("requester_id")));
+    }
+
+    /** The roles that can still act at the request's current step; the step's own role if the database names none. */
+    private List<String> openRoles(JdbcTemplate jdbc, UUID workflowRequestId, String fallback) {
+        List<String> roles = jdbc.queryForList("select workflow_open_roles(app_current_tenant(), ?)", String.class, workflowRequestId);
+        return roles.isEmpty() ? List.of(fallback) : roles;
     }
 
     /** The request is still waiting: tell school leadership, and tell the requester that leadership knows. */

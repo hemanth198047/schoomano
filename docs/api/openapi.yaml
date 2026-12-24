@@ -6495,7 +6495,7 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
     post:
       tags: [Workflow]
-      summary: Draft a new version of a chain with its ordered steps (WORKFLOW_DESIGN). The version is the next number for the chain key
+      summary: Draft a new version of a chain with its ordered steps (WORKFLOW_DESIGN). The version is the next number for the chain key (a step may set mode ANY_OF or ALL_OF with alsoRoleKeys, up to 3 more roles)
       parameters:
         - { name: campusId, in: path, required: true, schema: { type: string, format: uuid } }
       requestBody:

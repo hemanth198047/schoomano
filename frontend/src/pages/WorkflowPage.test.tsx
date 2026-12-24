@@ -133,4 +133,25 @@ describe('WorkflowPage', () => {
       escalateToPersonId: null,
     });
   });
+
+  it('drafts a step that takes either or both of several roles', async () => {
+    const calls = stubFetch(server);
+    const user = userEvent.setup();
+    renderWithApp(<WorkflowPage me={person('campus_admin')} campuses={campuses} selectedCampusId="n" />);
+    await user.type(await screen.findByLabelText('Chain key'), 'big-spend');
+    await user.type(screen.getByLabelText('Chain name'), 'Big spend');
+    await user.type(
+      screen.getByLabelText('Steps'),
+      'principal|campus_admin: Either{Enter}principal+finance_officer: Both',
+    );
+    await user.click(screen.getByRole('button', { name: 'Save as draft' }));
+    expect(
+      JSON.parse(
+        String(calls.find((c) => c.url.endsWith('/workflow-chains') && c.init.method === 'POST')?.init.body),
+      ).steps,
+    ).toEqual([
+      { roleKey: 'principal', label: 'Either', mode: 'ANY_OF', alsoRoleKeys: ['campus_admin'] },
+      { roleKey: 'principal', label: 'Both', mode: 'ALL_OF', alsoRoleKeys: ['finance_officer'] },
+    ]);
+  });
 });

@@ -102,7 +102,9 @@ function Body({ me, campusId }: { me: Me; campusId: string }) {
   );
   const [chains, reloadChains] = useApiResource<WorkflowChain[]>(`${base}/workflow-chains`);
   const stepRoles =
-    chains.status === 'ready' ? chains.data.flatMap((c) => c.steps.map((st) => st.roleKey)) : [];
+    chains.status === 'ready'
+      ? chains.data.flatMap((c) => c.steps.flatMap((st) => [st.roleKey, ...(st.alsoRoleKeys ?? [])]))
+      : [];
   const approvalRoles = me.roles
     .map((r) => r.roleKey)
     .filter((k, i, all) => all.indexOf(k) === i && stepRoles.includes(k));
@@ -199,9 +201,19 @@ function RequestRow({ request: r }: { request: WorkflowRequest }) {
         {r.steps.map((s) => (
           <li key={s.position}>
             {s.label}:{' '}
-            {s.decision
-              ? `${s.decision === 'APPROVED' ? 'approved' : 'rejected'} by ${s.decidedBy}${s.note ? `, ${s.note}` : ''}`
-              : 'not decided'}
+            {s.decisions && s.decisions.length > 1
+              ? s.decisions
+                  .map(
+                    (d) =>
+                      `${d.decision === 'APPROVED' ? 'approved' : 'rejected'} by ${d.decidedBy}${d.note ? `, ${d.note}` : ''}`,
+                  )
+                  .join('; ') +
+                (s.mode === 'ALL_OF' && r.status === 'PENDING' && r.currentStep === s.position
+                  ? '; still waiting for the others'
+                  : '')
+              : s.decision
+                ? `${s.decision === 'APPROVED' ? 'approved' : 'rejected'} by ${s.decidedBy}${s.note ? `, ${s.note}` : ''}${s.mode === 'ALL_OF' && r.status === 'PENDING' && r.currentStep === s.position ? '; still waiting for the others' : ''}`
+                : 'not decided'}
           </li>
         ))}
       </ol>
@@ -351,14 +363,21 @@ function Design({
   const [escalateTo, setEscalateTo] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  // One step per line: "role_key: Label".
+  // One step per line: "role_key: Label". "a|b: Label" takes the first of those roles to approve; "a+b: Label" needs all of them.
   const parsed = steps
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean)
     .map((l) => {
-      const [roleKey, ...rest] = l.split(':');
-      return { roleKey: (roleKey ?? '').trim(), label: rest.join(':').trim() };
+      const [roles, ...rest] = l.split(':');
+      const all = (roles ?? '').includes('+');
+      const keys = (roles ?? '')
+        .split(all ? '+' : '|')
+        .map((k) => k.trim())
+        .filter(Boolean);
+      const label = rest.join(':').trim();
+      if (keys.length < 2) return { roleKey: keys[0] ?? '', label };
+      return { roleKey: keys[0]!, label, mode: all ? 'ALL_OF' : 'ANY_OF', alsoRoleKeys: keys.slice(1) };
     });
 
   async function draft() {
@@ -424,7 +443,10 @@ function Design({
         <Field label="Chain name">
           {(p) => <input {...p} value={name} onChange={(e) => setName(e.target.value)} />}
         </Field>
-        <Field label="Steps" hint="One per line, like principal: Principal">
+        <Field
+          label="Steps"
+          hint="One per line, like principal: Principal. Use a|b: Label when either role may approve, or a+b: Label when both must"
+        >
           {(p) => <textarea {...p} value={steps} onChange={(e) => setSteps(e.target.value)} />}
         </Field>
         <Field label="Also tell when overdue (optional)">

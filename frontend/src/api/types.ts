@@ -1323,6 +1323,14 @@ export interface AnalyticsOverview {
   };
 }
 
+export interface WorkflowDecisionLine {
+  roleKey: string;
+  decision: 'APPROVED' | 'REJECTED';
+  decidedBy: string;
+  note: string | null;
+  decidedAt: string;
+}
+
 export interface WorkflowStep {
   position: number;
   roleKey: string;
@@ -1331,6 +1339,9 @@ export interface WorkflowStep {
   decidedBy: string | null;
   note: string | null;
   decidedAt: string | null;
+  mode?: 'SINGLE' | 'ANY_OF' | 'ALL_OF';
+  alsoRoleKeys?: string[];
+  decisions?: WorkflowDecisionLine[];
 }
 
 export interface WorkflowChain {
