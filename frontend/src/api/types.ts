@@ -1992,3 +1992,12 @@ export interface WorkflowRoute {
   status: 'ACTIVE' | 'RETIRED';
   createdAt: string;
 }
+
+export interface WorkflowTrigger {
+  id: string;
+  event: 'COMPLIANCE_OVERDUE' | 'INVOICE_OVERDUE';
+  chainKey: string;
+  afterDays: number;
+  status: 'ACTIVE' | 'RETIRED';
+  createdAt: string;
+}

@@ -18,6 +18,7 @@ import { StatusBadge } from '../components/StatusBadge';
 import { formatDateTime } from '../lib/format';
 import { WorkflowDelegations } from './WorkflowDelegations';
 import { WorkflowRoutes } from './WorkflowRoutes';
+import { WorkflowTriggers } from './WorkflowTriggers';
 
 const has = (me: Me, ...keys: string[]) => me.roles.some((r) => keys.includes(r.roleKey));
 export const canDesignWorkflow = (me: Me) => has(me, 'campus_admin', 'group_admin');
@@ -171,7 +172,13 @@ function Body({ me, campusId }: { me: Me; campusId: string }) {
         />
       )}
       {canDesignWorkflow(me) && chains.status === 'ready' && (
-        <WorkflowRoutes campusId={campusId} chains={chains.data.filter((c) => c.status === 'PUBLISHED')} />
+        <>
+          <WorkflowRoutes campusId={campusId} chains={chains.data.filter((c) => c.status === 'PUBLISHED')} />
+          <WorkflowTriggers
+            campusId={campusId}
+            chains={chains.data.filter((c) => c.status === 'PUBLISHED')}
+          />
+        </>
       )}
       {canDesignWorkflow(me) && chains.status === 'ready' && (
         <Design

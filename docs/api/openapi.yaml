@@ -5427,6 +5427,21 @@ paths:
       summary: Retire a routing rule
       responses:
         '200': { description: Retired }
+  /api/v1/campuses/{campusId}/workflow-triggers:
+    post:
+      summary: Open an approval request automatically when a compliance item or invoice is overdue (WORKFLOW_DESIGN)
+      responses:
+        '201': { description: Trigger added }
+        '409': { description: Duplicate or too many triggers }
+    get:
+      summary: Active triggers
+      responses:
+        '200': { description: List }
+  /api/v1/workflow-triggers/{id}/retire:
+    post:
+      summary: Retire a trigger
+      responses:
+        '200': { description: Retired }
   /api/v1/activities/{id}/leaders:
     post:
       summary: Appoint a member of campus staff as a leader (at most three)
