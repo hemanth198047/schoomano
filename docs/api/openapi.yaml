@@ -5461,6 +5461,28 @@ paths:
       responses:
         '200': { description: The PDF }
         '404': { description: Not found or not allowed }
+  /api/v1/campuses/{campusId}/chart-of-accounts:
+    get:
+      summary: The campus's chart of accounts
+    post:
+      summary: Add an account
+  /api/v1/campuses/{campusId}/chart-of-accounts/standard:
+    post:
+      summary: Load the usual accounts (existing codes are kept)
+  /api/v1/chart-of-accounts/{id}:
+    put:
+      summary: Rename an account or switch it off or on (code and type never change)
+  /api/v1/campuses/{campusId}/journal:
+    get:
+      summary: Journal entries in a range
+    post:
+      summary: Post a balanced entry of at least two one-sided lines
+  /api/v1/journal-entries/{id}/reverse:
+    post:
+      summary: Put a mistake right with a mirrored entry (once; never edit)
+  /api/v1/campuses/{campusId}/trial-balance:
+    get:
+      summary: Debits and credits per account, with recorded money posted to fixed accounts
   /api/v1/activities/{id}/leaders:
     post:
       summary: Appoint a member of campus staff as a leader (at most three)

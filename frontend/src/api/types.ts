@@ -2011,3 +2011,30 @@ export interface WorkflowTrigger {
   status: 'ACTIVE' | 'RETIRED';
   createdAt: string;
 }
+
+export interface GlAccount {
+  id: string;
+  code: string;
+  name: string;
+  type: 'ASSET' | 'LIABILITY' | 'EQUITY' | 'INCOME' | 'EXPENSE';
+  active: boolean;
+}
+
+export interface JournalEntry {
+  id: string;
+  on: string;
+  memo: string;
+  reverses: string | null;
+  reversedBy: string | null;
+  by: string;
+  lines: { accountId: string; code: string; name: string; debitPaise: number; creditPaise: number }[];
+}
+
+export interface TrialBalance {
+  from: string;
+  to: string;
+  rows: { code: string; name: string; type: string; debitPaise: number; creditPaise: number }[];
+  debitPaise: number;
+  creditPaise: number;
+  balanced: boolean;
+}

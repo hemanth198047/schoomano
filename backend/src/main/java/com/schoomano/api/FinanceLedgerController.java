@@ -71,7 +71,7 @@ public class FinanceLedgerController {
     public record Consolidated(LocalDate from, LocalDate to, List<CampusTotal> campuses, long inPaise, long outPaise, long netPaise) { }
 
     /** Every recorded movement of money for a campus in a range, with whether a bank line has been matched to it. */
-    private static final String ENTRIES = """
+    static final String ENTRIES = """
         select * from (
           select 'PAYMENT' as kind, p.id, (p.completed_at at time zone 'Asia/Kolkata')::date as on_date, 'Fee income' as account, 'IN' as direction,
                  p.amount_paise, coalesce(p.reference, p.gateway_payment_id) as reference, 'Invoice ' || i.number as text
