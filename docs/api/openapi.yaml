@@ -5050,6 +5050,14 @@ paths:
   /api/v1/homework/{id}/files/{fileId}:
     get:
       summary: Download a worksheet
+  /api/v1/workflow-requests/{id}/files:
+    get:
+      summary: Supporting documents kept with an approval request
+    post:
+      summary: The requester adds a PDF, PNG or JPEG while the request is open
+  /api/v1/workflow-requests/{id}/files/{fileId}:
+    get:
+      summary: Download a supporting document
   /api/v1/purchase-requests/{id}/files:
     get:
       summary: Quotes and papers kept with a purchase request

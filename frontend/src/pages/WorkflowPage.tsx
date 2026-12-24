@@ -15,6 +15,7 @@ import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
+import { AttachedFiles } from '../components/AttachedFiles';
 import { formatDateTime } from '../lib/format';
 import { WorkflowDelegations } from './WorkflowDelegations';
 import { WorkflowRoutes } from './WorkflowRoutes';
@@ -157,7 +158,7 @@ function Body({ me, campusId }: { me: Me; campusId: string }) {
             <ul className="plain-list">
               {mine.data.map((r) => (
                 <li key={r.id}>
-                  <RequestRow request={r} />
+                  <RequestRow request={r} mine />
                   {r.status === 'PENDING' && <Withdraw request={r} onDone={reload} />}
                 </li>
               ))}
@@ -192,7 +193,7 @@ function Body({ me, campusId }: { me: Me; campusId: string }) {
   );
 }
 
-function RequestRow({ request: r }: { request: WorkflowRequest }) {
+function RequestRow({ request: r, mine = false }: { request: WorkflowRequest; mine?: boolean }) {
   return (
     <div>
       <p>
@@ -224,6 +225,11 @@ function RequestRow({ request: r }: { request: WorkflowRequest }) {
           </li>
         ))}
       </ol>
+      <AttachedFiles
+        path={`/api/v1/workflow-requests/${r.id}/files`}
+        what={r.subject}
+        canAdd={mine && r.status === 'PENDING'}
+      />
     </div>
   );
 }

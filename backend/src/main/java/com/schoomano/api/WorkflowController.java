@@ -5,6 +5,8 @@ import com.schoomano.domain.access.Resource;
 import com.schoomano.platform.ApiException;
 import com.schoomano.platform.AuditWriter;
 import com.schoomano.platform.Authorizer;
+import com.schoomano.platform.FileScanner;
+import com.schoomano.platform.UploadedFile;
 import com.schoomano.platform.RequestContext;
 import com.schoomano.platform.TenantTx;
 import jakarta.validation.Valid;
@@ -20,6 +22,9 @@ import java.util.Map;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -44,8 +49,12 @@ public class WorkflowController {
     private final AuditWriter audit;
     private final AcademicAccess access;
     private final ApprovalNotifier notifier;
+    private final AttachmentStore files;
+    private final FileScanner scanner;
 
-    public WorkflowController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, ApprovalNotifier notifier) {
+    public WorkflowController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, ApprovalNotifier notifier, AttachmentStore files, FileScanner scanner) {
+        this.files = files;
+        this.scanner = scanner;
         this.notifier = notifier;
         this.tenantTx = tenantTx;
         this.authz = authz;
@@ -282,25 +291,68 @@ public class WorkflowController {
     @GetMapping("/workflow-requests/{id}")
     public RequestView one(RequestContext ctx, @PathVariable UUID id) {
         return tenantTx.run(ctx.tenant(), jdbc -> {
-            Map<String, Object> r = jdbc.queryForList("select campus_id, requester_id, definition_id from workflow_request where id = ?", id)
-                .stream().findFirst().orElseThrow(ApiException::notFound);
-            UUID campusId = (UUID) r.get("campus_id");
-            boolean mine = ctx.actor().personId().equals(r.get("requester_id"));
-            boolean holdsRole = jdbc.queryForObject("""
-                select count(*) from workflow_step s
-                  join lateral workflow_step_roles(s.tenant_id, s.definition_id, s.position) sr(role_key) on true
-                  join role_grant g on g.role_key = sr.role_key and g.person_id = ? and (g.valid_to is null or g.valid_to > now())
-                 where s.definition_id = ?
-                """, Long.class, ctx.actor().personId(), r.get("definition_id")) > 0;
-            boolean delegated = hasActiveDelegation(jdbc, ctx.actor().personId(), campusId);
-            if (!mine && !delegated && !(holdsRole && allowed(jdbc, ctx, Permission.WORKFLOW_DECIDE, campusId)) && !allowed(jdbc, ctx, Permission.WORKFLOW_READ, campusId)) {
-                throw ApiException.notFound();
-            }
+            requireRead(jdbc, ctx, id);
             return request(jdbc, ctx, id);
         });
     }
 
+    // ---- supporting documents --------------------------------------------------------------------------------
+
+    /** The requester adds supporting files while the request is open; everyone who may read the request may read them. */
+    @PostMapping("/workflow-requests/{id}/files")
+    @ResponseStatus(HttpStatus.CREATED)
+    public List<AttachmentStore.FileView> addFile(RequestContext ctx, @PathVariable UUID id, @RequestPart("file") MultipartFile file) {
+        UploadedFile up = UploadedFile.accept(file, scanner);
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Map<String, Object> r = requireRead(jdbc, ctx, id);
+            if (!ctx.actor().personId().equals(r.get("requester_id"))) {
+                throw ApiException.notFound();
+            }
+            if (!"PENDING".equals(jdbc.queryForObject("select status from workflow_request where id = ?", String.class, id))) {
+                throw new ApiException(HttpStatus.CONFLICT, "request_closed", "This request is closed and takes no more files.");
+            }
+            files.add(jdbc, ctx, "WORKFLOW_REQUEST", id, up);
+            return files.list(jdbc, "WORKFLOW_REQUEST", id);
+        });
+    }
+
+    @GetMapping("/workflow-requests/{id}/files")
+    public List<AttachmentStore.FileView> fileList(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireRead(jdbc, ctx, id);
+            return files.list(jdbc, "WORKFLOW_REQUEST", id);
+        });
+    }
+
+    @GetMapping("/workflow-requests/{id}/files/{fileId}")
+    public ResponseEntity<byte[]> file(RequestContext ctx, @PathVariable UUID id, @PathVariable UUID fileId) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            requireRead(jdbc, ctx, id);
+            return files.download(jdbc, ctx, "WORKFLOW_REQUEST", id, fileId);
+        });
+    }
+
     // ---- helpers ---------------------------------------------------------------------------------------------
+
+    /** Whoever raised the request, a person on a step's role, a delegate or a reader of the campus's requests may see it; anyone else is told nothing. */
+    private Map<String, Object> requireRead(JdbcTemplate jdbc, RequestContext ctx, UUID id) {
+        Map<String, Object> r = jdbc.queryForList("select campus_id, requester_id, definition_id from workflow_request where id = ?", id)
+            .stream().findFirst().orElseThrow(ApiException::notFound);
+        UUID campusId = (UUID) r.get("campus_id");
+        boolean mine = ctx.actor().personId().equals(r.get("requester_id"));
+        boolean holdsRole = jdbc.queryForObject("""
+            select count(*) from workflow_step s
+              join lateral workflow_step_roles(s.tenant_id, s.definition_id, s.position) sr(role_key) on true
+              join role_grant g on g.role_key = sr.role_key and g.person_id = ? and (g.valid_to is null or g.valid_to > now())
+             where s.definition_id = ?
+            """, Long.class, ctx.actor().personId(), r.get("definition_id")) > 0;
+        boolean delegated = hasActiveDelegation(jdbc, ctx.actor().personId(), campusId);
+        if (!mine && !delegated && !(holdsRole && allowed(jdbc, ctx, Permission.WORKFLOW_DECIDE, campusId)) && !allowed(jdbc, ctx, Permission.WORKFLOW_READ, campusId)) {
+            throw ApiException.notFound();
+        }
+        return r;
+    }
+
 
     /** A purchase or leave request linked to a closed workflow request follows its outcome; the database refuses any other route. */
     private void settleLinked(JdbcTemplate jdbc, RequestContext ctx, UUID workflowId, String outcome, String note) {
