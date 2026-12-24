@@ -75,6 +75,8 @@ class TripApprovalApiIT extends ApiITSupport {
         mvc.perform(json(post("/api/v1/trips/" + trip + "/consent"), "dev-meera", "{\"studentId\":\"" + ANAYA + "\",\"decision\":\"GIVEN\"}")).andExpect(status().isOk());
         mvc.perform(as(get("/api/v1/students/" + ANAYA + "/trips"), "dev-meera")).andExpect(jsonPath("$[?(@.tripId=='" + trip + "')]").isNotEmpty());
 
+        mvc.perform(post("/api/v1/trips/" + trip + "/cancel").header("Authorization", dev("dev-ta-3f1"))).andExpect(status().isOk());
+
         // A rejection cancels the trip.
         String second = create(trips, "dev-ta-3f1", body.replace("IT Approved trip", "IT Refused trip"));
         String trip2 = JsonPath.read(second, "$.id");
