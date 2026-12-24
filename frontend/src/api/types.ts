@@ -1977,6 +1977,7 @@ export interface WorkflowRoute {
   fromChainKey: string;
   toChainKey: string;
   minAmountPaise: number;
+  requesterRoleKey: string | null;
   status: 'ACTIVE' | 'RETIRED';
   createdAt: string;
 }

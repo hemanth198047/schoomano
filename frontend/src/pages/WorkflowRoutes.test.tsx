@@ -26,6 +26,7 @@ describe('WorkflowRoutes', () => {
                 fromChainKey: 'buy-small',
                 toChainKey: 'buy-big',
                 minAmountPaise: 5000000,
+                requesterRoleKey: null,
                 status: 'ACTIVE',
                 createdAt: '2026-12-01T00:00:00Z',
               },
@@ -40,12 +41,14 @@ describe('WorkflowRoutes', () => {
     );
     expect(await screen.findByText(/or more goes to Big spend/)).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText('and the amount reaches (rupees)'), '75000');
+    await userEvent.type(screen.getByLabelText('only from people with the role (optional)'), 'Teacher');
     await userEvent.click(screen.getByRole('button', { name: 'Add rule' }));
     const add = calls.find((c) => c.init.method === 'POST' && c.url.endsWith('/workflow-routes'))!;
     expect(JSON.parse(String(add.init.body))).toEqual({
       fromChainKey: 'buy-small',
       toChainKey: 'buy-big',
       minAmountPaise: 7500000,
+      requesterRoleKey: 'teacher',
     });
     await userEvent.click(screen.getByRole('button', { name: /^Retire rule for Small spend/ }));
     expect(calls.some((c) => c.url.endsWith('/workflow-routes/r1/retire'))).toBe(true);

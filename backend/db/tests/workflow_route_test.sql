@@ -55,4 +55,21 @@ do $$ begin
   if (select count(*) from workflow_route) <> 0 then raise exception 'R2 failed: another school sees routes'; end if;
   raise notice 'R2 pass: retired, permanent, checked, limited, isolated';
 end $$;
+
+-- R3: a rule for a role applies only to people who hold it, and beats a general rule; the same amount may have one rule per role.
+do $$ begin
+  perform set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true);
+  update workflow_route set retired_at = now() where retired_at is null;
+  insert into workflow_route (tenant_id, campus_id, from_chain_key, to_chain_key, min_amount_paise, created_by, requester_role_key) values
+    ('10000000-0000-4000-8000-000000000001', '12000000-0000-4000-8000-000000000001', 'buy-small', 'buy-huge', 100, '13000000-0000-4000-8000-000000000001', 'teacher'),
+    ('10000000-0000-4000-8000-000000000001', '12000000-0000-4000-8000-000000000001', 'buy-small', 'buy-big', 100, '13000000-0000-4000-8000-000000000001', null);
+  if workflow_route_chain('6a000000-0000-4000-8000-0000000000a1', 500, '13000000-0000-4000-8000-000000000002') <> '6a000000-0000-4000-8000-0000000000a3' then
+    raise exception 'R3 failed: the role rule did not win for a holder'; end if;
+  if workflow_route_chain('6a000000-0000-4000-8000-0000000000a1', 500, '13000000-0000-4000-8000-000000000001') <> '6a000000-0000-4000-8000-0000000000a2' then
+    raise exception 'R3 failed: the general rule did not apply to someone without the role'; end if;
+  begin insert into workflow_route (tenant_id, campus_id, from_chain_key, to_chain_key, min_amount_paise, created_by, requester_role_key) values
+    ('10000000-0000-4000-8000-000000000001', '12000000-0000-4000-8000-000000000001', 'buy-small', 'buy-huge', 100, '13000000-0000-4000-8000-000000000001', 'teacher');
+    raise exception 'R3 failed: duplicate role rule'; exception when unique_violation then null; end;
+  raise notice 'R3 pass: role rules win for holders only';
+end $$;
 rollback;

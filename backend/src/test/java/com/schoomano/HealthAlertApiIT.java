@@ -13,6 +13,14 @@ class HealthAlertApiIT extends ApiITSupport {
     @Autowired
     HealthAlerter alerter;
 
+    @Autowired
+    io.micrometer.core.instrument.MeterRegistry meters;
+
+    private double attention() {
+        var g = meters.find("schoomano.operations.attention").tag("check", "breakglass").tag("tenant", "10000000-0000-4000-8000-000000000001").gauge();
+        return g == null ? -1 : g.value();
+    }
+
     private static final String TITLE = "Needs attention: Emergency access reviews";
 
     private long notices() throws Exception {
@@ -40,8 +48,10 @@ class HealthAlertApiIT extends ApiITSupport {
             alerter.runOnce();
             assertEquals(before, notices(), "a check that is fine tells nobody");
 
+            assertEquals(0.0, attention(), "the metric is there and says fine");
             overdueGrant();
             alerter.runOnce();
+            assertEquals(1.0, attention(), "the metric says it needs attention");
             assertEquals(before + 1, notices());
             assertTrue(ownerCount("select count(*) from notice_delivery d join notice n on n.id = d.notice_id where n.title = '" + TITLE + "' and d.channel = 'IN_APP'"
                 + " and n.tenant_id = '10000000-0000-4000-8000-000000000001' and d.recipient_person_id in (select person_id from role_grant where role_key = 'group_admin')") >= 1);

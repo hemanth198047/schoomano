@@ -4,6 +4,10 @@ import com.schoomano.domain.tenancy.TenantId;
 import com.schoomano.platform.TenantTx;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Tags;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -23,9 +27,12 @@ public class HealthAlerter {
     private final TenantTx tx;
     private final boolean enabled;
     private final int remindHours;
+    private final MeterRegistry meters;
+    private final ConcurrentHashMap<String, AtomicInteger> gauges = new ConcurrentHashMap<>();
 
     public HealthAlerter(TenantTx tx, @Value("${schoomano.operations.alerter:true}") boolean enabled,
-                         @Value("${schoomano.operations.remind-after-hours:24}") int remindHours) {
+                         @Value("${schoomano.operations.remind-after-hours:24}") int remindHours, MeterRegistry meters) {
+        this.meters = meters;
         this.tx = tx;
         this.enabled = enabled;
         this.remindHours = remindHours;
@@ -66,6 +73,7 @@ public class HealthAlerter {
             """, UUID.class);
         int sent = 0;
         for (SupportController.Check c : checks) {
+            gauge(tenant, c.key()).set("ATTENTION".equals(c.level()) ? 1 : 0);
             if (!"ATTENTION".equals(c.level())) {
                 jdbc.update("update ops_alert_state set level = 'OK', since = now() where tenant_id = ? and check_key = ? and level = 'ATTENTION'", tenant, c.key());
                 continue;
@@ -87,5 +95,14 @@ public class HealthAlerter {
             }
         }
         return sent;
+    }
+
+    /** One gauge per school and check: 1 while the check needs attention, else 0. Read at /actuator/metrics/schoomano.operations.attention. */
+    private AtomicInteger gauge(UUID tenant, String check) {
+        return gauges.computeIfAbsent(tenant + "|" + check, k -> {
+            AtomicInteger value = new AtomicInteger();
+            meters.gauge("schoomano.operations.attention", Tags.of("tenant", tenant.toString(), "check", check), value);
+            return value;
+        });
     }
 }

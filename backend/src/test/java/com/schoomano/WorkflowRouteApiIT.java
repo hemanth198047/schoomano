@@ -79,5 +79,17 @@ class WorkflowRouteApiIT extends ApiITSupport {
         mvc.perform(json(post("/api/v1/workflow-routes/" + id + "/retire"), "dev-rt-3c1", "{}")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("RETIRED"));
         mvc.perform(json(post("/api/v1/workflow-routes/" + id + "/retire"), "dev-rt-3c1", "{}")).andExpect(status().isConflict());
         mvc.perform(json(post(requests), "dev-rt-3c2", body.replace("4999999", "99999999"))).andExpect(status().isCreated()).andExpect(jsonPath("$.chainName").value("IT Small spend"));
+
+        // A rule for a role applies only to people who hold it (B193); the same amount can have a general rule as well.
+        String roleRule = "{\"fromChainKey\":\"it-rt-small\",\"toChainKey\":\"it-rt-big\",\"minAmountPaise\":1000000,\"requesterRoleKey\":\"teacher\"}";
+        mvc.perform(json(post(routes), "dev-rt-3c1", roleRule.replace("teacher", "Bad Role"))).andExpect(status().isBadRequest());
+        String roleId = JsonPath.read(create(routes, "dev-rt-3c1", roleRule), "$.id");
+        mvc.perform(json(post(routes), "dev-rt-3c1", roleRule)).andExpect(status().isConflict());
+        mvc.perform(as(get(routes), "dev-rt-3c1")).andExpect(jsonPath("$[?(@.id=='" + roleId + "')].requesterRoleKey").value("teacher"));
+        String mid = body.replace("4999999", "2000000");
+        mvc.perform(json(post(requests), "dev-rt-3c2", mid)).andExpect(status().isCreated()).andExpect(jsonPath("$.chainName").value("IT Big spend"));
+        mvc.perform(json(post(requests), "dev-rt-3c1", mid)).andExpect(status().isCreated()).andExpect(jsonPath("$.chainName").value("IT Small spend"));
+        mvc.perform(json(post("/api/v1/workflow-routes/" + roleId + "/retire"), "dev-rt-3c1", "{}")).andExpect(status().isOk());
+        mvc.perform(json(post(requests), "dev-rt-3c2", mid)).andExpect(status().isCreated()).andExpect(jsonPath("$.chainName").value("IT Small spend"));
     }
 }

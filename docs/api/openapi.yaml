@@ -5414,7 +5414,7 @@ paths:
         '400': { description: Unknown group }
   /api/v1/campuses/{campusId}/workflow-routes:
     post:
-      summary: Send requests of a set amount or more down another chain
+      summary: Send requests of a set amount or more (optionally only from a requester role) down another chain
       responses:
         '201': { description: Rule added }
         '409': { description: Duplicate amount or too many rules }

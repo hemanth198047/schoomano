@@ -51,9 +51,10 @@ public class WorkflowRouteController {
     private static final String KEY = "^[a-z][a-z0-9-]{2,40}$";
 
     public record RouteCreate(@NotBlank @Pattern(regexp = KEY) String fromChainKey, @NotBlank @Pattern(regexp = KEY) String toChainKey,
-                              @NotNull @Min(1) @Max(100_000_000_000L) Long minAmountPaise) { }
+                              @NotNull @Min(1) @Max(100_000_000_000L) Long minAmountPaise,
+                              @Pattern(regexp = "^[a-z][a-z0-9_]{2,40}$") String requesterRoleKey) { }
 
-    public record RouteView(UUID id, String fromChainKey, String toChainKey, long minAmountPaise, String status, OffsetDateTime createdAt) { }
+    public record RouteView(UUID id, String fromChainKey, String toChainKey, long minAmountPaise, String requesterRoleKey, String status, OffsetDateTime createdAt) { }
 
     @PostMapping("/campuses/{campusId}/workflow-routes")
     @ResponseStatus(HttpStatus.CREATED)
@@ -65,14 +66,14 @@ public class WorkflowRouteController {
             }
             try {
                 UUID id = jdbc.queryForObject("""
-                    insert into workflow_route (tenant_id, campus_id, from_chain_key, to_chain_key, min_amount_paise, created_by) values (?, ?, ?, ?, ?, ?) returning id
-                    """, UUID.class, ctx.tenant().value(), campusId, req.fromChainKey(), req.toChainKey(), req.minAmountPaise(), ctx.actor().personId());
+                    insert into workflow_route (tenant_id, campus_id, from_chain_key, to_chain_key, min_amount_paise, created_by, requester_role_key) values (?, ?, ?, ?, ?, ?, ?) returning id
+                    """, UUID.class, ctx.tenant().value(), campusId, req.fromChainKey(), req.toChainKey(), req.minAmountPaise(), ctx.actor().personId(), req.requesterRoleKey());
                 audit.write(jdbc, ctx, "workflow.route_added", "workflow_route", id.toString(), "SUCCESS", null, Map.of("minAmountPaise", req.minAmountPaise()));
                 return rows(jdbc, "r.id = ?", id).get(0);
             } catch (DataIntegrityViolationException e) {
                 String m = String.valueOf(e.getMostSpecificCause().getMessage());
                 if (m.contains("workflow_route_one_threshold")) {
-                    throw new ApiException(HttpStatus.CONFLICT, "duplicate_threshold", "This chain already has a rule for that amount.");
+                    throw new ApiException(HttpStatus.CONFLICT, "duplicate_threshold", "This chain already has a rule for that amount and requester.");
                 }
                 if (m.contains("at most 5")) {
                     throw new ApiException(HttpStatus.CONFLICT, "too_many_routes", "A chain can have at most 5 rules. Retire one first.");
@@ -107,9 +108,9 @@ public class WorkflowRouteController {
     }
 
     private List<RouteView> rows(JdbcTemplate jdbc, String where, Object... args) {
-        return jdbc.query("select r.id, r.from_chain_key, r.to_chain_key, r.min_amount_paise, case when r.retired_at is null then 'ACTIVE' else 'RETIRED' end, r.created_at "
-            + "from workflow_route r where " + where + " order by r.from_chain_key, r.min_amount_paise limit 200",
-            (rs, i) -> new RouteView(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getLong(4), rs.getString(5), rs.getObject(6, OffsetDateTime.class)), args);
+        return jdbc.query("select r.id, r.from_chain_key, r.to_chain_key, r.min_amount_paise, r.requester_role_key, case when r.retired_at is null then 'ACTIVE' else 'RETIRED' end, r.created_at "
+            + "from workflow_route r where " + where + " order by r.from_chain_key, r.min_amount_paise, r.requester_role_key nulls first limit 200",
+            (rs, i) -> new RouteView(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getLong(4), rs.getString(5), rs.getString(6), rs.getObject(7, OffsetDateTime.class)), args);
     }
 
     private void require(JdbcTemplate jdbc, RequestContext ctx, UUID campusId) {

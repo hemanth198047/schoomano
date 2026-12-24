@@ -148,7 +148,7 @@ public class WorkflowController {
             require(jdbc, ctx, Permission.WORKFLOW_SUBMIT, campusId);
             try {
                 // A rule of the campus may send a request of this size down a different chain (routing by amount).
-                UUID chain = jdbc.queryForObject("select workflow_route_chain(?, ?)", UUID.class, req.chainId(), req.amountPaise());
+                UUID chain = jdbc.queryForObject("select workflow_route_chain(?, ?, ?)", UUID.class, req.chainId(), req.amountPaise(), ctx.actor().personId());
                 UUID id = jdbc.queryForObject("""
                     insert into workflow_request (tenant_id, campus_id, definition_id, requester_id, subject, details) values (?, ?, ?, ?, ?, ?) returning id
                     """, UUID.class, ctx.tenant().value(), campusId, chain, ctx.actor().personId(), req.subject().trim(),

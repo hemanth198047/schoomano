@@ -17,6 +17,7 @@ export function WorkflowRoutes({ campusId, chains }: { campusId: string; chains:
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [amount, setAmount] = useState('');
+  const [role, setRole] = useState('');
   const [error, setError] = useState<string | null>(null);
   const nameOf = (key: string) => chains.find((c) => c.chainKey === key)?.name ?? key;
   const list = routes.status === 'ready' && Array.isArray(routes.data) ? routes.data : [];
@@ -29,6 +30,7 @@ export function WorkflowRoutes({ campusId, chains }: { campusId: string; chains:
     try {
       await apiRequest(session, path, { method: 'POST', body });
       setAmount('');
+      setRole('');
       reload();
     } catch (e) {
       setError(message(e));
@@ -44,7 +46,8 @@ export function WorkflowRoutes({ campusId, chains }: { campusId: string; chains:
         <ul className="plain-list">
           {list.map((r) => (
             <li key={r.id}>
-              {nameOf(r.fromChainKey)}: {formatPaise(r.minAmountPaise)} or more goes to {nameOf(r.toChainKey)}{' '}
+              {nameOf(r.fromChainKey)}: {formatPaise(r.minAmountPaise)} or more
+              {r.requesterRoleKey ? ` from ${r.requesterRoleKey}` : ''} goes to {nameOf(r.toChainKey)}{' '}
               <Button variant="quiet" onClick={() => void post(`/api/v1/workflow-routes/${r.id}/retire`, {})}>
                 {`Retire rule for ${nameOf(r.fromChainKey)} at ${formatPaise(r.minAmountPaise)}`}
               </Button>
@@ -69,6 +72,11 @@ export function WorkflowRoutes({ campusId, chains }: { campusId: string; chains:
             <input {...p} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
           )}
         </Field>
+        <Field label="only from people with the role (optional)">
+          {(p) => (
+            <input {...p} value={role} onChange={(e) => setRole(e.target.value)} placeholder="teacher" />
+          )}
+        </Field>
         <Field label="send it down">
           {(p) => (
             <select {...p} value={toKey} onChange={(e) => setTo(e.target.value)}>
@@ -90,6 +98,7 @@ export function WorkflowRoutes({ campusId, chains }: { campusId: string; chains:
               fromChainKey: fromKey,
               toChainKey: toKey,
               minAmountPaise: Math.round(Number(amount) * 100),
+              requesterRoleKey: role.trim() === '' ? null : role.trim().toLowerCase(),
             })
           }
         >
