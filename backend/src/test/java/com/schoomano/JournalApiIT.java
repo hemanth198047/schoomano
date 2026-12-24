@@ -98,7 +98,7 @@ class JournalApiIT extends ApiITSupport {
             .andExpect(jsonPath("$.code").value("is_reversal"));
         mvc.perform(as(get(trial), "dev-jn-4d1")).andExpect(jsonPath("$.balanced").value(true)).andExpect(jsonPath("$.rows[?(@.code=='4500')].debitPaise").value(250000));
         mvc.perform(as(get(journal + "?from=" + today.minusDays(1) + "&to=" + today), "dev-jn-4d1")).andExpect(status().isOk())
-            .andExpect(jsonPath("$[?(@.id=='" + id + "')].reversedBy").value(JsonPath.read(reversal, "$.id")));
+            .andExpect(jsonPath("$[?(@.id=='" + id + "')].reversedBy").value(JsonPath.<String>read(reversal, "$.id")));
 
         // A switched-off account takes no new entries, and nothing is edited behind the API's back.
         mvc.perform(json(put("/api/v1/chart-of-accounts/" + grant), "dev-jn-4d1", "{\"name\":\"Grants received\",\"active\":false}")).andExpect(status().isOk());
