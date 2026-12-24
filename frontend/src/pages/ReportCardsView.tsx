@@ -1,5 +1,7 @@
 import { useState } from 'react';
+import { apiBlob } from '../api/client';
 import type { Me } from '../api/types';
+import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
 import { Button } from '../components/Button';
 import { Field } from '../components/Field';
@@ -30,6 +32,22 @@ interface Card {
 
 /** M09: a guardian's own view of their child's published report cards, with a print or save-as-PDF button. */
 export function ChildReportCards({ me }: { me: Me }) {
+  const session = useApiSession();
+  const [problem, setProblem] = useState<string | null>(null);
+  async function download(c: Card) {
+    setProblem(null);
+    try {
+      const blob = await apiBlob(session, `/api/v1/report-cards/${c.id}/card.pdf`);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `report-card-${c.termLabel}.pdf`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      setProblem('The PDF could not be made. Try again.');
+    }
+  }
   const kids = me.children.filter((c) => c.capabilities.includes('VIEW_ACADEMIC'));
   const [chosen, setChosen] = useState(kids[0]?.studentId ?? '');
   const [cards] = useApiResource<Card[]>(chosen ? `/api/v1/students/${chosen}/report-cards` : null);
@@ -110,10 +128,14 @@ export function ChildReportCards({ me }: { me: Me }) {
             <p className="no-print">
               <Button variant="secondary" onClick={() => window.print()}>
                 {`Print or save as PDF, ${c.termLabel}`}
+              </Button>{' '}
+              <Button variant="quiet" onClick={() => void download(c)}>
+                {`Download PDF file, ${c.termLabel}`}
               </Button>
             </p>
           </article>
         ))}
+      {problem && <p role="alert">{problem}</p>}
     </>
   );
 }

@@ -46,6 +46,7 @@ describe('report cards for a guardian', () => {
     expect(screen.getByText(/revision 2 \(Corrected an English mark\)/)).toBeInTheDocument();
     expect(screen.getByText('Class teacher: Steady work.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Print or save as PDF, Term 1' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download PDF file, Term 1' })).toBeInTheDocument();
     // Only a child the guardian may see academics for is offered.
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });

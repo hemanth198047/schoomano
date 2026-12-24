@@ -5447,6 +5447,12 @@ paths:
       summary: When each operational check last started needing attention or recovered (AUDIT_READ)
       responses:
         '200': { description: The last 30 changes, newest first }
+  /api/v1/report-cards/{id}/card.pdf:
+    get:
+      summary: A published report card as a PDF (guardians of the child, and staff with academic read in scope)
+      responses:
+        '200': { description: The PDF }
+        '404': { description: Not found or not allowed }
   /api/v1/activities/{id}/leaders:
     post:
       summary: Appoint a member of campus staff as a leader (at most three)

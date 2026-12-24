@@ -32,4 +32,22 @@ class SimplePdfTest {
         assertEquals("a\\(b\\)\\\\c", SimplePdf.escape("a(b)\\c"));
         assertEquals("Rs. 5 ?", SimplePdf.escape("₹5 क"));
     }
+
+    @Test
+    void startsANewPageWhenTheLinesRunOut() {
+        java.util.List<SimplePdf.Line> lines = new java.util.ArrayList<>();
+        for (int i = 0; i < 120; i++) {
+            lines.add(new SimplePdf.Line("Line " + i, 11, false));
+        }
+        String s = new String(SimplePdf.document(lines), StandardCharsets.ISO_8859_1);
+        int pages = Integer.parseInt(s.replaceAll("(?s).*/Count (\\d+) .*", "$1"));
+        assertTrue(pages >= 3, "120 lines need several pages, got " + pages);
+        assertTrue(s.contains("(Line 0)") && s.contains("(Line 119)"));
+        int start = Integer.parseInt(s.substring(s.lastIndexOf("startxref") + 10).split("\n")[0].trim());
+        String[] rows = s.substring(start).split("\n");
+        for (int i = 1; i <= 4 + 2 * pages; i++) {
+            int off = Integer.parseInt(rows[2 + i].substring(0, 10));
+            assertTrue(s.substring(off).startsWith(i + " 0 obj"), "object " + i);
+        }
+    }
 }

@@ -551,6 +551,74 @@ public class AssessmentController {
         });
     }
 
+    /** One published report card as a PDF, for the same people who may read it: guardians of the child, and staff with academic read in scope. */
+    @GetMapping("/report-cards/{id}/card.pdf")
+    public org.springframework.http.ResponseEntity<byte[]> cardPdf(RequestContext ctx, @PathVariable UUID id) {
+        return tenantTx.run(ctx.tenant(), jdbc -> {
+            Map<String, Object> r = jdbc.queryForList("""
+                select r.student_person_id, trim(coalesce(p.given_name, '') || ' ' || coalesce(p.family_name, '')) as student, t.label as term,
+                       g.name || ' ' || s.code as section, r.revision, r.subjects::text as subjects, r.overall_percent, r.overall_grade,
+                       r.published_at, r.class_average, r.teacher_comment, r.co_scholastic::text as co, le.name as school, c.name as campus
+                  from report_card r
+                  join person p on p.id = r.student_person_id
+                  join academic_term t on t.id = r.term_id
+                  join class_section s on s.id = r.class_section_id
+                  join grade_level g on g.id = s.grade_level_id
+                  join academic_year y on y.id = s.academic_year_id
+                  join campus c on c.tenant_id = y.tenant_id and c.id = y.campus_id
+                  join legal_entity le on le.tenant_id = c.tenant_id and le.id = c.legal_entity_id
+                 where r.id = ?
+                """, id).stream().findFirst().orElseThrow(ApiException::notFound);
+            UUID studentId = (UUID) r.get("student_person_id");
+            ScopePath path = scopes.studentPath(jdbc, ctx.tenant(), studentId).orElseThrow(ApiException::notFound);
+            authz.requireOrNotFound(jdbc, ctx, Permission.STUDENT_READ_ACADEMIC, Resource.ordinary("report_card", null, path, studentId));
+            var lines = new ArrayList<com.schoomano.domain.fees.SimplePdf.Line>();
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line(String.valueOf(r.get("school")), 16, true));
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line(String.valueOf(r.get("campus")), 11, false));
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("", 10, false));
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("REPORT CARD, " + r.get("term"), 14, true));
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("", 10, false));
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("Student: " + r.get("student"), 11, false));
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("Class: " + r.get("section"), 11, false));
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("", 10, false));
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("Subject                                              Percent      Grade", 10, true));
+            for (SubjectLine l : lines(String.valueOf(r.get("subjects")))) {
+                String name = l.name().length() > 40 ? l.name().substring(0, 40) : l.name();
+                lines.add(new com.schoomano.domain.fees.SimplePdf.Line(name + "  -  " + l.percent().setScale(1, java.math.RoundingMode.HALF_UP).toPlainString() + "%  -  " + l.grade(), 11, false));
+            }
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("", 10, false));
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("Overall: " + ((BigDecimal) r.get("overall_percent")).setScale(1, java.math.RoundingMode.HALF_UP).toPlainString()
+                + "%, grade " + r.get("overall_grade"), 12, true));
+            if (r.get("class_average") != null) {
+                lines.add(new com.schoomano.domain.fees.SimplePdf.Line("Class average: " + ((BigDecimal) r.get("class_average")).setScale(1, java.math.RoundingMode.HALF_UP).toPlainString() + "%", 11, false));
+            }
+            Map<String, String> co = coMap((String) r.get("co"));
+            if (!co.isEmpty()) {
+                lines.add(new com.schoomano.domain.fees.SimplePdf.Line("", 10, false));
+                lines.add(new com.schoomano.domain.fees.SimplePdf.Line("Co-scholastic areas", 11, true));
+                co.forEach((area, grade) -> lines.add(new com.schoomano.domain.fees.SimplePdf.Line(area.replace('_', ' ').toLowerCase(java.util.Locale.ROOT) + ": " + grade, 11, false)));
+            }
+            if (r.get("teacher_comment") != null) {
+                lines.add(new com.schoomano.domain.fees.SimplePdf.Line("", 10, false));
+                lines.add(new com.schoomano.domain.fees.SimplePdf.Line("Teacher's comment", 11, true));
+                String comment = String.valueOf(r.get("teacher_comment"));
+                for (int i = 0; i < comment.length() && i < 1200; i += 90) {
+                    lines.add(new com.schoomano.domain.fees.SimplePdf.Line(comment.substring(i, Math.min(comment.length(), i + 90)), 11, false));
+                }
+            }
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("", 10, false));
+            lines.add(new com.schoomano.domain.fees.SimplePdf.Line("Revision " + r.get("revision") + ", published "
+                + ((OffsetDateTime) r.get("published_at")).atZoneSameInstant(java.time.ZoneId.of("Asia/Kolkata")).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy")) + ".", 9, false));
+            audit.write(jdbc, ctx, "report_card.downloaded", "report_card", id.toString(), "SUCCESS", null, Map.of("revision", r.get("revision")));
+            return org.springframework.http.ResponseEntity.ok()
+                .contentType(org.springframework.http.MediaType.APPLICATION_PDF)
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"report-card-" + id.toString().substring(0, 8) + ".pdf\"")
+                .header("X-Content-Type-Options", "nosniff")
+                .header(org.springframework.http.HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(com.schoomano.domain.fees.SimplePdf.document(lines));
+        });
+    }
+
     // ---- computation ----------------------------------------------------------------------------------------
 
     private record StudentResult(UUID studentId, String name, List<SubjectLine> lines, BigDecimal overall, String grade,

@@ -173,6 +173,15 @@ class AssessmentApiIT extends ApiITSupport {
         mvc.perform(as(get("/api/v1/students/" + S1 + "/report-cards"), "dev-meera")).andExpect(status().isNotFound());
         mvc.perform(as(get(base + "/report-preview?termId=" + term), "dev-meera")).andExpect(status().isNotFound());
 
+        // The same card as a PDF, for the same people and nobody else.
+        String cardId = com.jayway.jsonpath.JsonPath.read(mvc.perform(as(get("/api/v1/students/" + S1 + "/report-cards"), "dev-g1111")).andReturn().getResponse().getContentAsString(), "$[0].id");
+        byte[] pdf = mvc.perform(as(get("/api/v1/report-cards/" + cardId + "/card.pdf"), "dev-g1111")).andExpect(status().isOk())
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().contentType("application/pdf")).andReturn().getResponse().getContentAsByteArray();
+        String pdfText = new String(pdf, java.nio.charset.StandardCharsets.ISO_8859_1);
+        org.junit.jupiter.api.Assertions.assertTrue(pdfText.startsWith("%PDF-1.4") && pdfText.contains("REPORT CARD") && pdfText.contains("Overall: 85.0%"));
+        mvc.perform(as(get("/api/v1/report-cards/" + cardId + "/card.pdf"), "dev-g1112")).andExpect(status().isNotFound());
+        mvc.perform(as(get("/api/v1/report-cards/" + cardId + "/card.pdf"), "dev-meera")).andExpect(status().isNotFound());
+
         // Standing: Ishaan 85.0, Jiya 70.0 after the correction, Kabir 25.0 -> ranks 1, 2, 3 and a class average of 60.0.
         mvc.perform(as(get(base + "/report-preview?termId=" + term), "dev-ravi")).andExpect(status().isOk())
             .andExpect(jsonPath("$.students[?(@.name=='Ishaan Synthetic')].rank").value(hasItem(1)))
