@@ -51,12 +51,14 @@ public class StudentSupportController {
     private final TenantTx tenantTx;
     private final Authorizer authz;
     private final AuditWriter audit;
+    private final AttachmentStore files;
     private final AcademicAccess access;
     private final ScopeDirectory scopes;
 
     private final FileScanner scanner;
 
-    public StudentSupportController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, ScopeDirectory scopes, FileScanner scanner) {
+    public StudentSupportController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, ScopeDirectory scopes, FileScanner scanner, AttachmentStore files) {
+        this.files = files;
         this.scanner = scanner;
         this.tenantTx = tenantTx;
         this.authz = authz;
@@ -567,13 +569,15 @@ public class StudentSupportController {
                 throw new ApiException(HttpStatus.CONFLICT, "case_closed", "This case is closed and takes no more files.");
             }
             UUID fileId;
+            AttachmentStore.Home stored = files.keep(jdbc, ctx, up.bytes());
             try {
                 fileId = jdbc.queryForObject("""
-                    insert into support_case_file (tenant_id, case_id, file_name, content_type, size_bytes, sha256, content, uploaded_by)
-                    values (?, ?, ?, ?, ?, ?, ?, ?) returning id
-                    """, UUID.class, ctx.tenant().value(), id, up.fileName(), up.contentType(), up.bytes().length, up.sha256(), up.bytes(),
+                    insert into support_case_file (tenant_id, case_id, file_name, content_type, size_bytes, sha256, content, storage_key, uploaded_by)
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
+                    """, UUID.class, ctx.tenant().value(), id, up.fileName(), up.contentType(), up.bytes().length, up.sha256(), stored.content(), stored.key(),
                     ctx.actor().personId());
             } catch (DataIntegrityViolationException e) {
+                files.forget(ctx, stored);
                 throw new ApiException(HttpStatus.CONFLICT, "too_many_files", "A case can have at most 10 files.");
             }
             audit.write(jdbc, ctx, "support_case.file_added", "student_support_case", id.toString(), "SUCCESS", null,
@@ -589,7 +593,7 @@ public class StudentSupportController {
             CaseSummary s = summary(jdbc, id);
             requireStudent(jdbc, ctx, s.studentId(), false);
             List<Map<String, Object>> rows = jdbc.queryForList(
-                "select file_name, content_type, content from support_case_file where id = ? and case_id = ?", fileId, id);
+                "select file_name, content_type, content, storage_key, sha256 from support_case_file where id = ? and case_id = ?", fileId, id);
             if (rows.isEmpty()) {
                 throw ApiException.notFound();
             }
@@ -600,7 +604,7 @@ public class StudentSupportController {
                 .header("X-Content-Type-Options", "nosniff")
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")
                 .contentType(MediaType.parseMediaType((String) r.get("content_type")))
-                .body((byte[]) r.get("content"));
+                .body(files.read(ctx, r));
         });
     }
 

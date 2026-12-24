@@ -42,6 +42,39 @@ public class AttachmentStore {
         return "FILESYSTEM".equals(b) && disk.available() ? "FILESYSTEM" : "DATABASE";
     }
 
+    /** Where a new file's bytes go: the database column or a key on the school's volume, by the school's choice. */
+    public record Home(byte[] content, String key) { }
+
+    public Home keep(JdbcTemplate jdbc, RequestContext ctx, byte[] bytes) {
+        return "FILESYSTEM".equals(backend(jdbc)) ? new Home(null, disk.put(ctx.tenant().value(), bytes)) : new Home(bytes, null);
+    }
+
+    /** Takes back a file written for an insert that then failed. */
+    public void forget(RequestContext ctx, Home h) {
+        if (h.key() != null) {
+            disk.remove(ctx.tenant().value(), h.key());
+        }
+    }
+
+    public void forgetKey(RequestContext ctx, String key) {
+        if (key != null) {
+            disk.remove(ctx.tenant().value(), key);
+        }
+    }
+
+    /** The bytes of a stored row (columns content, storage_key, sha256); a file kept on the volume is checked against its checksum. */
+    public byte[] read(RequestContext ctx, Map<String, Object> row) {
+        byte[] bytes = (byte[]) row.get("content");
+        if (bytes != null) {
+            return bytes;
+        }
+        bytes = disk.get(ctx.tenant().value(), (String) row.get("storage_key"));
+        if (bytes == null || !row.get("sha256").equals(UploadRules.sha256(bytes))) {
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "file_unavailable", "This file cannot be read right now. Tell the school's administrator.");
+        }
+        return bytes;
+    }
+
     public FileView add(JdbcTemplate jdbc, RequestContext ctx, String kind, UUID ownerId, UploadedFile up) {
         UUID id;
         boolean onDisk = "FILESYSTEM".equals(backend(jdbc));

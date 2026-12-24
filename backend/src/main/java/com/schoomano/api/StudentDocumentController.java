@@ -50,10 +50,12 @@ public class StudentDocumentController {
     private final Authorizer authz;
     private final ScopeDirectory scopes;
     private final AuditWriter audit;
+    private final AttachmentStore files;
 
     private final com.schoomano.platform.FileScanner scanner;
 
-    public StudentDocumentController(TenantTx tenantTx, Authorizer authz, ScopeDirectory scopes, AuditWriter audit, com.schoomano.platform.FileScanner scanner) {
+    public StudentDocumentController(TenantTx tenantTx, Authorizer authz, ScopeDirectory scopes, AuditWriter audit, com.schoomano.platform.FileScanner scanner, AttachmentStore files) {
+        this.files = files;
         this.scanner = scanner;
         this.tenantTx = tenantTx;
         this.authz = authz;
@@ -99,7 +101,8 @@ public class StudentDocumentController {
                 values (?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
                 """, UUID.class, ctx.tenant().value(), studentId, kind, name, type, bytes.length, hash,
                 note == null || note.isBlank() ? null : note.trim(), ctx.actor().personId());
-            jdbc.update("insert into student_document_content (tenant_id, document_id, content) values (?, ?, ?)", ctx.tenant().value(), id, bytes);
+            AttachmentStore.Home stored = files.keep(jdbc, ctx, bytes);
+            jdbc.update("insert into student_document_content (tenant_id, document_id, content, storage_key) values (?, ?, ?, ?)", ctx.tenant().value(), id, stored.content(), stored.key());
             audit.write(jdbc, ctx, "student.document_added", "student", studentId.toString(), "SUCCESS", null,
                 Map.of("documentId", id.toString(), "kind", kind, "contentType", type, "bytes", bytes.length));
             return jdbc.queryForObject("""
@@ -113,7 +116,7 @@ public class StudentDocumentController {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             require(jdbc, ctx, studentId);
             List<Map<String, Object>> rows = jdbc.queryForList("""
-                select d.file_name, d.content_type, c.content from student_document d
+                select d.file_name, d.content_type, c.content, c.storage_key, d.sha256 from student_document d
                   join student_document_content c on c.tenant_id = d.tenant_id and c.document_id = d.id
                  where d.id = ? and d.student_id = ? and d.removed_at is null
                 """, documentId, studentId);
@@ -127,7 +130,7 @@ public class StudentDocumentController {
                 .header("X-Content-Type-Options", "nosniff")
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")
                 .contentType(MediaType.parseMediaType((String) r.get("content_type")))
-                .body((byte[]) r.get("content"));
+                .body(files.read(ctx, r));
         });
     }
 
@@ -143,6 +146,8 @@ public class StudentDocumentController {
             if (n == 0) {
                 throw ApiException.notFound();
             }
+            jdbc.queryForList("select storage_key from student_document_content where document_id = ? and storage_key is not null", String.class, documentId)
+                .forEach(k -> files.forgetKey(ctx, k));
             jdbc.update("delete from student_document_content where document_id = ?", documentId);
             audit.write(jdbc, ctx, "student.document_removed", "student", studentId.toString(), "SUCCESS", req.reason().trim(),
                 Map.of("documentId", documentId.toString()));

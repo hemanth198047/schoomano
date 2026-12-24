@@ -369,13 +369,15 @@ public class LearningController {
                 throw ApiException.forbidden("Only the teacher who wrote a plan can attach files to it.");
             }
             UUID fileId;
+            AttachmentStore.Home stored = files.keep(jdbc, ctx, up.bytes());
             try {
                 fileId = jdbc.queryForObject("""
-                    insert into lesson_plan_file (tenant_id, plan_id, file_name, content_type, size_bytes, sha256, content, uploaded_by)
-                    values (?, ?, ?, ?, ?, ?, ?, ?) returning id
-                    """, UUID.class, ctx.tenant().value(), id, up.fileName(), up.contentType(), up.bytes().length, up.sha256(), up.bytes(),
+                    insert into lesson_plan_file (tenant_id, plan_id, file_name, content_type, size_bytes, sha256, content, storage_key, uploaded_by)
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
+                    """, UUID.class, ctx.tenant().value(), id, up.fileName(), up.contentType(), up.bytes().length, up.sha256(), stored.content(), stored.key(),
                     ctx.actor().personId());
             } catch (DataIntegrityViolationException e) {
+                files.forget(ctx, stored);
                 throw new ApiException(HttpStatus.CONFLICT, "too_many_files", "A lesson plan can have at most 5 files.");
             }
             audit.write(jdbc, ctx, "lesson_plan.file_added", "lesson_plan", id.toString(), "SUCCESS", null,
@@ -391,7 +393,7 @@ public class LearningController {
             Plan p = jdbc.query(PLAN_SQL + " where l.id = ?", (rs, i) -> plan(rs), id).stream().findFirst().orElseThrow(ApiException::notFound);
             requireGrade(jdbc, ctx, unitGrade(jdbc, p.unitId()), Permission.LEARNING_READ, false);
             List<Map<String, Object>> rows = jdbc.queryForList(
-                "select file_name, content_type, content from lesson_plan_file where id = ? and plan_id = ?", fileId, id);
+                "select file_name, content_type, content, storage_key, sha256 from lesson_plan_file where id = ? and plan_id = ?", fileId, id);
             if (rows.isEmpty()) {
                 throw ApiException.notFound();
             }
@@ -402,7 +404,7 @@ public class LearningController {
                 .header("X-Content-Type-Options", "nosniff")
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")
                 .contentType(MediaType.parseMediaType((String) r.get("content_type")))
-                .body((byte[]) r.get("content"));
+                .body(files.read(ctx, r));
         });
     }
 
@@ -417,9 +419,11 @@ public class LearningController {
             } else {
                 requireGrade(jdbc, ctx, grade, Permission.CURRICULUM_MANAGE, true);
             }
+            String planKey = jdbc.queryForList("select storage_key from lesson_plan_file where id = ? and plan_id = ?", String.class, fileId, id).stream().findFirst().orElse(null);
             if (jdbc.update("delete from lesson_plan_file where id = ? and plan_id = ?", fileId, id) == 0) {
                 throw ApiException.notFound();
             }
+            files.forgetKey(ctx, planKey);
             audit.write(jdbc, ctx, "lesson_plan.file_removed", "lesson_plan", id.toString(), "SUCCESS", null, Map.of("fileId", fileId.toString()));
             return withFiles(jdbc, jdbc.query(PLAN_SQL + " where l.id = ?", (rs, i) -> plan(rs), id)).get(0);
         });

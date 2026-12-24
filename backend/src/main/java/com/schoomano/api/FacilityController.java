@@ -57,11 +57,13 @@ public class FacilityController {
     private final TenantTx tenantTx;
     private final Authorizer authz;
     private final AuditWriter audit;
+    private final AttachmentStore files;
     private final AcademicAccess access;
 
     private final FileScanner scanner;
 
-    public FacilityController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, FileScanner scanner) {
+    public FacilityController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, FileScanner scanner, AttachmentStore files) {
+        this.files = files;
         this.scanner = scanner;
         this.tenantTx = tenantTx;
         this.authz = authz;
@@ -480,14 +482,16 @@ public class FacilityController {
             if ("RESOLVED".equals(row.get("status"))) {
                 throw new ApiException(HttpStatus.CONFLICT, "already_resolved", "This request is resolved and takes no more photos.");
             }
+            AttachmentStore.Home stored = files.keep(jdbc, ctx, up.bytes());
             try {
                 UUID photo = jdbc.queryForObject("""
-                    insert into maintenance_photo (tenant_id, request_id, file_name, content_type, size_bytes, sha256, content, uploaded_by)
-                    values (?, ?, ?, ?, ?, ?, ?, ?) returning id
-                    """, UUID.class, ctx.tenant().value(), id, up.fileName(), up.contentType(), up.bytes().length, up.sha256(), up.bytes(),
+                    insert into maintenance_photo (tenant_id, request_id, file_name, content_type, size_bytes, sha256, content, storage_key, uploaded_by)
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
+                    """, UUID.class, ctx.tenant().value(), id, up.fileName(), up.contentType(), up.bytes().length, up.sha256(), stored.content(), stored.key(),
                     ctx.actor().personId());
                 audit.write(jdbc, ctx, "facility.photo_added", "maintenance_request", id.toString(), "SUCCESS", null, Map.of("photoId", photo.toString()));
             } catch (DataIntegrityViolationException e) {
+                files.forget(ctx, stored);
                 throw new ApiException(HttpStatus.CONFLICT, "too_many_photos", "A request can have at most 5 photos.");
             }
             return issues(jdbc, "m.id = ?", id).get(0);
@@ -502,7 +506,7 @@ public class FacilityController {
                 .stream().findFirst().orElseThrow(ApiException::notFound);
             require(jdbc, ctx, Permission.FACILITY_READ, campusId);
             List<Map<String, Object>> rows = jdbc.queryForList(
-                "select file_name, content_type, content from maintenance_photo where id = ? and request_id = ?", photoId, id);
+                "select file_name, content_type, content, storage_key, sha256 from maintenance_photo where id = ? and request_id = ?", photoId, id);
             if (rows.isEmpty()) {
                 throw ApiException.notFound();
             }
@@ -512,7 +516,7 @@ public class FacilityController {
                 .header("X-Content-Type-Options", "nosniff")
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")
                 .contentType(MediaType.parseMediaType((String) r.get("content_type")))
-                .body((byte[]) r.get("content"));
+                .body(files.read(ctx, r));
         });
     }
 

@@ -93,6 +93,18 @@ class FileStorageApiIT extends ApiITSupport {
         java.nio.file.Files.write(p, "tampered".getBytes(java.nio.charset.StandardCharsets.UTF_8));
         mvc.perform(as(get(url + "/" + onDisk), "dev-fs-4e2")).andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.code").value("file_unavailable"));
 
+        // An older module (student documents) follows the same choice; removing the document removes its file from the volume.
+        String docs = "/api/v1/students/" + ANAYA + "/documents";
+        String doc = JsonPath.read(mvc.perform(multipart(docs).file(new MockMultipartFile("file", "cert.pdf", "application/pdf", PDF)).param("kind", "OTHER")
+            .header("Authorization", dev("dev-asha"))).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+        String docKey = ownerString("select storage_key from student_document_content where document_id = '" + doc + "'");
+        java.nio.file.Path docPath = java.nio.file.Path.of(System.getProperty("java.io.tmpdir"), "schoomano-files-it", docKey);
+        assertEquals(true, java.nio.file.Files.exists(docPath));
+        org.junit.jupiter.api.Assertions.assertArrayEquals(PDF, mvc.perform(as(get(docs + "/" + doc + "/content"), "dev-asha")).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+        mvc.perform(post(docs + "/" + doc + "/remove").header("Authorization", dev("dev-asha")).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"reason\":\"Uploaded for the wrong child\"}")).andExpect(status().isOk());
+        assertEquals(false, java.nio.file.Files.exists(docPath));
+
         // Switching back leaves the files where they are.
         mvc.perform(json(put(storage), "dev-asha", "{\"backend\":\"DATABASE\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.backend").value("DATABASE"))
             .andExpect(jsonPath("$.filesystemFiles").value(1));

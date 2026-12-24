@@ -56,11 +56,13 @@ public class ComplianceController {
     private final TenantTx tenantTx;
     private final Authorizer authz;
     private final AuditWriter audit;
+    private final AttachmentStore files;
     private final AcademicAccess access;
 
     private final com.schoomano.platform.FileScanner scanner;
 
-    public ComplianceController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, com.schoomano.platform.FileScanner scanner) {
+    public ComplianceController(TenantTx tenantTx, Authorizer authz, AuditWriter audit, AcademicAccess access, com.schoomano.platform.FileScanner scanner, AttachmentStore files) {
+        this.files = files;
         this.scanner = scanner;
         this.tenantTx = tenantTx;
         this.authz = authz;
@@ -222,13 +224,15 @@ public class ComplianceController {
                 throw ApiException.notFound();
             }
             UUID fileId;
+            AttachmentStore.Home stored = files.keep(jdbc, ctx, up.bytes());
             try {
                 fileId = jdbc.queryForObject("""
-                    insert into compliance_evidence_file (tenant_id, evidence_id, file_name, content_type, size_bytes, sha256, content, uploaded_by)
-                    values (?, ?, ?, ?, ?, ?, ?, ?) returning id
-                    """, UUID.class, ctx.tenant().value(), evidenceId, up.fileName(), up.contentType(), up.bytes().length, up.sha256(), up.bytes(),
+                    insert into compliance_evidence_file (tenant_id, evidence_id, file_name, content_type, size_bytes, sha256, content, storage_key, uploaded_by)
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
+                    """, UUID.class, ctx.tenant().value(), evidenceId, up.fileName(), up.contentType(), up.bytes().length, up.sha256(), stored.content(), stored.key(),
                     ctx.actor().personId());
             } catch (DataIntegrityViolationException e) {
+                files.forget(ctx, stored);
                 throw new ApiException(HttpStatus.CONFLICT, "too_many_files", "An item of evidence can have at most 5 files.");
             }
             audit.write(jdbc, ctx, "compliance.file_added", "compliance_item", id.toString(), "SUCCESS", null,
@@ -243,7 +247,7 @@ public class ComplianceController {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             require(jdbc, ctx, Permission.COMPLIANCE_READ, itemCampus(jdbc, id));
             List<Map<String, Object>> rows = jdbc.queryForList("""
-                select f.file_name, f.content_type, f.content from compliance_evidence_file f
+                select f.file_name, f.content_type, f.content, f.storage_key, f.sha256 from compliance_evidence_file f
                   join compliance_evidence e on e.tenant_id = f.tenant_id and e.id = f.evidence_id
                  where f.id = ? and f.evidence_id = ? and e.item_id = ?
                 """, fileId, evidenceId, id);
@@ -257,7 +261,7 @@ public class ComplianceController {
                 .header("X-Content-Type-Options", "nosniff")
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")
                 .contentType(MediaType.parseMediaType((String) r.get("content_type")))
-                .body((byte[]) r.get("content"));
+                .body(files.read(ctx, r));
         });
     }
 
