@@ -46,6 +46,7 @@ const server = (url: string, init: { method?: string }) => {
   if (url.includes('/expected-visitors')) return { body: [guest] };
   if (url.endsWith('/checkout')) return { body: { ...visit, inside: false } };
   if (url.includes('/long-stay')) return { body: [] };
+  if (url.includes('/standing-passes')) return { body: [] };
   if (url.includes('/visits') && init.method === 'POST') return { status: 201, body: visit };
   if (url.includes('/visits')) return { body: [visit] };
   if (url.endsWith('/visit-hosts'))

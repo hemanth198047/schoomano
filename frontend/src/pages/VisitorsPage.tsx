@@ -20,6 +20,7 @@ import { PageHeader } from '../components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatDateTime, formatDay } from '../lib/format';
+import { StandingPasses } from './StandingPasses';
 import { VisitorGroup } from './VisitorGroup';
 
 const has = (me: Me, ...keys: string[]) => me.roles.some((r) => keys.includes(r.roleKey));
@@ -134,6 +135,12 @@ function Body({ me, campusId }: { me: Me; campusId: string }) {
       )}
       {canRecordVisitors(me) && <CheckIn campusId={campusId} onSaved={refresh} />}
       {canRecordVisitors(me) && <VisitorGroup campusId={campusId} onChanged={refresh} />}
+      <StandingPasses
+        campusId={campusId}
+        canRecord={canRecordVisitors(me)}
+        canVouch={canExpectVisitors(me)}
+        onChanged={refresh}
+      />
       {canSeeVisitors(me) && <GatePasses me={me} campusId={campusId} />}
       {canExpectVisitors(me) && (
         <Announce campusId={campusId} mine={mine.status === 'ready' ? mine.data : []} onChanged={refresh} />

@@ -1953,3 +1953,16 @@ export interface UnitResource {
   addedAt: string;
   mine: boolean;
 }
+
+export interface StandingPass {
+  id: string;
+  visitorName: string;
+  organisation: string | null;
+  purpose: string;
+  /** 1 is Monday, 7 is Sunday. */
+  weekdays: number[];
+  validFrom: string;
+  validUntil: string;
+  host: string;
+  status: 'ACTIVE' | 'ENDED';
+}
