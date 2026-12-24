@@ -140,6 +140,7 @@ jobs:
           $P -f backend/db/tests/library_test.sql
           $P -f backend/db/tests/food_test.sql
           $P -f backend/db/tests/hostel_test.sql
+          $P -f backend/db/tests/ai_suggestion_test.sql
           $P -f backend/db/tests/ops_check_history_test.sql
           $P -f backend/db/tests/transport_document_test.sql
           $P -f backend/db/tests/notice_programme_test.sql

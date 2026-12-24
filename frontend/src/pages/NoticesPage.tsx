@@ -12,6 +12,7 @@ import type {
 } from '../api/types';
 import { useApiSession } from '../app/session';
 import { useApiResource } from '../app/useApiResource';
+import { AiAssistPanel } from '../components/AiAssistPanel';
 import { Button } from '../components/Button';
 import { Field } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
@@ -44,6 +45,7 @@ export function NoticesPage({
       {me.children.length > 0 && <NoticePreferences />}
       {me.roles.some((r) => r.roleKey === 'group_admin') && <QuietHours />}
       {canSend(me) && <Compose me={me} campuses={campuses} selectedCampusId={selectedCampusId} />}
+      {canSend(me) && <AiAssistPanel />}
     </>
   );
 }

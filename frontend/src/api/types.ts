@@ -2118,3 +2118,16 @@ export interface HostelRollLine {
   outNow: boolean;
   status: string | null;
 }
+
+export interface AiStatus {
+  enabled: boolean;
+  providerConnected: boolean;
+}
+
+export interface AiSuggestion {
+  id: string;
+  kind: string;
+  output: string;
+  status: string;
+  createdAt: string;
+}

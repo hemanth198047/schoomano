@@ -20,4 +20,21 @@ public class PlatformConfig {
     FileScanner passThroughFileScanner() {
         return (bytes, contentType) -> java.util.Optional.empty();
     }
+
+    /** No model connected. A deployment with a real provider defines its own AiProvider bean marked primary. */
+    @Bean
+    @ConditionalOnMissingBean(AiProvider.class)
+    AiProvider noAiProvider() {
+        return new AiProvider() {
+            @Override
+            public boolean configured() {
+                return false;
+            }
+
+            @Override
+            public java.util.Optional<String> complete(String instruction, String text) {
+                return java.util.Optional.empty();
+            }
+        };
+    }
 }

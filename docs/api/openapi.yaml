@@ -5583,6 +5583,20 @@ paths:
       summary: The night roll call for a day
     put:
       summary: Mark boarders present, out or absent
+  /api/v1/ai/status:
+    get:
+      summary: Whether AI assistance is switched on and a service is connected (AI_USE)
+  /api/v1/ai/suggestions:
+    get:
+      summary: The caller's own drafts
+    post:
+      summary: Ask for a draft from typed text; 409 ai_off unless flag.ai.enabled is true, 503 no_provider without a connected service
+  /api/v1/ai/suggestions/{id}/accept:
+    post:
+      summary: Accept a draft (once)
+  /api/v1/ai/suggestions/{id}/discard:
+    post:
+      summary: Discard a draft (once)
   /api/v1/activities/{id}/leaders:
     post:
       summary: Appoint a member of campus staff as a leader (at most three)

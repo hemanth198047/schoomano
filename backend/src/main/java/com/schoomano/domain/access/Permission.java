@@ -78,6 +78,8 @@ public enum Permission {
     FOOD_MANAGE(true),
     HOSTEL_READ(false),
     HOSTEL_MANAGE(true),
+    /** Ask the optional AI assistant for a draft from text the person typed (M28). Off unless the school switches it on. */
+    AI_USE(true),
     APIKEY_MANAGE(true),
     WEBHOOK_MANAGE(true),
     COMPLIANCE_READ(false),
