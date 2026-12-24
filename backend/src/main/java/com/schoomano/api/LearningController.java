@@ -419,7 +419,8 @@ public class LearningController {
             } else {
                 requireGrade(jdbc, ctx, grade, Permission.CURRICULUM_MANAGE, true);
             }
-            String planKey = jdbc.queryForList("select storage_key from lesson_plan_file where id = ? and plan_id = ?", String.class, fileId, id).stream().findFirst().orElse(null);
+            List<String> planKeys = jdbc.queryForList("select storage_key from lesson_plan_file where id = ? and plan_id = ? and storage_key is not null", String.class, fileId, id);
+            String planKey = planKeys.isEmpty() ? null : planKeys.get(0);
             if (jdbc.update("delete from lesson_plan_file where id = ? and plan_id = ?", fileId, id) == 0) {
                 throw ApiException.notFound();
             }
