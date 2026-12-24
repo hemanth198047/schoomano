@@ -15,6 +15,7 @@ import {
 import { deviceStore, secureTokenStore } from './src/platform/stores';
 import { Approvals } from './src/screens/Approvals';
 import { ComplianceDue } from './src/screens/ComplianceDue';
+import { Figures } from './src/screens/Figures';
 import { GateDesk } from './src/screens/GateDesk';
 import { isGateStaff } from './src/core/gate';
 import { ParentHome } from './src/screens/ParentHome';
@@ -33,6 +34,7 @@ export default function App() {
   const [phase, setPhase] = useState<Phase>({ name: 'starting' });
   const [atGate, setAtGate] = useState(false);
   const [atCompliance, setAtCompliance] = useState(false);
+  const [atFigures, setAtFigures] = useState(false);
   const client = useMemo(
     () =>
       createClient({
@@ -100,14 +102,22 @@ export default function App() {
       {phase.name === 'ready' && modeOf(phase.me) === 'gate' && (
         <GateDesk client={client} me={phase.me} onSignOut={signOut} />
       )}
-      {phase.name === 'ready' && modeOf(phase.me) === 'approver' && !atGate && !atCompliance && (
-        <Approvals
-          client={client}
-          me={phase.me}
-          onSignOut={signOut}
-          onOpenGate={isGateStaff(phase.me) ? () => setAtGate(true) : undefined}
-          onOpenCompliance={() => setAtCompliance(true)}
-        />
+      {phase.name === 'ready' &&
+        modeOf(phase.me) === 'approver' &&
+        !atGate &&
+        !atCompliance &&
+        !atFigures && (
+          <Approvals
+            client={client}
+            me={phase.me}
+            onSignOut={signOut}
+            onOpenGate={isGateStaff(phase.me) ? () => setAtGate(true) : undefined}
+            onOpenCompliance={() => setAtCompliance(true)}
+            onOpenFigures={() => setAtFigures(true)}
+          />
+        )}
+      {phase.name === 'ready' && modeOf(phase.me) === 'approver' && atFigures && (
+        <Figures client={client} me={phase.me} onBack={() => setAtFigures(false)} />
       )}
       {phase.name === 'ready' && modeOf(phase.me) === 'approver' && atCompliance && (
         <ComplianceDue client={client} me={phase.me} onBack={() => setAtCompliance(false)} />
