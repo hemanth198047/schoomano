@@ -23,3 +23,12 @@ closed only when the test that found it passes and the full suite is green. Seve
 | 4 | Same with the blind access sweep added (210 integration), random order | Pass |
 | 5 | Endpoint coverage from recorded requests: 591 endpoints, 21 never called, 37 never answered 2xx | Gaps found |
 | 6 | Success and refusal tests added for every gap (file lists, contract and exit steps, trip removals, booking series rejection, year close, grades, subjects, fee waiver, payroll removal, imports, AI discard, hostel room change, support shares); full suite in random order | Pass; every one of the 591 endpoints now answers 2xx in at least one test (171 unit, 211 integration plus the access sweep) |
+| 7 | All 136 database tests on a freshly migrated database; every one wired once in CI | Pass |
+| 8 | Mutation spot-check: one permission check removed from the library list | Caught by `LibraryApiIT` (the blind sweep alone did not, because that endpoint answers an empty list to a person with no role, which the sweep allows) |
+| 9 | Web: 349 tests, typecheck, lint, format, build; mobile: 73 tests | Pass (line coverage 86% before the last three test files) |
+
+## Known limits of this testing (stated plainly)
+
+- Everything above ran against a local PostgreSQL 16 and in CI; no real SMS, sign-in provider, payment gateway, push, GPS, mail, object storage or AI service was exercised, because none exists to test against yet.
+- No real-device run, no native Hindi review, no pilot school, no lawyer review: these need people outside this repository.
+- The blind access sweep treats an empty list answer for a person with no role as acceptable, so endpoint-specific tests carry the proof for those.
