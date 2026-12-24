@@ -38,28 +38,41 @@ class GuardianHealthApiIT extends ApiITSupport {
     @Test
     void guardianSeesOnlyTheSummaryOfTheirOwnChildOnceTheSchoolSwitchesItOn() throws Exception {
         staff("4fa", "dev-gh-4fa", "nurse");
-        String summary = "/api/v1/students/" + ANAYA + "/health-summary";
-        mvc.perform(json(put("/api/v1/students/" + ANAYA + "/health-record"), "dev-gh-4fa",
+        // A child of its own, so no other test's view of the seeded children changes.
+        String child = "13000000-0000-4000-8000-0000000a0006";
+        ownerUpdate("""
+            insert into person (id, tenant_id, school_ref, given_name) values ('%1$s', '%2$s', 'GH-IT-6', 'Health Child') on conflict do nothing;
+            insert into student_enrollment (tenant_id, student_person_id, campus_id, academic_year_id, status)
+              values ('%2$s', '%1$s', '%3$s', '15000000-0000-4000-8000-000000000001', 'ENROLLED') on conflict do nothing;
+            insert into person (id, tenant_id, school_ref, given_name) values ('13000000-0000-4000-8000-0000000a0007', '%2$s', 'GH-IT-7', 'Health Guardian') on conflict do nothing;
+            insert into identity (tenant_id, person_id, issuer, subject, email)
+              values ('%2$s', '13000000-0000-4000-8000-0000000a0007', 'dev', 'dev-gh-guardian', 'dev-gh-guardian@example.invalid') on conflict do nothing;
+            insert into guardian_relationship (tenant_id, guardian_person_id, student_person_id, relationship_type)
+              select '%2$s', '13000000-0000-4000-8000-0000000a0007', '%1$s', 'MOTHER'
+               where not exists (select 1 from guardian_relationship where student_person_id = '%1$s');
+            """.formatted(child, TENANT, CAMPUS));
+        String summary = "/api/v1/students/" + child + "/health-summary";
+        mvc.perform(json(put("/api/v1/students/" + child + "/health-record"), "dev-gh-4fa",
             "{\"bloodGroup\":\"O+\",\"allergies\":\"Peanuts\",\"conditions\":\"Asthma\",\"medicines\":\"Inhaler\",\"emergencyFlag\":\"Carries EpiPen\"}"))
             .andExpect(status().isOk());
         // Off by default: the same answer a stranger gets.
-        mvc.perform(get(summary).header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());
+        mvc.perform(get(summary).header("Authorization", dev("dev-gh-guardian"))).andExpect(status().isNotFound());
         ownerUpdate("insert into config_version (tenant_id, config_key, scope_level, scope_id, version, value, effective_from, status, change_note, created_by, published_by, published_at) "
             + "values ('" + TENANT + "', 'flag.guardian.health_view', 'GROUP', '" + TENANT + "', 1, 'true'::jsonb, '2026-06-01T00:00:00Z', "
             + "'PUBLISHED', 'it', '13000000-0000-4000-8000-000000000001', '13000000-0000-4000-8000-000000000001', now())");
-        mvc.perform(get(summary).header("Authorization", dev("dev-meera"))).andExpect(status().isOk())
+        mvc.perform(get(summary).header("Authorization", dev("dev-gh-guardian"))).andExpect(status().isOk())
             .andExpect(jsonPath("$.allergies").value("Peanuts")).andExpect(jsonPath("$.emergencyFlag").value("Carries EpiPen"))
             .andExpect(jsonPath("$.visits").doesNotExist());
         // Not a guardian of the child, a teacher, and a guardian of another child.
         mvc.perform(get(summary).header("Authorization", dev("dev-other"))).andExpect(status().isNotFound());
         mvc.perform(get(summary).header("Authorization", dev("dev-ravi"))).andExpect(status().isNotFound());
         // A restricted link sees nothing.
-        ownerUpdate("update guardian_relationship set status = 'RESTRICTED' where student_person_id = '" + ANAYA + "' and guardian_person_id = '13000000-0000-4000-8000-000000000010'");
+        ownerUpdate("update guardian_relationship set status = 'RESTRICTED' where student_person_id = '" + child + "' and guardian_person_id = '13000000-0000-4000-8000-0000000a0007'");
         try {
-            mvc.perform(get(summary).header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());
+            mvc.perform(get(summary).header("Authorization", dev("dev-gh-guardian"))).andExpect(status().isNotFound());
         } finally {
-            ownerUpdate("update guardian_relationship set status = 'ACTIVE' where student_person_id = '" + ANAYA + "' and guardian_person_id = '13000000-0000-4000-8000-000000000010'");
+            ownerUpdate("update guardian_relationship set status = 'ACTIVE' where student_person_id = '" + child + "' and guardian_person_id = '13000000-0000-4000-8000-0000000a0007'");
         }
-        mvc.perform(get(summary).header("Authorization", dev("dev-meera"))).andExpect(status().isOk());
+        mvc.perform(get(summary).header("Authorization", dev("dev-gh-guardian"))).andExpect(status().isOk());
     }
 }

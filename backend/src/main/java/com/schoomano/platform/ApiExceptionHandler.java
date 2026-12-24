@@ -50,6 +50,17 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     ProblemDetail unexpected(Exception e) {
+        // Mistakes by the caller that the web framework already classifies (wrong content type, wrong method, a missing file part,
+        // a missing page) keep their own 4xx status; only a genuine failure on our side is a 500.
+        if (e instanceof org.springframework.web.ErrorResponse er && er.getStatusCode().is4xxClientError()) {
+            return problem(HttpStatus.valueOf(er.getStatusCode().value()), "bad_request", "The request could not be handled. Check how it was sent.");
+        }
+        if (e instanceof org.springframework.web.multipart.MaxUploadSizeExceededException) {
+            return problem(HttpStatus.PAYLOAD_TOO_LARGE, "file_too_large", "That file is too large.");
+        }
+        if (e instanceof org.springframework.web.multipart.MultipartException) {
+            return problem(HttpStatus.BAD_REQUEST, "bad_request", "The upload could not be read. Send the file as a form upload.");
+        }
         log.error("unhandled error", e);
         return problem(HttpStatus.INTERNAL_SERVER_ERROR, "internal_error",
             "Something failed on our side. Quote the correlation id when contacting support.");

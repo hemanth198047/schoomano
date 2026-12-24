@@ -37,6 +37,8 @@ class RouteFeeApiIT extends ApiITSupport {
 
     @Test
     void theRouteFeeIsInvoicedOncePerStudentOnTheRouteAndThenFixed() throws Exception {
+        // Other tests may have left this child on a route; this one needs a clean start.
+        ownerUpdate("update transport_assignment set status = 'ENDED', ended_on = current_date where student_person_id = '" + ANAYA + "' and status = 'ACTIVE'");
         staff("6a1", "dev-rf-6a1", "campus_admin");
         staff("6a2", "dev-rf-6a2", "finance_officer");
         String route = JsonPath.read(mvc.perform(json(post("/api/v1/campuses/" + CAMPUS + "/routes"), "dev-rf-6a1",

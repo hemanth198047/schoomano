@@ -39,32 +39,43 @@ class StudentMergeApiIT extends ApiITSupport {
     void duplicateIsMergedIntoTheRecordKept() throws Exception {
         String dup = "13000000-0000-4000-8000-0000000a0002";
         String guardian = "13000000-0000-4000-8000-0000000a0003";
+        String keep = "13000000-0000-4000-8000-0000000a0004";
+        String other = "13000000-0000-4000-8000-0000000a0005";
         ownerUpdate("""
             insert into person (id, tenant_id, school_ref, given_name) values ('%1$s', '%2$s', 'DUP-IT-2', 'Anaya Dup') on conflict do nothing;
             insert into person (id, tenant_id, school_ref, given_name) values ('%3$s', '%2$s', 'DUP-IT-3', 'Dup Guardian') on conflict do nothing;
+            insert into person (id, tenant_id, school_ref, given_name) values ('13000000-0000-4000-8000-0000000a0008', '%2$s', 'DUP-IT-8', 'Shared Guardian') on conflict do nothing;
+            insert into person (id, tenant_id, school_ref, given_name) values ('%6$s', '%2$s', 'DUP-IT-4', 'Kept Student') on conflict do nothing;
+            insert into person (id, tenant_id, school_ref, given_name) values ('%7$s', '%2$s', 'DUP-IT-5', 'Other Student') on conflict do nothing;
+            insert into student_enrollment (tenant_id, student_person_id, campus_id, academic_year_id, status)
+              values ('%2$s', '%6$s', '%4$s', '15000000-0000-4000-8000-000000000001', 'ENROLLED') on conflict do nothing;
+            insert into student_enrollment (tenant_id, student_person_id, campus_id, academic_year_id, status)
+              values ('%2$s', '%7$s', '%4$s', '15000000-0000-4000-8000-000000000001', 'ENROLLED') on conflict do nothing;
+            insert into guardian_relationship (tenant_id, guardian_person_id, student_person_id, relationship_type)
+              values ('%2$s', '13000000-0000-4000-8000-0000000a0008', '%6$s', 'MOTHER');
             insert into student_enrollment (tenant_id, student_person_id, campus_id, academic_year_id, status)
               values ('%2$s', '%1$s', '%4$s', '15000000-0000-4000-8000-000000000001', 'ENROLLED') on conflict do nothing;
             insert into guardian_relationship (tenant_id, guardian_person_id, student_person_id, relationship_type)
               values ('%2$s', '%3$s', '%1$s', 'GUARDIAN');
             insert into guardian_relationship (tenant_id, guardian_person_id, student_person_id, relationship_type)
-              select '%2$s', guardian_person_id, '%1$s', 'MOTHER' from guardian_relationship where student_person_id = '%5$s' and status <> 'ENDED' limit 1;
-            """.formatted(dup, TENANT, guardian, CAMPUS, ANAYA));
+              values ('%2$s', '13000000-0000-4000-8000-0000000a0008', '%1$s', 'MOTHER');
+            """.formatted(dup, TENANT, guardian, CAMPUS, ANAYA, keep, other));
         String url = "/api/v1/students/" + dup + "/merge";
-        String body = "{\"keepId\":\"" + ANAYA + "\",\"reason\":\"Entered twice at admission\"}";
+        String body = "{\"keepId\":\"" + keep + "\",\"reason\":\"Entered twice at admission\"}";
 
         mvc.perform(json(post(url), "dev-ravi", body)).andExpect(status().is4xxClientError());
         mvc.perform(json(post(url), "dev-meera", body)).andExpect(status().isNotFound());
         mvc.perform(json(post(url), "dev-asha", "{\"keepId\":\"" + dup + "\",\"reason\":\"Entered twice at admission\"}")).andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("same_student"));
         mvc.perform(json(post(url), "dev-asha", body)).andExpect(status().isCreated())
-            .andExpect(jsonPath("$.keptId").value(ANAYA)).andExpect(jsonPath("$.linksMoved").value(1)).andExpect(jsonPath("$.linksEnded").value(1));
+            .andExpect(jsonPath("$.keptId").value(keep)).andExpect(jsonPath("$.linksMoved").value(1)).andExpect(jsonPath("$.linksEnded").value(1));
         mvc.perform(json(post(url), "dev-asha", body)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("already_merged"));
         mvc.perform(get(url).header("Authorization", dev("dev-asha"))).andExpect(status().isOk()).andExpect(jsonPath("$.reason").value("Entered twice at admission"));
         org.junit.jupiter.api.Assertions.assertEquals("MERGED", ownerString("select status from person where id = '" + dup + "'"));
-        org.junit.jupiter.api.Assertions.assertEquals(1L, ownerCount("select count(*) from guardian_relationship where student_person_id = '" + ANAYA + "' and guardian_person_id = '" + guardian + "' and status <> 'ENDED'"));
+        org.junit.jupiter.api.Assertions.assertEquals(1L, ownerCount("select count(*) from guardian_relationship where student_person_id = '" + keep + "' and guardian_person_id = '" + guardian + "' and status <> 'ENDED'"));
         org.junit.jupiter.api.Assertions.assertEquals(0L, ownerCount("select count(*) from guardian_relationship where student_person_id = '" + dup + "' and status <> 'ENDED'"));
         // The merged record cannot be kept by another merge.
-        mvc.perform(json(post("/api/v1/students/" + VIVAAN + "/merge"), "dev-asha", "{\"keepId\":\"" + dup + "\",\"reason\":\"Entered twice at admission\"}"))
+        mvc.perform(json(post("/api/v1/students/" + other + "/merge"), "dev-asha", "{\"keepId\":\"" + dup + "\",\"reason\":\"Entered twice at admission\"}"))
             .andExpect(status().is4xxClientError());
     }
 }

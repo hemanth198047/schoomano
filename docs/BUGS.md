@@ -1,0 +1,23 @@
+# Bug register (final testing phase, started 2026-12-24)
+
+Every defect found during final testing is listed here, with where it was found, what it was, and how it was fixed. A bug is
+closed only when the test that found it passes and the full suite is green. Severity: **High** (wrong access or lost/incorrect data),
+**Medium** (wrong behaviour a person would notice), **Low** (test-only, cosmetic, or documentation).
+
+| ID | Found by | Severity | Problem | Fix | Status |
+|---|---|---|---|---|---|
+| BUG-001 | Full IT run, filesystem order | Low (test) | `StudentMergeApiIT` added guardian links to seeded student Anaya, so `StudentApiIT` saw 3 guardians instead of 2 when it ran later. | Merge test now uses its own students and guardians. | Fixed |
+| BUG-002 | Full IT run, filesystem order | Low (test) | `HealthApiIT` counted audit rows for Anaya's record as absolute numbers, so any other test touching that record broke it. | Counts are now changes from a starting count. | Fixed |
+| BUG-003 | Full IT run, filesystem order | Low (test) | `RouteFeeApiIT` assumed Anaya had no transport route, but `TransportApiIT` leaves her on one when it runs first. | The test ends any active route for her before it starts. | Fixed |
+| BUG-004 | Full IT run, reverse order | Low (test) | `GuardianHealthApiIT` and `StudentMergeApiIT` linked new children to the seeded guardian Meera, so `StageAApiIT` saw extra children. | Both now use their own guardians. | Fixed |
+| BUG-005 | Blind access sweep (`AccessSweepApiIT`) | Medium | 15 file-upload and import endpoints answered HTTP 500 instead of a 4xx when the request had the wrong content type or was oversized. | `ApiExceptionHandler` now keeps framework client errors as 4xx (413 for too-large uploads); only real failures stay 500. | Fixed |
+
+## Test runs
+
+| Run | What | Result |
+|---|---|---|
+| 1 | Full backend suite (209 integration tests plus unit tests) against a local PostgreSQL 16, filesystem order | 3 failures (BUG-001 to 003) |
+| 2 | Same, reverse alphabetical | 1 failure (BUG-004) |
+| 3 | Full suite, alphabetical, reverse alphabetical and two random orders after the fixes | All pass (171 unit, 209 integration) |
+| 4 | Same with the blind access sweep added (210 integration), random order | Pass |
+| 5 | Endpoint coverage from recorded requests: 591 endpoints, 21 never called, 37 never answered 2xx | Gaps being closed in `SuccessPathsApiIT` |

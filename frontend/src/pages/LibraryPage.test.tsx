@@ -80,4 +80,53 @@ describe('LibraryPage', () => {
     expect(screen.queryByRole('button', { name: /Take back/ })).toBeNull();
     expect(screen.queryByText('Add a title')).toBeNull();
   });
+
+  it('adds a title, lends a copy to a child and renews a loan', async () => {
+    const calls = stubFetch((url: string, init: { method?: string }) => {
+      if (url.includes('/academic-years/y1/students'))
+        return {
+          body: {
+            students: [
+              { id: 's1', schoolRef: 'S-1', displayName: 'Anaya Rao', guardians: 1, status: 'ENROLLED' },
+            ],
+          },
+        };
+      if (url.endsWith('/loans') && init.method === 'POST') return { status: 201, body: loan };
+      return server(url, init);
+    });
+    renderWithApp(<LibraryPage me={person('librarian')} campuses={campuses} selectedCampusId="n" />);
+    await screen.findByText(/A\. Writer/);
+    await userEvent.type(screen.getByLabelText('Title'), 'New Atlas');
+    await userEvent.click(screen.getByRole('button', { name: 'Add title' }));
+    expect(
+      calls.some(
+        (c) =>
+          c.url.endsWith('/library/items') &&
+          c.init.method === 'POST' &&
+          String(c.init.body).includes('New Atlas'),
+      ),
+    ).toBe(true);
+    await userEvent.click(screen.getByRole('button', { name: 'Lend Atlas of Birds' }));
+    await userEvent.type(await screen.findByLabelText('Child borrowing Atlas of Birds'), 'Anaya');
+    await userEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Lend Atlas of Birds to Anaya Rao' }));
+    expect(calls.some((c) => c.url.endsWith('/library/items/i1/loans') && c.init.method === 'POST')).toBe(
+      true,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Renew Atlas of Birds for Anaya Rao' }));
+    expect(calls.some((c) => c.url.endsWith('/library/loans/l1/renew'))).toBe(true);
+  });
+
+  it('shows the reason when lending is refused', async () => {
+    stubFetch((url: string, init: { method?: string }) =>
+      url.endsWith('/library/loans/l1/return')
+        ? { status: 409, body: { code: 'already_returned', detail: 'This loan is already returned.' } }
+        : server(url, init),
+    );
+    renderWithApp(<LibraryPage me={person('librarian')} campuses={campuses} selectedCampusId="n" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Take back Atlas of Birds from Anaya Rao' }),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent('already returned');
+  });
 });

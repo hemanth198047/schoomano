@@ -63,4 +63,61 @@ describe('FoodPage', () => {
     expect(screen.queryByText('Children with dietary needs')).toBeNull();
     expect(calls.some((c) => c.url.includes('/food/needs'))).toBe(false);
   });
+
+  it('saves a meal with its allergens and records the needs of a child', async () => {
+    const calls = stubFetch((url: string, init: { method?: string }) => {
+      if (url.includes('/academic-years/y1/students'))
+        return {
+          body: {
+            students: [
+              { id: 's1', schoolRef: 'S-1', displayName: 'Anaya Rao', guardians: 1, status: 'ENROLLED' },
+            ],
+          },
+        };
+      if (url.endsWith('/meal-needs')) return { body: anaya };
+      return server(url, init);
+    });
+    renderWithApp(<FoodPage me={person('kitchen_manager')} campuses={campuses} selectedCampusId="n" />);
+    await screen.findByText(/Contains: peanut/);
+    await userEvent.type(screen.getByLabelText('Date'), '2026-12-29');
+    await userEvent.type(screen.getByLabelText('Dishes'), 'Idli and sambar');
+    await userEvent.click(screen.getByLabelText('soy'));
+    await userEvent.click(screen.getByRole('button', { name: 'Save meal' }));
+    const put = calls.find((c) => c.init.method === 'PUT' && c.url.endsWith('/food/menu'));
+    expect(String(put?.init.body)).toContain('SOY');
+    await userEvent.type(screen.getByLabelText('Find a child to record a need for'), 'Anaya');
+    await userEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Record needs for Anaya Rao' }));
+    await userEvent.click(screen.getByLabelText('Avoids egg'));
+    await userEvent.click(screen.getByRole('button', { name: 'Save needs' }));
+    const need = calls.find((c) => c.url.endsWith('/students/s1/meal-needs'));
+    expect(String(need?.init.body)).toContain('EGG');
+  });
+
+  it('shows the refusal when a child cannot be served a meal', async () => {
+    stubFetch((url: string, init: { method?: string }) => {
+      if (url.includes('/academic-years/y1/students'))
+        return {
+          body: {
+            students: [
+              { id: 's1', schoolRef: 'S-1', displayName: 'Anaya Rao', guardians: 1, status: 'ENROLLED' },
+            ],
+          },
+        };
+      if (url.endsWith('/servings'))
+        return {
+          status: 409,
+          body: { code: 'allergen_clash', detail: 'This child must not be served this meal.' },
+        };
+      return server(url, init);
+    });
+    renderWithApp(<FoodPage me={person('kitchen_manager')} campuses={campuses} selectedCampusId="n" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Record a meal served for Rice and chutney' }),
+    );
+    await userEvent.type(await screen.findByLabelText('Child served'), 'Anaya');
+    await userEvent.click(screen.getAllByRole('button', { name: 'Search' })[0]);
+    await userEvent.click(await screen.findByRole('button', { name: 'Served Anaya Rao' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('must not be served');
+  });
 });

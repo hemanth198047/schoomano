@@ -29,6 +29,9 @@ class HealthApiIT extends ApiITSupport {
 
     @Test
     void nurseKeepsTheRecordAndEveryoneElseSeesAtMostTheFlag() throws Exception {
+        // Other tests also touch this child's record, so the trail is checked as a change from here.
+        long viewed0 = ownerCount("select count(*) from audit_event where action = 'health.record_viewed' and resource_id = '" + ANAYA + "'");
+        long saved0 = ownerCount("select count(*) from audit_event where action = 'health.record_saved' and resource_id = '" + ANAYA + "'");
         String record = "/api/v1/students/" + ANAYA + "/health-record";
         String body = "{\"bloodGroup\":\"O+\",\"allergies\":\"Peanuts, penicillin\",\"conditions\":\"Asthma\","
             + "\"medicines\":\"Salbutamol inhaler as needed\",\"emergencyFlag\":\"Severe nut allergy, carries EpiPen\"}";
@@ -73,8 +76,8 @@ class HealthApiIT extends ApiITSupport {
         mvc.perform(as(get("/api/v1/academic-years/" + YEAR + "/health-flags"), "dev-meera")).andExpect(status().isNotFound());
 
         // Reading and writing leave a trail.
-        assertEquals(1, ownerCount("select count(*) from audit_event where action = 'health.record_viewed' and resource_id = '" + ANAYA + "'"));
-        assertEquals(2, ownerCount("select count(*) from audit_event where action = 'health.record_saved' and resource_id = '" + ANAYA + "'"));
+        assertEquals(viewed0 + 1, ownerCount("select count(*) from audit_event where action = 'health.record_viewed' and resource_id = '" + ANAYA + "'"));
+        assertEquals(saved0 + 2, ownerCount("select count(*) from audit_event where action = 'health.record_saved' and resource_id = '" + ANAYA + "'"));
         assertEquals(1, ownerCount("select count(*) from audit_event where action = 'health.visit_recorded' and resource_id = '" + visitId + "'"));
     }
 }

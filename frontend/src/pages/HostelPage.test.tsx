@@ -80,4 +80,65 @@ describe('HostelPage', () => {
     expect(screen.getByText('Not available')).toBeInTheDocument();
     expect(calls.length).toBe(0);
   });
+
+  it('adds a room, places a child, signs out and ends a room', async () => {
+    const calls = stubFetch((url: string, init: { method?: string }) => {
+      if (url.includes('/academic-years/y1/students'))
+        return {
+          body: {
+            students: [
+              { id: 's1', schoolRef: 'S-1', displayName: 'Anaya Rao', guardians: 1, status: 'ENROLLED' },
+            ],
+          },
+        };
+      if (url.endsWith('/hostel/rooms') && init.method === 'POST') return { status: 201, body: room };
+      if (url.endsWith('/allotments') && init.method === 'POST') return { status: 201, body: resident };
+      if (url.endsWith('/hostel/outings') || url.includes('/students/s1/hostel/outings'))
+        return init.method === 'POST' ? { status: 201, body: outing } : { body: [outing] };
+      if (url.endsWith('/end')) return { body: { saved: 1 } };
+      return server(url, init);
+    });
+    renderWithApp(<HostelPage me={person('warden')} campuses={campuses} selectedCampusId="n" />);
+    await screen.findByText(/Dentist/);
+    await userEvent.type(screen.getByLabelText('Room name'), 'Block B 2');
+    await userEvent.click(screen.getByRole('button', { name: 'Add room' }));
+    expect(
+      calls.some(
+        (c) =>
+          c.url.endsWith('/hostel/rooms') &&
+          c.init.method === 'POST' &&
+          String(c.init.body).includes('Block B 2'),
+      ),
+    ).toBe(true);
+    await userEvent.click(screen.getByRole('button', { name: 'Place a child in Block A 1' }));
+    await userEvent.type(await screen.findByLabelText('Child for Block A 1'), 'Anaya');
+    await userEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Place Anaya Rao in Block A 1' }));
+    expect(calls.some((c) => c.url.endsWith('/hostel/rooms/r1/allotments') && c.init.method === 'POST')).toBe(
+      true,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Sign Anaya Rao out' }));
+    await userEvent.type(screen.getByLabelText('Expected back'), '2026-12-30T10:00');
+    await userEvent.type(screen.getByLabelText('Reason'), 'Weekend home');
+    await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    expect(calls.some((c) => c.url.endsWith('/students/s1/hostel/outings') && c.init.method === 'POST')).toBe(
+      true,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'End room for Anaya Rao' }));
+    expect(calls.some((c) => c.url.endsWith('/hostel/allotments/a1/end'))).toBe(true);
+  });
+
+  it('shows why a boarder cannot be moved out', async () => {
+    stubFetch((url: string, init: { method?: string }) =>
+      url.endsWith('/end')
+        ? {
+            status: 409,
+            body: { code: 'still_out', detail: "Record the child's return before ending the allotment." },
+          }
+        : server(url, init),
+    );
+    renderWithApp(<HostelPage me={person('warden')} campuses={campuses} selectedCampusId="n" />);
+    await userEvent.click(await screen.findByRole('button', { name: 'End room for Anaya Rao' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Record the child');
+  });
 });
