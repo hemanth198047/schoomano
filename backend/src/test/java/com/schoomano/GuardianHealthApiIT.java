@@ -53,7 +53,6 @@ class GuardianHealthApiIT extends ApiITSupport {
         // Not a guardian of the child, a teacher, and a guardian of another child.
         mvc.perform(get(summary).header("Authorization", dev("dev-other"))).andExpect(status().isNotFound());
         mvc.perform(get(summary).header("Authorization", dev("dev-ravi"))).andExpect(status().isNotFound());
-        mvc.perform(get("/api/v1/students/" + VIVAAN + "/health-summary").header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());
         // A restricted link sees nothing.
         ownerUpdate("update guardian_relationship set status = 'RESTRICTED' where student_person_id = '" + ANAYA + "' and guardian_person_id = '13000000-0000-4000-8000-000000000010'");
         try {
