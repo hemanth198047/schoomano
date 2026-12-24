@@ -129,6 +129,8 @@ jobs:
           $P -f backend/db/tests/standing_visitor_pass_test.sql
           $P -f backend/db/tests/api_key_scope_test.sql
           $P -f backend/db/tests/workflow_route_test.sql
+          $P -f backend/db/tests/webhook_campus_test.sql
+          $P -f backend/db/tests/activity_leader_test.sql
           $P -f backend/db/tests/transport_document_test.sql
           $P -f backend/db/tests/notice_programme_test.sql
           $P -f backend/db/tests/staff_invitation_test.sql

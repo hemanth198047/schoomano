@@ -41,7 +41,7 @@ export function IntegrationsPage({
         </EmptyState>
       ) : (
         <>
-          {canManageWebhooks(me) && <Webhooks />}
+          {canManageWebhooks(me) && <Webhooks campuses={campuses} />}
           {selectedCampusId === null && campuses.length > 1 && (
             <div className="form form--inline">
               <Field label="Campus">
@@ -183,8 +183,9 @@ const EVENT_LABELS: Record<string, string> = {
   'timetable.substitution_cancelled': 'A substitution was cancelled',
 };
 
-function Webhooks() {
+function Webhooks({ campuses }: { campuses: Campus[] }) {
   const session = useApiSession();
+  const [forCampus, setForCampus] = useState('');
   const [hooks, reload] = useApiResource<Webhook[]>('/api/v1/webhooks');
   const [types] = useApiResource<string[]>('/api/v1/webhooks/event-types');
   const [name, setName] = useState('');
@@ -200,12 +201,13 @@ function Webhooks() {
     try {
       const issued = await apiRequest<WebhookIssued>(session, '/api/v1/webhooks', {
         method: 'POST',
-        body: { name: name.trim(), url: url.trim(), eventTypes: chosen },
+        body: { name: name.trim(), url: url.trim(), eventTypes: chosen, campusId: forCampus || undefined },
       });
       setSecret(issued);
       setName('');
       setUrl('');
       setChosen([]);
+      setForCampus('');
       reload();
     } catch (e) {
       setError(message(e));
@@ -284,6 +286,9 @@ function Webhooks() {
                     </StatusBadge>
                   </p>
                   <p className="muted">
+                    {h.campusId
+                      ? `${campuses.find((c) => c.id === h.campusId)?.name ?? 'One campus'} only. `
+                      : ''}
                     {h.eventTypes.map((t) => EVENT_LABELS[t] ?? t).join(', ')}
                     {!h.active && h.disabledReason ? `. ${h.disabledReason}` : ''}
                   </p>
@@ -330,6 +335,20 @@ function Webhooks() {
           <Field label="Address" hint="Must start with https://">
             {(p) => <input {...p} type="url" value={url} onChange={(e) => setUrl(e.target.value)} />}
           </Field>
+          {campuses.length > 1 && (
+            <Field label="Send events for" hint="Choose one campus to hear only about it">
+              {(p) => (
+                <select {...p} value={forCampus} onChange={(e) => setForCampus(e.target.value)}>
+                  <option value="">The whole school</option>
+                  {campuses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+          )}
           <fieldset>
             <legend>Events to send</legend>
             {types.status === 'ready' &&

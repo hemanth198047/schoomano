@@ -19,6 +19,7 @@ import { Achievements, EditActivity } from './ActivityExtras';
 import { ActivityWaitlist } from './ActivityWaitlist';
 import { ActivityFee } from './ActivityFee';
 import { ActivityConsents } from './ActivityConsents';
+import { ActivityLeaders } from './ActivityLeaders';
 import { ActivityReport } from './ActivityReport';
 import { ActivityFixtures } from './ActivityFixtures';
 import { Houses } from './Houses';
@@ -122,6 +123,13 @@ function Body({ me, campusId, yearId }: { me: Me; campusId: string; yearId: stri
                       {openId === a.id ? `Hide ${a.name}` : `Open ${a.name}`}
                     </Button>
                   </p>
+                  {openId === a.id && (
+                    <ActivityLeaders
+                      activityId={a.id}
+                      campusId={campusId}
+                      canManage={canManageActivities(me) && a.status === 'OPEN'}
+                    />
+                  )}
                   {openId === a.id && a.requiresConsent && canManageActivities(me) && (
                     <ActivityConsents activityId={a.id} />
                   )}

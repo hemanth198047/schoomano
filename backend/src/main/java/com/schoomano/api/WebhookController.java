@@ -62,11 +62,11 @@ public class WebhookController {
     }
 
     public record EndpointCreate(@NotBlank @Size(min = 3, max = 80) String name, @NotBlank @Size(max = 500) String url,
-                                 @NotEmpty @Size(max = 20) List<String> eventTypes) { }
+                                 @NotEmpty @Size(max = 20) List<String> eventTypes, UUID campusId) { }
 
     public record EndpointView(UUID id, String name, String url, List<String> eventTypes, boolean active, int failures,
                                OffsetDateTime createdAt, OffsetDateTime disabledAt, String disabledReason,
-                               OffsetDateTime secretRotatedAt, OffsetDateTime oldSecretValidUntil) { }
+                               OffsetDateTime secretRotatedAt, OffsetDateTime oldSecretValidUntil, UUID campusId) { }
 
     /** The only response that carries the signing secret. */
     public record EndpointIssued(EndpointView endpoint, String secret) { }
@@ -105,12 +105,15 @@ public class WebhookController {
         }
         return tenantTx.run(ctx.tenant(), jdbc -> {
             require(jdbc, ctx);
+            if (req.campusId() != null && jdbc.queryForObject("select count(*) from campus where id = ?", Long.class, req.campusId()) == 0) {
+                throw ApiException.badRequest("unknown_campus", "Choose a campus of this school, or leave it empty for the whole school.");
+            }
             String secret = newSecret();
             UUID id = jdbc.queryForObject("""
-                insert into webhook_endpoint (tenant_id, name, url, secret, event_types, created_by)
-                values (?, ?, ?, ?, ?::text[], ?) returning id
+                insert into webhook_endpoint (tenant_id, name, url, secret, event_types, created_by, campus_id)
+                values (?, ?, ?, ?, ?::text[], ?, ?) returning id
                 """, UUID.class, ctx.tenant().value(), req.name().trim(), req.url().trim(), box.seal(secret),
-                "{" + String.join(",", types) + "}", ctx.actor().personId());
+                "{" + String.join(",", types) + "}", ctx.actor().personId(), req.campusId());
             audit.write(jdbc, ctx, "webhook.created", "webhook_endpoint", id.toString(), "SUCCESS", null, Map.of("eventTypes", types.size()));
             return new EndpointIssued(endpoints(jdbc, "e.id = ?", id).get(0), secret);
         });
@@ -220,13 +223,13 @@ public class WebhookController {
     private List<EndpointView> endpoints(JdbcTemplate jdbc, String where, Object... args) {
         return jdbc.query("""
             select e.id, e.name, e.url, e.event_types, e.active, e.consecutive_failures, e.created_at, e.disabled_at, e.disabled_reason,
-                   e.secret_rotated_at, case when e.previous_secret_expires_at > now() then e.previous_secret_expires_at end
+                   e.secret_rotated_at, case when e.previous_secret_expires_at > now() then e.previous_secret_expires_at end, e.campus_id
               from webhook_endpoint e where """ + " " + where + " order by e.created_at desc limit 100",
             (rs, i) -> {
                 Array types = rs.getArray(4);
                 return new EndpointView(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), List.of((String[]) types.getArray()),
                     rs.getBoolean(5), rs.getInt(6), rs.getObject(7, OffsetDateTime.class), rs.getObject(8, OffsetDateTime.class), rs.getString(9),
-                    rs.getObject(10, OffsetDateTime.class), rs.getObject(11, OffsetDateTime.class));
+                    rs.getObject(10, OffsetDateTime.class), rs.getObject(11, OffsetDateTime.class), rs.getObject(12, UUID.class));
             }, args);
     }
 }

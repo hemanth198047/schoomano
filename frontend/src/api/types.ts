@@ -413,7 +413,8 @@ export interface InboxItem {
     | 'VISITOR'
     | 'SECURITY'
     | 'OPERATIONS'
-    | 'SUPPORT';
+    | 'SUPPORT'
+    | 'ACTIVITY';
   title: string;
   body: string;
   receivedAt: string;
@@ -1430,6 +1431,8 @@ export interface Webhook {
   disabledReason: string | null;
   secretRotatedAt?: string | null;
   oldSecretValidUntil?: string | null;
+  /** Set when the endpoint hears only about one campus. */
+  campusId?: string | null;
 }
 
 export interface WebhookIssued {

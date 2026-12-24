@@ -153,4 +153,15 @@ class WebhookApiIT extends ApiITSupport {
         assertEquals("f", ownerString("select webhook_secret_rekey('" + id + "', 'something else', null, 'x', null)"));
         assertEquals(stored, ownerString("select secret from webhook_endpoint where id = '" + id + "'"));
     }
+
+    @Test
+    void anEndpointCanBeForOneCampus() throws Exception {
+        String body = "{\"name\":\"North sync\",\"url\":\"https://north.example.com/schoomano\",\"eventTypes\":[\"academic.year_rolled_over\"],\"campusId\":\"12000000-0000-4000-8000-000000000001\"}";
+        mvc.perform(json(post("/api/v1/webhooks"), "dev-asha", body.replace("12000000-0000-4000-8000-000000000001", "12000000-0000-4000-8000-0000000000ff")))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("unknown_campus"));
+        String id = JsonPath.read(mvc.perform(json(post("/api/v1/webhooks"), "dev-asha", body)).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.endpoint.campusId").value("12000000-0000-4000-8000-000000000001")).andReturn().getResponse().getContentAsString(), "$.endpoint.id");
+        mvc.perform(as(get("/api/v1/webhooks"), "dev-asha")).andExpect(jsonPath("$[?(@.id=='" + id + "')].campusId").value("12000000-0000-4000-8000-000000000001"));
+        mvc.perform(json(post("/api/v1/webhooks/" + id + "/disable"), "dev-asha", "{}")).andExpect(status().isOk());
+    }
 }

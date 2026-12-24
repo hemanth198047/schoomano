@@ -5427,6 +5427,26 @@ paths:
       summary: Retire a routing rule
       responses:
         '200': { description: Retired }
+  /api/v1/activities/{id}/leaders:
+    post:
+      summary: Appoint a member of campus staff as a leader (at most three)
+      responses:
+        '201': { description: Appointed }
+        '409': { description: Already a leader, too many, or the activity is closed }
+    get:
+      summary: Current leaders
+      responses:
+        '200': { description: List }
+  /api/v1/activity-leaders/{id}/end:
+    post:
+      summary: End an appointment
+      responses:
+        '200': { description: Ended }
+  /api/v1/academic-years/{yearId}/my-activities:
+    get:
+      summary: Activities of the year that the caller leads
+      responses:
+        '200': { description: List }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -208,6 +209,46 @@ class ActivityApiIT extends ApiITSupport {
                 + "delete from activity_consent where activity_id in (select id from activity where name in ('IT Consent club', 'IT Free club'));"
                 + "delete from activity where name in ('IT Consent club', 'IT Free club');"
                 + "alter table activity_member enable trigger user; alter table activity_consent enable trigger user; alter table activity enable trigger user;");
+        }
+    }
+
+    @Test
+    void staffAreAppointedLeadersAndSeeTheirActivities() throws Exception {
+        staff("e01", "dev-ac-e01", "campus_admin");
+        staff("e02", "dev-ac-e02", "teacher");
+        staff("e03", "dev-ac-e03", "teacher");
+        String teacher = "13000000-0000-4000-8000-000000000e02";
+        mvc.perform(json(put("/api/v1/campuses/" + CAMPUS + "/staff/" + teacher), "dev-ac-e01",
+            "{\"employeeNo\":\"E-IT-AC02\",\"designation\":\"Teacher\",\"employmentType\":\"FULL_TIME\",\"joinedOn\":\"2020-04-01\"}")).andExpect(status().isOk());
+        String list = "/api/v1/academic-years/" + YEAR + "/activities";
+        try {
+            String activity = JsonPath.read(create(list, "dev-ac-e01", "{\"name\":\"IT Leader club\",\"kind\":\"CLUB\"}"), "$.id");
+            String url = "/api/v1/activities/" + activity + "/leaders";
+            String body = "{\"personId\":\"" + teacher + "\"}";
+
+            // Only the office appoints; a leader must be staff of the campus; once each.
+            mvc.perform(json(post(url), "dev-ac-e02", body)).andExpect(status().isNotFound());
+            mvc.perform(json(post(url), "dev-ac-e01", "{\"personId\":\"" + ANAYA + "\"}")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("unknown_leader"));
+            String id = JsonPath.read(mvc.perform(json(post(url), "dev-ac-e01", body)).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+            mvc.perform(json(post(url), "dev-ac-e01", body)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("already_leader"));
+            assertEquals(1, ownerCount("select count(*) from notice n join notice_delivery d on d.notice_id = n.id where n.title = 'You lead IT Leader club' and d.channel = 'IN_APP' and d.recipient_person_id = '" + teacher + "'"));
+
+            // The leader finds it under their activities; another teacher does not; the list shows the leader.
+            String mine = "/api/v1/academic-years/" + YEAR + "/my-activities";
+            mvc.perform(as(get(mine), "dev-ac-e02")).andExpect(status().isOk()).andExpect(jsonPath("$[?(@.id=='" + activity + "')].name").value("IT Leader club"));
+            mvc.perform(as(get(mine), "dev-ac-e03")).andExpect(jsonPath("$[?(@.id=='" + activity + "')]").isEmpty());
+            mvc.perform(as(get(url), "dev-ac-e03")).andExpect(status().isOk()).andExpect(jsonPath("$[0].personId").value(teacher));
+
+            // Ending is the office's; it ends once; afterwards it is no longer theirs.
+            mvc.perform(json(post("/api/v1/activity-leaders/" + id + "/end"), "dev-ac-e02", "{}")).andExpect(status().isNotFound());
+            mvc.perform(json(post("/api/v1/activity-leaders/" + id + "/end"), "dev-ac-e01", "{}")).andExpect(status().isOk());
+            mvc.perform(json(post("/api/v1/activity-leaders/" + id + "/end"), "dev-ac-e01", "{}")).andExpect(status().isConflict());
+            mvc.perform(as(get(mine), "dev-ac-e02")).andExpect(jsonPath("$[?(@.id=='" + activity + "')]").isEmpty());
+        } finally {
+            ownerUpdate("alter table activity_leader disable trigger user; alter table activity disable trigger user;"
+                + "delete from activity_leader where activity_id in (select id from activity where name = 'IT Leader club');"
+                + "delete from activity where name = 'IT Leader club';"
+                + "alter table activity_leader enable trigger user; alter table activity enable trigger user;");
         }
     }
 }
