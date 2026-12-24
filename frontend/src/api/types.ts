@@ -1968,3 +1968,12 @@ export interface StandingPass {
   host: string;
   status: 'ACTIVE' | 'ENDED';
 }
+
+export interface WorkflowRoute {
+  id: string;
+  fromChainKey: string;
+  toChainKey: string;
+  minAmountPaise: number;
+  status: 'ACTIVE' | 'RETIRED';
+  createdAt: string;
+}

@@ -17,6 +17,7 @@ import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatDateTime } from '../lib/format';
 import { WorkflowDelegations } from './WorkflowDelegations';
+import { WorkflowRoutes } from './WorkflowRoutes';
 
 const has = (me: Me, ...keys: string[]) => me.roles.some((r) => keys.includes(r.roleKey));
 export const canDesignWorkflow = (me: Me) => has(me, 'campus_admin', 'group_admin');
@@ -168,6 +169,9 @@ function Body({ me, campusId }: { me: Me; campusId: string }) {
         />
       )}
       {canDesignWorkflow(me) && chains.status === 'ready' && (
+        <WorkflowRoutes campusId={campusId} chains={chains.data.filter((c) => c.status === 'PUBLISHED')} />
+      )}
+      {canDesignWorkflow(me) && chains.status === 'ready' && (
         <Design
           campusId={campusId}
           chains={chains.data}
@@ -271,6 +275,7 @@ function NewRequest({
   const [chainId, setChainId] = useState('');
   const [subject, setSubject] = useState('');
   const [details, setDetails] = useState('');
+  const [amount, setAmount] = useState('');
   const [error, setError] = useState<string | null>(null);
   if (chains.length === 0) return null;
   async function submit() {
@@ -282,8 +287,10 @@ function NewRequest({
           chainId: chainId || chains[0]?.id,
           subject: subject.trim(),
           details: details.trim() || undefined,
+          amountPaise: Number(amount) > 0 ? Math.round(Number(amount) * 100) : undefined,
         },
       });
+      setAmount('');
       setSubject('');
       setDetails('');
       onSaved();
@@ -311,6 +318,11 @@ function NewRequest({
         </Field>
         <Field label="Details" hint="Optional">
           {(p) => <textarea {...p} value={details} onChange={(e) => setDetails(e.target.value)} />}
+        </Field>
+        <Field label="Amount in rupees" hint="Optional. Large amounts may need more approvals.">
+          {(p) => (
+            <input {...p} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          )}
         </Field>
         {error && <p role="alert">{error}</p>}
         <Button onClick={() => void submit()} disabled={subject.trim().length < 3}>

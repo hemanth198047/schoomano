@@ -243,7 +243,8 @@ public class ProcurementController {
                 try {
                     workflowId = jdbc.queryForObject("""
                         insert into workflow_request (tenant_id, campus_id, definition_id, requester_id, subject, details) values (?, ?, ?, ?, ?, ?) returning id
-                        """, UUID.class, ctx.tenant().value(), year.campusId(), req.chainId(), ctx.actor().personId(), ("Purchase: " + req.title().trim()).substring(0, Math.min(160, 10 + req.title().trim().length())),
+                        """, UUID.class, ctx.tenant().value(), year.campusId(),
+                        jdbc.queryForObject("select workflow_route_chain(?, ?)", UUID.class, req.chainId(), req.amountPaise()), ctx.actor().personId(), ("Purchase: " + req.title().trim()).substring(0, Math.min(160, 10 + req.title().trim().length())),
                         String.format("Amount: Rs %d.%02d", req.amountPaise() / 100, req.amountPaise() % 100));
                 } catch (DataIntegrityViolationException e) {
                     throw ApiException.badRequest("unknown_chain", "Choose a published approval chain of this campus.");

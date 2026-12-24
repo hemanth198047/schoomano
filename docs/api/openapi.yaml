@@ -5412,6 +5412,21 @@ paths:
       responses:
         '200': { description: Key with its groups }
         '400': { description: Unknown group }
+  /api/v1/campuses/{campusId}/workflow-routes:
+    post:
+      summary: Send requests of a set amount or more down another chain
+      responses:
+        '201': { description: Rule added }
+        '409': { description: Duplicate amount or too many rules }
+    get:
+      summary: Active routing rules
+      responses:
+        '200': { description: List }
+  /api/v1/workflow-routes/{id}/retire:
+    post:
+      summary: Retire a routing rule
+      responses:
+        '200': { description: Retired }
   /api/v1/trips/{id}/plan:
     put:
       tags: [Trips]

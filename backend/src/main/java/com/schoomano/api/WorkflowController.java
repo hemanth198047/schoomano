@@ -62,7 +62,8 @@ public class WorkflowController {
 
     public record ChainView(UUID id, String chainKey, int version, String name, String status, List<StepView> steps, String escalateTo) { }
 
-    public record RequestCreate(@NotNull UUID chainId, @NotBlank @Size(min = 3, max = 160) String subject, @Size(max = 2000) String details) { }
+    public record RequestCreate(@NotNull UUID chainId, @NotBlank @Size(min = 3, max = 160) String subject, @Size(max = 2000) String details,
+                                @jakarta.validation.constraints.Min(1) Long amountPaise) { }
 
     public record DecisionCreate(@NotNull @Pattern(regexp = "APPROVED|REJECTED") String decision, @Size(max = 1000) String note) { }
 
@@ -146,11 +147,14 @@ public class WorkflowController {
         return tenantTx.run(ctx.tenant(), jdbc -> {
             require(jdbc, ctx, Permission.WORKFLOW_SUBMIT, campusId);
             try {
+                // A rule of the campus may send a request of this size down a different chain (routing by amount).
+                UUID chain = jdbc.queryForObject("select workflow_route_chain(?, ?)", UUID.class, req.chainId(), req.amountPaise());
                 UUID id = jdbc.queryForObject("""
                     insert into workflow_request (tenant_id, campus_id, definition_id, requester_id, subject, details) values (?, ?, ?, ?, ?, ?) returning id
-                    """, UUID.class, ctx.tenant().value(), campusId, req.chainId(), ctx.actor().personId(), req.subject().trim(),
+                    """, UUID.class, ctx.tenant().value(), campusId, chain, ctx.actor().personId(), req.subject().trim(),
                     req.details() == null || req.details().isBlank() ? null : req.details().trim());
-                audit.write(jdbc, ctx, "workflow.request_submitted", "workflow_request", id.toString(), "SUCCESS", null, Map.of());
+                audit.write(jdbc, ctx, "workflow.request_submitted", "workflow_request", id.toString(), "SUCCESS", null,
+                    chain.equals(req.chainId()) ? Map.of() : Map.of("routedFrom", req.chainId().toString()));
                 notifier.waiting(jdbc, id);
                 return request(jdbc, ctx, id);
             } catch (DataIntegrityViolationException e) {
