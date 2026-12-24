@@ -168,7 +168,6 @@ public class FoodController {
             } catch (DataIntegrityViolationException e) {
                 String m = String.valueOf(e.getMostSpecificCause().getMessage());
                 if (m.contains("allergen clash")) {
-                    audit.write(jdbc, ctx, "food.serving_refused", "meal_menu", menuId.toString(), "DENIED", "allergen", Map.of("studentId", req.studentId().toString()));
                     throw new ApiException(HttpStatus.CONFLICT, "allergen_clash", "This child must not be served this meal.");
                 }
                 if (m.contains("not enrolled")) {
