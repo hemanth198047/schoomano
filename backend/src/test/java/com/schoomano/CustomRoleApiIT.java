@@ -68,6 +68,7 @@ class CustomRoleApiIT extends ApiITSupport {
         mvc.perform(as(get("/api/v1/custom-roles"), "dev-lata")).andExpect(status().isNotFound());
 
         // Taking the permission out of the role takes the access away at once.
+        mvc.perform(json(post("/api/v1/custom-roles/" + id), "dev-ravi", "{\"name\":\"Transport desk\",\"permissions\":[\"CAMPUS_READ\"]}")).andExpect(status().isNotFound());
         mvc.perform(json(post("/api/v1/custom-roles/" + id), "dev-asha", "{\"name\":\"Transport desk\",\"permissions\":[\"CAMPUS_READ\"]}")).andExpect(status().isOk());
         mvc.perform(as(get(papers), "dev-lata")).andExpect(status().isNotFound());
         mvc.perform(json(post("/api/v1/custom-roles/" + id), "dev-asha", "{\"name\":\"Transport desk\",\"permissions\":[\"TRANSPORT_READ\"]}")).andExpect(status().isOk());

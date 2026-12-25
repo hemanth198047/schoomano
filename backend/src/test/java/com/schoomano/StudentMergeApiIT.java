@@ -71,6 +71,9 @@ class StudentMergeApiIT extends ApiITSupport {
             .andExpect(jsonPath("$.keptId").value(keep)).andExpect(jsonPath("$.linksMoved").value(1)).andExpect(jsonPath("$.linksEnded").value(1));
         mvc.perform(json(post(url), "dev-asha", body)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("already_merged"));
         mvc.perform(get(url).header("Authorization", dev("dev-asha"))).andExpect(status().isOk()).andExpect(jsonPath("$.reason").value("Entered twice at admission"));
+        // Where a merged record went is shown only to people who may read that child.
+        mvc.perform(get(url).header("Authorization", dev("dev-meera"))).andExpect(status().isNotFound());
+        mvc.perform(get(url).header("Authorization", dev("dev-other"))).andExpect(status().isNotFound());
         org.junit.jupiter.api.Assertions.assertEquals("MERGED", ownerString("select status from person where id = '" + dup + "'"));
         org.junit.jupiter.api.Assertions.assertEquals(1L, ownerCount("select count(*) from guardian_relationship where student_person_id = '" + keep + "' and guardian_person_id = '" + guardian + "' and status <> 'ENDED'"));
         org.junit.jupiter.api.Assertions.assertEquals(0L, ownerCount("select count(*) from guardian_relationship where student_person_id = '" + dup + "' and status <> 'ENDED'"));

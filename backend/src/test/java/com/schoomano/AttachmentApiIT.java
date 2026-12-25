@@ -147,6 +147,8 @@ class AttachmentApiIT extends ApiITSupport {
         mvc.perform(get(url + "/" + id).header("Authorization", dev("dev-asha"))).andExpect(status().isOk());
         mvc.perform(get(url).header("Authorization", dev("dev-asha"))).andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(1)));
         mvc.perform(get(url).header("Authorization", dev("dev-other"))).andExpect(status().isNotFound());
+        mvc.perform(get(url).header("Authorization", dev("dev-farah"))).andExpect(status().isNotFound());
+        mvc.perform(get(url + "/" + id).header("Authorization", dev("dev-farah"))).andExpect(status().isNotFound());
         mvc.perform(get("/api/v1/notices/mine").header("Authorization", dev("dev-meera")))
             .andExpect(jsonPath("$[?(@.title=='ZZ file notice')].fileCount").value(org.hamcrest.Matchers.hasItem(1)));
     }

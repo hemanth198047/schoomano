@@ -83,6 +83,10 @@ class HostelApiIT extends ApiITSupport {
             .andExpect(jsonPath("$[?(@.studentId=='" + ANAYA + "')].outNow").value(true));
         mvc.perform(json(put(roll), "dev-host-4f5", "{\"date\":\"" + today + "\",\"marks\":[{\"studentId\":\"" + VIVAAN + "\",\"status\":\"PRESENT\"}]}"))
             .andExpect(status().isBadRequest());
+        for (String outsider : new String[] {"dev-ravi", "dev-meera"}) {
+            mvc.perform(json(put(roll), outsider, "{\"date\":\"" + today + "\",\"marks\":[{\"studentId\":\"" + ANAYA + "\",\"status\":\"OUT\"}]}"))
+                .andExpect(status().is4xxClientError());
+        }
         mvc.perform(json(put(roll), "dev-host-4f5", "{\"date\":\"" + today + "\",\"marks\":[{\"studentId\":\"" + ANAYA + "\",\"status\":\"OUT\"}]}"))
             .andExpect(status().isOk());
         // Only hostel staff take a boarder back in: not a teacher, not a guardian.

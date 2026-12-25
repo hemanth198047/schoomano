@@ -48,6 +48,8 @@ class AdmissionWaitlistApiIT extends ApiITSupport {
             org.junit.jupiter.api.Assertions.assertTrue(p2 < p1, "the sibling is ahead");
             mvc.perform(json(post("/api/v1/admissions/" + first + "/transition"), "dev-asha", "{\"to\":\"OFFERED\"}")).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("waitlist_order"));
+            mvc.perform(post("/api/v1/admissions/" + first + "/waitlist/leave").header("Authorization", dev("dev-ravi"))).andExpect(status().is4xxClientError());
+            mvc.perform(post("/api/v1/admissions/" + first + "/waitlist/leave").header("Authorization", dev("dev-meera"))).andExpect(status().is4xxClientError());
             mvc.perform(post("/api/v1/admissions/" + first + "/waitlist/leave").header("Authorization", dev("dev-asha"))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.waitlistedAt").doesNotExist());
         } finally {

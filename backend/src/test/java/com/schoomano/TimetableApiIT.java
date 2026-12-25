@@ -221,6 +221,8 @@ class TimetableApiIT extends ApiITSupport {
 
         mvc.perform(as(get("/api/v1/academic-years/" + NORTH_YEAR + "/substitutions?from=" + MONDAY), "dev-ravi"))
             .andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(1)));
+        mvc.perform(as(delete("/api/v1/substitutions/" + sub), "dev-ravi")).andExpect(status().is4xxClientError());
+        mvc.perform(as(delete("/api/v1/substitutions/" + sub), "dev-meera")).andExpect(status().is4xxClientError());
         mvc.perform(as(delete("/api/v1/substitutions/" + sub), "dev-asha")).andExpect(status().isNoContent());
         mvc.perform(as(get("/api/v1/timetable/me?date=" + MONDAY), "dev-ravi"))
             .andExpect(jsonPath("$", hasSize(2)));

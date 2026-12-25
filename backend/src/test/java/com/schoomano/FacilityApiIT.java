@@ -270,6 +270,7 @@ class FacilityApiIT extends ApiITSupport {
             .andReturn().getResponse().getContentAsByteArray();
         org.junit.jupiter.api.Assertions.assertArrayEquals(png, got);
         mvc.perform(as(get(photos + "/" + photo), "dev-other")).andExpect(status().isNotFound());
+        mvc.perform(as(get(photos + "/" + photo), "dev-meera")).andExpect(status().isNotFound());
         mvc.perform(as(get("/api/v1/campuses/" + CAMPUS + "/maintenance"), "dev-fc-a03"))
             .andExpect(jsonPath("$[?(@.id=='" + issue + "')].photos.length()").value(org.hamcrest.Matchers.hasItem(2)));
 
