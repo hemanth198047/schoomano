@@ -56,10 +56,13 @@ export function AppShell({
   scope,
   onSignOut,
   children,
+  showItem = () => true,
 }: {
   scope: ScopeInfo;
   onSignOut: () => void;
   children: ReactNode;
+  /** Lets the app leave out pages this person has no use for. */
+  showItem?: (path: string) => boolean;
 }) {
   const { t } = useI18n();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -120,18 +123,20 @@ export function AppShell({
       <nav id="primary-nav" className={menuOpen ? 'rail rail--open' : 'rail'} aria-label={t('nav.main')}>
         <p className="rail__brand">{t('app.name')}</p>
         <ul className="rail__list">
-          {nav.map((item) => (
-            <li key={item.to}>
-              <NavLink
-                to={item.to}
-                end={item.to === '/'}
-                className={({ isActive }) => (isActive ? 'rail__link rail__link--active' : 'rail__link')}
-                onClick={() => setMenuOpen(false)}
-              >
-                {t(item.label)}
-              </NavLink>
-            </li>
-          ))}
+          {nav
+            .filter((item) => showItem(item.to))
+            .map((item) => (
+              <li key={item.to}>
+                <NavLink
+                  to={item.to}
+                  end={item.to === '/'}
+                  className={({ isActive }) => (isActive ? 'rail__link rail__link--active' : 'rail__link')}
+                  onClick={() => setMenuOpen(false)}
+                >
+                  {t(item.label)}
+                </NavLink>
+              </li>
+            ))}
         </ul>
       </nav>
 

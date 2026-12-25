@@ -80,6 +80,8 @@ class StaffExitApiIT extends ApiITSupport {
             // Leaving: start, clear each item, then complete; the profile is marked as left.
             String start = "{\"lastDay\":\"" + today + "\",\"reason\":\"Moving to another city\"}";
             mvc.perform(json(post(base + "/exit"), "dev-ravi", start)).andExpect(status().isNotFound());
+            // A leaving process cannot be started for someone who is not on the staff.
+            mvc.perform(json(post("/api/v1/campuses/" + CAMPUS + "/staff/13000000-0000-4000-8000-000000000020" + "/exit"), "dev-sx-6e1", start)).andExpect(status().isNotFound());
             mvc.perform(json(post(base + "/exit"), "dev-sx-6e1", start.replace(today.toString(), "2019-01-01"))).andExpect(status().isBadRequest());
             // A started exit can be withdrawn by the office, and then a new one can begin.
             String first = JsonPath.read(mvc.perform(json(post(base + "/exit"), "dev-sx-6e1", start)).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");

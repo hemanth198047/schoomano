@@ -138,7 +138,6 @@ class StudentApiIT extends ApiITSupport {
         json("dev-ravi", patch("/api/v1/guardian-relationships/" + rel),
             "{\"status\":\"ACTIVE\",\"capabilities\":[\"RECEIVE_NOTICES\"],\"reason\":\"Teacher attempt here\"}")
             .andExpect(status().isForbidden());
-
         // Ending is final; a mobile cannot move to someone who already has it.
         json("dev-asha", patch("/api/v1/guardian-relationships/" + rel),
             "{\"status\":\"ENDED\",\"capabilities\":[],\"reason\":\"Guardianship transferred\"}").andExpect(status().isOk());

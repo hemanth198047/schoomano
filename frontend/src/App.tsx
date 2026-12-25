@@ -3,6 +3,7 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import type { Campus, Me } from './api/types';
 import { useSession } from './app/session';
 import { useApiResource } from './app/useApiResource';
+import { menuShows } from './app/menuAccess';
 import { AppShell } from './components/AppShell';
 import { PageHeader } from './components/PageHeader';
 import { ErrorState, LoadingState } from './components/States';
@@ -90,6 +91,7 @@ function SignedIn() {
   return (
     <AppShell
       onSignOut={signOut}
+      showItem={(path) => menuShows(me.data, path)}
       scope={{
         groupName: me.data.tenant.name,
         campuses: campuses.status === 'ready' ? campuses.data.map((c) => ({ id: c.id, name: c.name })) : [],
